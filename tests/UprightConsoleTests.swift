@@ -26,12 +26,14 @@ final class UprightConsoleTests: XCTestCase {
       let c = try XCTUnwrap(l.proKey, name), web = try XCTUnwrap(l.websiteKey, name), share = try XCTUnwrap(l.shareKey, name)
       func well(_ p: CGPoint, _ s: CGSize) -> CGRect { CGRect(x: p.x - s.width / 2 - 7, y: p.y - s.height / 2 - 6, width: s.width + 14, height: s.height + 12) }
       let proWell = well(c, l.proSize), webWell = well(web, l.websiteSize), shareWell = well(share, l.shareSize)
-      XCTAssertEqual(c.x, fit.size.width / 2, accuracy: 0.01, "\(name): Get Pro centred under the screen")
+      let languageWell = well(try XCTUnwrap(l.languageKey), l.languageSize)
+      XCTAssertLessThan(languageWell.maxX, proWell.minX)
+      XCTAssertEqual((languageWell.minX + proWell.maxX)/2, fit.size.width/2, accuracy: 0.01)
       XCTAssertEqual((webWell.minX + shareWell.maxX) / 2, fit.size.width / 2, accuracy: 0.01, "\(name): the link row centred under it")
       XCTAssertGreaterThanOrEqual(webWell.minY - proWell.maxY, 3, "\(name): the link row under Get Pro")
       XCTAssertGreaterThanOrEqual(proWell.minY - l.lcd.maxY, 8, "\(name): clear of the settings screen")
       let body = l.bodyPath()
-      for w in [proWell, webWell, shareWell] {
+      for w in [languageWell, proWell, webWell, shareWell] {
         // Plastic all round each well, inside the body.
         for k in 0..<120 {
           let a = CGFloat(k) * .pi / 60

@@ -14,7 +14,7 @@ import Foundation
 ///
 /// The language is the first of the person's preferred languages (the per-app language in
 /// Settings comes first) that has a catalog, after regional matching (`supportedTag`), else
-/// English. Changing it in Settings relaunches the app, so it is resolved once.
+/// English. A choice in the app takes precedence until the player returns to Auto.
 ///
 /// Never pass protocol keys or values, stored preferences, identifiers, analytics, logs,
 /// diagnostics, key legends (A, B, L1), brand, skin, device or game names, room codes, prices,
@@ -99,18 +99,40 @@ enum L10n {
     return "en"
   }
 
-  /// The language the app speaks, its catalog and how it writes.
-  static let current: Catalog = {
-    let bundle = Bundle.main
-    var found: [String: URL] = [:]
-    let tag = resolve(preferred: Locale.preferredLanguages) { tag in
-      guard let url = catalogURL(tag, in: bundle) else { return false }
-      found[tag] = url; return true
-    }
-    guard tag != "en", let url = found[tag], let data = try? Data(contentsOf: url),
+  // Store only an explicit choice. Auto re-evaluates the system list at each launch.
+  private static let preference = "controller.interface-language"
+  static var choice: String? {
+    guard let saved = UserDefaults.standard.string(forKey: preference), tags.contains(saved) else { return nil }
+    return saved
+  }
+  static func load(_ choice: String?, preferred: [String] = Locale.preferredLanguages, in bundle: Bundle = .main) -> Catalog {
+    let candidates = choice.flatMap { tags.contains($0) ? [$0] : nil } ?? preferred
+    let tag = resolve(preferred: candidates) { catalogURL($0, in: bundle) != nil }
+    guard tag != "en", let url = catalogURL(tag, in: bundle), let data = try? Data(contentsOf: url),
       let table = Catalog.table(data) else { return Catalog(tag: "en", table: [:]) }
     return Catalog(tag: tag, table: table)
-  }()
+  }
+  // Diagnostics and background tasks can read while the UI switches. Publish a whole table.
+  private static let lock = NSLock()
+  private static var active = load(choice)
+  static var current: Catalog {
+    lock.lock(); defer { lock.unlock() }
+    return active
+  }
+  @discardableResult static func choose(_ tag: String?) -> Bool {
+    guard tag.map(tags.contains) ?? true else { return false }
+    let next = load(tag)
+    if let tag, tag != next.tag { return false }
+    if let tag { UserDefaults.standard.set(tag, forKey: preference) }
+    else { UserDefaults.standard.removeObject(forKey: preference) }
+    lock.lock(); active = next; lock.unlock()
+    return true
+  }
+  static func nativeName(_ tag: String) -> String {
+    let locale = Locale(identifier: tag)
+    let name = locale.localizedString(forIdentifier: tag) ?? tag
+    return name.prefix(1).uppercased(with: locale) + name.dropFirst()
+  }
   static func catalogURL(_ tag: String, in bundle: Bundle) -> URL? {
     bundle.url(forResource: "cp-" + tag, withExtension: "json", subdirectory: "Localization")
       ?? bundle.url(forResource: "cp-" + tag, withExtension: "json")

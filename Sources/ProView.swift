@@ -1,137 +1,390 @@
 import StoreKit
 import UIKit
 
-/// Pro stays on controller hardware: live finishes, LCD prices and a paged LCD document.
+/// Get Pro on light handheld plastic: the real controller in a graphite well, three plans with
+/// the store's own prices, the chosen plan's terms and one gold key.
 final class ProView: UIView {
   var source: String?
   var onClose: (() -> Void)?
-  private let aurora = AuroraLayer(), shell = SupportShell()
-  private let phone = UIView(), screenView = UIView(), showcase = ControllerPad()
-  let finishLCD = InsetLCD(), document = InsetLCD()
+  /// The user's own mix, set by the caller right after init. While it is set the hero shows that
+  /// exact look under "Mix and match" and never switches to a finish of its own.
+  var previewLook: ControllerLook? { didSet { showFinish(animated:false); updateSummary(); setNeedsLayout() } }
+
   private(set) var planCards: [PlanCard] = []
   private var selectedPlan = Purchases.monthlyID
-  private var busy = false, requestedStore = false, storeUnavailable = false
+  private var busy = false, requestedStore = false, loadingPrices = false, closing = false
+  /// The store answered and still has no price for the chosen plan: the key reads Retry.
+  private var storeUnavailable: Bool { requestedStore && !loadingPrices && priceText(selectedPlan) == nil }
   /// Whether the page last showed Pro as active (it follows `Purchases.changed`).
   private var shownActive = false
-  private var finishTimer: Timer?, finishIndex = 0
+  private var finishIndex = 0
   private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
   private var finishes: [PadTheme] { PadTheme.all.filter(\.pro) }
-  private let ring = CAGradientLayer(), ringMask = CAShapeLayer()
-  private lazy var cta = key(tr("GET PRO"), id:"pro-buy", style:.yellow) { [weak self] in self?.buy() }
-  private lazy var up = key("", id:"pro-up", symbol:"chevron.up") { [weak self] in self?.document.move(-1) }
-  private lazy var down = key("", id:"pro-down", symbol:"chevron.down") { [weak self] in self?.document.move(1) }
-  private lazy var restore = key(tr("RESTORE"), id:"pro-restore") { [weak self] in self?.restorePurchase() }
-  private lazy var manage = key(tr("MANAGE"), id:"pro-manage") { [weak self] in self?.manageSubscription() }
-  private lazy var terms = key(tr("TERMS"), id:"pro-terms") { UIApplication.shared.open(URL(string:"https://controller.plus/terms")!) }
-  private lazy var privacy = key(tr("PRIVACY"), id:"pro-privacy") { UIApplication.shared.open(URL(string:"https://controller.plus/privacy")!) }
-  private lazy var close = key(tr("CLOSE"), id:"pro-close", style:.magenta) { [weak self] in self?.dismissPage() }
+
+  // Casing colours: warm ivory plastic, charcoal print, a graphite well and an amber badge.
+  static let ivory = UIColor.hex("#f3f1e9"), ink = UIColor.hex("#22211d"), softInk = UIColor.hex("#58544a")
+  static let hairline = UIColor.hex("#d9d3c3"), graphite = UIColor.hex("#2d2c31"), amber = UIColor.hex("#e8a417")
+
+  private let header = UIView(), wordmark = UILabel(), badge = UILabel()
+  private let closeKey = UIButton(type:.custom)
+  private let leftScroll = UIScrollView(), rightScroll = UIScrollView()
+  private let well = UIView(), showcase = ControllerPad(), finishName = UILabel()
+  private let previousFinish = UIButton(type:.custom), nextFinish = UIButton(type:.custom)
+  private var screws: [CAShapeLayer] = []
+  private let lead = UILabel(), plansBox = UIView(), status = UILabel(), terms = UILabel()
+  private let activeTitle = UILabel(), activeBody = UILabel()
+  private var separators: [UIView] = []
+  private let benefits = UILabel(), benefitsRule = UIView()
+  private let restoreKey = UIButton(type:.custom), manageKey = UIButton(type:.custom)
+  private let termsKey = UIButton(type:.custom), privacyKey = UIButton(type:.custom)
+  private var statusText: String?
+  private lazy var cta: KeyButton = {
+    let key = KeyButton(tr("Get Pro"),style:.yellow) { [weak self] in KeySounds.shared.play(.small); self?.buy() }
+    key.accessibilityIdentifier = "pro-buy"; key.titleInset = 14
+    key.layer.shadowOpacity = 0.16; key.layer.shadowRadius = 3; key.layer.shadowOffset = CGSize(width:0,height:2)
+    return key
+  }()
 
   override init(frame: CGRect) {
     super.init(frame:frame)
-    backgroundColor = .black; accessibilityViewIsModal = true; accessibilityIdentifier = "pro-controller"
-    layer.addSublayer(aurora); shell.theme = .cube
-    showcase.isUserInteractionEnabled = false; showcase.backgroundColor = .clear
-    showcase.isOpaque = false; showcase.animation = !reduceMotion
-    showcase.player = "PRO"; showcase.connectionText = tr("EVERY FINISH")
-    phone.backgroundColor = .hex("#16161b"); phone.layer.cornerRadius = 18
-    phone.layer.borderWidth = 2; phone.layer.borderColor = UIColor.hex("#777092").cgColor
-    screenView.backgroundColor = .black; screenView.clipsToBounds = true; screenView.layer.cornerRadius = 12
-    phone.addSubview(screenView); screenView.addSubview(showcase)
-    finishLCD.textSize = 10; finishLCD.fitsText = true
-    document.heading = "CONTROLLER+ PRO"; document.textSize = 12; document.showsPosition = true
-    document.editor.accessibilityIdentifier = "pro-document"
-    document.onPosition = { [weak self] before, after in self?.up.isEnabled = before; self?.down.isEnabled = after }
-    up.accessibilityLabel = tr("Read previous Pro page"); down.accessibilityLabel = tr("Read next Pro page")
-    for part in [shell,phone,finishLCD,document,cta,up,down,restore,manage,terms,privacy,close] { addSubview(part) }
+    backgroundColor = Self.ivory; accessibilityViewIsModal = true; accessibilityIdentifier = "pro-controller"
+    wordmark.text = "Controller+"; wordmark.textColor = Self.ink
+    wordmark.accessibilityTraits = .header; wordmark.accessibilityLabel = "Controller+ Pro"
+    badge.text = "★ PRO"; badge.textColor = .hex("#2a1d00"); badge.backgroundColor = Self.amber
+    badge.textAlignment = .center; badge.layer.cornerRadius = 7; badge.clipsToBounds = true; badge.isAccessibilityElement = false
+    closeKey.setImage(UIImage(systemName:"xmark",withConfiguration:UIImage.SymbolConfiguration(pointSize:17,weight:.bold)),for:.normal)
+    closeKey.tintColor = Self.ink; closeKey.backgroundColor = .hex("#e6e2d6")
+    closeKey.layer.borderWidth = 1; closeKey.layer.borderColor = UIColor.hex("#cbc4b1").cgColor
+    closeKey.accessibilityIdentifier = "pro-close"; closeKey.accessibilityLabel = tr("Close")
+    closeKey.addAction(UIAction { [weak self] _ in KeySounds.shared.play(.small); self?.dismissPage() },for:.touchUpInside)
+    for v in [wordmark,badge,closeKey] as [UIView] { header.addSubview(v) }
+
+    well.backgroundColor = Self.graphite; well.layer.cornerRadius = 20
+    well.layer.borderWidth = 1; well.layer.borderColor = UIColor.hex("#1b1a1e").cgColor
+    showcase.isUserInteractionEnabled = false; showcase.backgroundColor = .clear; showcase.isOpaque = false
+    showcase.animation = !reduceMotion; showcase.player = "PRO"; showcase.connectionText = tr("EVERY FINISH")
+    showcase.isAccessibilityElement = false; showcase.accessibilityElementsHidden = true
+    finishName.textColor = .hex("#f4f1e8"); finishName.textAlignment = .center
+    finishName.adjustsFontSizeToFitWidth = true; finishName.minimumScaleFactor = 0.7
+    // Right to left, previous sits on the right and points right.
+    let back = L10n.isRightToLeft ? "chevron.right" : "chevron.left", ahead = L10n.isRightToLeft ? "chevron.left" : "chevron.right"
+    for (key,symbol,id,label,step) in [(previousFinish,back,"pro-finish-previous",tr("Previous finish"),-1),(nextFinish,ahead,"pro-finish-next",tr("Next finish"),1)] {
+      key.setImage(UIImage(systemName:symbol,withConfiguration:UIImage.SymbolConfiguration(pointSize:15,weight:.bold)),for:.normal)
+      key.tintColor = .hex("#f4f1e8"); key.backgroundColor = .hex("#3d3c42"); key.layer.cornerRadius = 18
+      key.accessibilityIdentifier = id; key.accessibilityLabel = label
+      key.addAction(UIAction { [weak self] _ in self?.stepFinish(step) },for:.touchUpInside)
+    }
+    for v in [showcase,finishName,previousFinish,nextFinish] as [UIView] { well.addSubview(v) }
+    screws = (0..<4).map { _ in
+      let screw = CAShapeLayer(); screw.fillColor = UIColor.hex("#4a494f").cgColor
+      screw.strokeColor = UIColor.hex("#1d1c20").cgColor; screw.lineWidth = 1; well.layer.addSublayer(screw); return screw
+    }
+
+    for label in [lead,status,terms,activeTitle,activeBody,benefits] { label.numberOfLines = 0; label.textAlignment = L10n.textStart }
+    lead.textColor = Self.ink; status.textColor = Self.ink; terms.textColor = Self.softInk
+    activeTitle.textColor = Self.ink; activeBody.textColor = Self.softInk; benefits.textColor = Self.ink
+    status.accessibilityIdentifier = "pro-status"; terms.accessibilityIdentifier = "pro-plan-terms"
+    activeTitle.accessibilityIdentifier = "pro-active"; benefits.accessibilityIdentifier = "pro-benefits"
+    lead.accessibilityIdentifier = "pro-summary"
+    benefitsRule.backgroundColor = Self.hairline
+
+    plansBox.backgroundColor = .hex("#fbfaf6"); plansBox.layer.cornerRadius = 16; plansBox.clipsToBounds = true
+    plansBox.layer.borderWidth = 1; plansBox.layer.borderColor = Self.hairline.cgColor
     planCards = Purchases.productIDs.map { id in
       let card = PlanCard(id:id)
-      card.addAction(UIAction { [weak self] _ in self?.selectedPlan = id; self?.refresh() },for:.touchUpInside)
-      addSubview(card); return card
+      card.addAction(UIAction { [weak self] _ in
+        // The plan is fixed while a purchase or restore runs.
+        guard let self, !self.busy, !self.closing, self.selectedPlan != id else { return }
+        Theme.tap(); self.selectedPlan = id; self.statusText = nil; self.refresh()
+        UIAccessibility.post(notification:.layoutChanged,argument:card)
+      },for:.touchUpInside)
+      plansBox.addSubview(card); return card
     }
-    ring.type = .conic
-    ring.colors = ["#ff4f8b","#ffe259","#4dffb8","#4dc3ff","#a14dff","#ff4f8b"].map { UIColor.hex($0).cgColor }
-    ring.startPoint = CGPoint(x:0.5,y:0.5); ring.endPoint = CGPoint(x:0.5,y:0)
-    ring.mask = ringMask; shell.layer.addSublayer(ring)
-    showFinish(animated:false); refresh()
+    separators = (0..<2).map { _ in let line = UIView(); line.backgroundColor = Self.hairline; plansBox.addSubview(line); return line }
+
+    for (key,title,id) in [(restoreKey,tr("Restore"),"pro-restore"),(manageKey,tr("Manage"),"pro-manage"),(termsKey,tr("Terms"),"pro-terms"),(privacyKey,tr("Privacy"),"pro-privacy")] {
+      key.setTitle(title,for:.normal); key.setTitleColor(Self.ink,for:.normal); key.setTitleColor(Self.softInk,for:.highlighted)
+      key.setTitleColor(Self.softInk.withAlphaComponent(0.5),for:.disabled)
+      key.titleLabel?.adjustsFontSizeToFitWidth = true; key.titleLabel?.minimumScaleFactor = 0.7
+      key.titleLabel?.numberOfLines = 2; key.titleLabel?.textAlignment = .center
+      key.accessibilityIdentifier = id
+    }
+    restoreKey.addAction(UIAction { [weak self] _ in self?.restorePurchase() },for:.touchUpInside)
+    manageKey.addAction(UIAction { [weak self] _ in self?.manageSubscription() },for:.touchUpInside)
+    termsKey.addAction(UIAction { _ in UIApplication.shared.open(URL(string:"https://controller.plus/terms")!) },for:.touchUpInside)
+    privacyKey.addAction(UIAction { _ in UIApplication.shared.open(URL(string:"https://controller.plus/privacy")!) },for:.touchUpInside)
+
+    for scroll in [leftScroll,rightScroll] {
+      scroll.alwaysBounceVertical = false; scroll.showsHorizontalScrollIndicator = false
+      scroll.contentInsetAdjustmentBehavior = .never; scroll.indicatorStyle = .black; addSubview(scroll)
+    }
+    addSubview(header)
+    applyFonts(); showFinish(animated:false); refresh()
+    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in self.applyFonts(); self.setNeedsLayout() }
     // An open page follows the store: a refund or expiry takes Pro away, an Ask to Buy approval
     // or a restore elsewhere brings it, without closing and reopening the page.
     NotificationCenter.default.addObserver(self, selector: #selector(entitlementChanged), name: Purchases.changed, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(motionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
   }
   required init?(coder: NSCoder) { fatalError() }
   @objc private func entitlementChanged() {
-    let wasActive = shownActive
+    let arrived = !shownActive && Purchases.shared.entitled && !busy
+    // A pending or failed notice is stale once Pro arrives.
+    if arrived { statusText = nil }
     refresh()
     // Pro that arrives while the page is open, from outside its own keys (an approval), gets
     // the same thanks as a purchase made here; the keys' own work celebrates when it finishes.
-    if !wasActive && shownActive && !busy { celebrate() }
+    if arrived { celebrate() }
   }
-  private func key(_ text: String, id: String, symbol: String? = nil, style: KeyButton.Style = .dark, action: @escaping () -> Void) -> KeyButton {
-    let key = KeyButton(text,symbol:symbol,style:style) { KeySounds.shared.play(.small); action() }
-    key.title.font = Theme.pixel(10,bold:true); key.titleInset = 5; key.accessibilityIdentifier = id
-    return key
+  @objc private func motionChanged() { showcase.animation = !reduceMotion }
+
+  // MARK: Type
+
+  /// Rounded system type that follows Dynamic Type, within limits the layout can hold.
+  private func font(_ size: CGFloat, _ weight: UIFont.Weight, cap: CGFloat = 1.35) -> UIFont {
+    UIFontMetrics(forTextStyle:.body).scaledFont(for:Theme.rounded(size,weight),maximumPointSize:size*cap,compatibleWith:traitCollection)
   }
+  private func applyFonts() {
+    let compact = bounds.height > 0 && bounds.height < 430
+    wordmark.font = font(compact ? 21 : 24,.heavy,cap:1.15); badge.font = font(13,.heavy,cap:1.15)
+    finishName.font = font(16,.semibold,cap:1.2)
+    lead.font = font(compact ? 15 : 16,.medium); status.font = font(15,.semibold)
+    terms.font = font(14,.regular); activeTitle.font = font(20,.bold); activeBody.font = font(15,.regular)
+    cta.title.font = font(19,.heavy,cap:1.25); cta.title.textColor = .hex("#14110a")
+    for key in [restoreKey,manageKey,termsKey,privacyKey] { key.titleLabel?.font = font(15,.semibold,cap:1.25) }
+    for card in planCards { card.applyFonts(name:font(17,.semibold),price:font(17,.bold)) }
+    benefits.attributedText = benefitText()
+  }
+  private func benefitText() -> NSAttributedString {
+    let pairs = [
+      (tr("YOUR CONTROLLER, YOUR LOOK"), tr("Animated finishes, Button sparks, sound packs and custom controller and LCD colours.")),
+      (tr("MORE WAYS TO PLAY"), tr("Streamer controls, macros, saved decks and per-game profiles.")),
+      (tr("THE PRO NETWORK"), tr("Direct play comes first. When it cannot connect, Pro can use the Pro relay network.")),
+      (tr("SUPPORT CONTROLLER+"), tr("Pro helps keep the base controller free. All controller modes and SDK games stay free.")),
+    ]
+    let text = NSMutableAttributedString(), heading = font(13,.heavy), body = font(15,.regular)
+    let gap = NSMutableParagraphStyle(); gap.paragraphSpacing = 12; gap.lineSpacing = 2
+    let tight = NSMutableParagraphStyle(); tight.paragraphSpacing = 3
+    for (i,(title,line)) in pairs.enumerated() {
+      text.append(NSAttributedString(string:title+"\n",attributes:[.font:heading,.foregroundColor:Self.softInk,.kern:0.6,.paragraphStyle:tight]))
+      text.append(NSAttributedString(string:line+(i == pairs.count-1 ? "" : "\n"),attributes:[.font:body,.foregroundColor:Self.ink,.paragraphStyle:gap]))
+    }
+    return text
+  }
+
+  // MARK: Layout
+
   override func layoutSubviews() {
     super.layoutSubviews()
-    let l = ProPanelLayout(size:bounds.size,safe:safeAreaInsets,squarePhone:ScreenFit.isSquarePhone(bounds.size))
-    shell.frame = l.shell; phone.frame = l.preview
-    screenView.frame = phone.bounds.insetBy(dx:6,dy:6); showcase.frame = screenView.bounds
-    finishLCD.frame = l.finish; document.frame = l.document
-    for (card,rect) in zip(planCards,l.plans) { card.frame = rect }
-    cta.frame = l.buy; up.frame = l.tools[0]; down.frame = l.tools[1]
-    restore.frame = l.tools[2]; manage.frame = l.tools[2]
-    terms.frame = l.links[0]; privacy.frame = l.links[1]; close.frame = l.links[2]
-    CATransaction.begin(); CATransaction.setDisableActions(true)
-    ring.frame = shell.bounds.insetBy(dx:5,dy:5); ringMask.frame = ring.bounds
-    let outline = UIBezierPath(roundedRect:ring.bounds,cornerRadius:36)
-    outline.append(UIBezierPath(roundedRect:ring.bounds.insetBy(dx:2,dy:2),cornerRadius:34).reversing())
-    ringMask.path = outline.cgPath
-    CATransaction.commit()
-    aurora.place(in:bounds,moving:!reduceMotion)
-    if !reduceMotion, ring.animation(forKey:"colour") == nil {
-      let colour = CABasicAnimation(keyPath:"colors"); colour.fromValue = ring.colors
-      colour.toValue = Array((ring.colors ?? []).reversed()); colour.duration = 3
-      colour.autoreverses = true; colour.repeatCount = .infinity; ring.add(colour,forKey:"colour")
+    arrange(safe:safeAreaInsets)
+  }
+  private var wasCompact: Bool?
+  /// Places every part for this size inside `safe`. Short landscape gives the controller the
+  /// leading 43% and the plans the rest; upright screens stack the controller, plans, terms and
+  /// Get Pro. Get Pro always follows the chosen plan's price and terms in the same scroll view,
+  /// so nobody sees it before what they pay; where that does not fit, the column scrolls to it.
+  func arrange(safe: UIEdgeInsets) {
+    let compact = bounds.height < 430
+    if wasCompact != compact { wasCompact = compact; applyFonts() }
+    let rtl = L10n.isRightToLeft
+    let side = max(16,max(safe.left,safe.right)+(max(safe.left,safe.right) > 0 ? 4 : 0))
+    let top = max(10,safe.top+(safe.top > 0 ? 2 : 0)), bottom = max(10,safe.bottom)
+    let wide = bounds.width > bounds.height*1.15
+    let maxWidth: CGFloat = wide ? 1040 : 560
+    let usable = min(bounds.width-side*2,maxWidth), x0 = (bounds.width-usable)/2
+    // Header: the wordmark and badge on the leading side, Close on the trailing side.
+    let headerHeight: CGFloat = 52
+    header.frame = CGRect(x:x0,y:top,width:usable,height:headerHeight)
+    let mark = wordmark.sizeThatFits(CGSize(width:usable-120,height:headerHeight))
+    let badgeSize = CGSize(width:badge.sizeThatFits(.zero).width+14,height:max(24,badge.font.lineHeight+6))
+    var parts = [CGRect(x:0,y:(headerHeight-mark.height)/2,width:min(mark.width,usable-120),height:mark.height),
+                 CGRect(x:min(mark.width,usable-120)+10,y:(headerHeight-badgeSize.height)/2,width:badgeSize.width,height:badgeSize.height),
+                 CGRect(x:usable-48,y:(headerHeight-48)/2,width:48,height:48)]
+    if rtl { parts = parts.map { mirror($0,usable) } }
+    wordmark.frame = parts[0]; badge.frame = parts[1]; closeKey.frame = parts[2]; closeKey.layer.cornerRadius = 24
+    let bodyTop = header.frame.maxY+(wide ? 6 : 8), bodyBottom = bounds.height-bottom
+    let available = bodyBottom-bodyTop
+    let active = shownActive
+    if wide {
+      let gap: CGFloat = usable > 900 ? 32 : 20
+      var leftWidth = floor((usable-gap)*0.43), rightWidth = usable-gap-leftWidth
+      // Tall tablets keep the plans a comfortable reading width.
+      if rightWidth > 520 { rightWidth = 520; leftWidth = usable-gap-rightWidth }
+      var left = CGRect(x:x0,y:bodyTop,width:leftWidth,height:available)
+      var right = CGRect(x:x0+leftWidth+gap,y:bodyTop,width:rightWidth,height:available)
+      if rtl { left = mirror(left,bounds.width); right = mirror(right,bounds.width) }
+      // Leading column: the controller and benefits scroll, the account links stay at its foot.
+      let links: CGFloat = 46, short = bounds.height < 340
+      // Trailing column: plans, the chosen plan's terms and then Get Pro, one scroll view that
+      // is only as tall as they are. With room to spare the account links sit under it too.
+      let keyHeight: CGFloat = bounds.height < 400 ? 52 : 58
+      let rowHeight: CGFloat = short ? 46 : bounds.height < 400 ? 50 : bounds.height > 700 ? 64 : 58
+      let planBottom = placePlans(in:rightScroll,y:0,width:right.width,rowHeight:rowHeight,active:active)
+      adopt(cta,in:rightScroll); cta.frame = CGRect(x:0,y:planBottom+16,width:right.width,height:keyHeight)
+      // A key that fits never leaves a few points of padding to scroll; one that does not keeps
+      // room for its shadow at the end.
+      let fits = cta.frame.maxY <= right.height
+      let content = fits ? min(cta.frame.maxY+6,right.height) : cta.frame.maxY+10
+      let linksRight = cta.frame.maxY+6+links <= right.height
+      rightScroll.frame = CGRect(x:right.minX,y:right.minY,width:right.width,height:min(right.height,content))
+      rightScroll.contentSize = CGSize(width:right.width,height:content)
+      // Leading column: the controller and benefits scroll; the account links stay at its foot
+      // unless they found room under Get Pro.
+      leftScroll.isHidden = false
+      leftScroll.frame = CGRect(x:left.minX,y:left.minY,width:left.width,height:left.height-(linksRight ? 0 : links+4))
+      // The controller takes what the benefit line leaves, so both show without scrolling.
+      let leadHeight = ceil(lead.sizeThatFits(CGSize(width:left.width,height:.greatestFiniteMagnitude)).height)
+      var y = placeHero(in:leftScroll,y:0,width:left.width,maxHeight:max(short ? 120 : 150,leftScroll.frame.height-leadHeight-14))
+      y = place(lead,in:leftScroll,y:y+12,width:left.width)
+      y = placeBenefits(in:leftScroll,y:y+14,width:left.width)
+      leftScroll.contentSize = CGSize(width:left.width,height:y+8)
+      placeLinks(in:self,frame:linksRight ? CGRect(x:right.minX,y:rightScroll.frame.maxY,width:right.width,height:links)
+                                          : CGRect(x:left.minX,y:left.maxY-links,width:left.width,height:links))
+    } else {
+      leftScroll.isHidden = true
+      rightScroll.frame = CGRect(x:0,y:bodyTop,width:bounds.width,height:bodyBottom-bodyTop+bottom)
+      let width = usable, inset = x0
+      var y: CGFloat = 4
+      let heroLimit = max(150,available*(bounds.height < 700 ? 0.30 : 0.34))
+      y = placeHero(in:rightScroll,y:y,width:width,maxHeight:heroLimit,x:inset)
+      y = place(lead,in:rightScroll,y:y+12,width:width,x:inset)
+      y = placePlans(in:rightScroll,y:y+14,width:width,rowHeight:56,active:active,x:inset)
+      // Get Pro follows the terms; on short screens the page scrolls to it.
+      adopt(cta,in:rightScroll); cta.frame = CGRect(x:inset,y:y+12,width:width,height:58); y = cta.frame.maxY
+      placeLinks(in:rightScroll,frame:CGRect(x:inset,y:y+6,width:width,height:46)); y += 52
+      y = placeBenefits(in:rightScroll,y:y+14,width:width,x:inset)
+      rightScroll.contentSize = CGSize(width:bounds.width,height:y+bottom+12)
+      if rtl { for v in rightScroll.subviews where !(v is UIImageView) { v.frame = mirror(v.frame,bounds.width) } }
     }
+    if wide && rtl {
+      for v in leftScroll.subviews where !(v is UIImageView) { v.frame = mirror(v.frame,leftScroll.frame.width) }
+      for v in rightScroll.subviews where !(v is UIImageView) { v.frame = mirror(v.frame,rightScroll.frame.width) }
+    }
+    // After a rotation or a shorter page, a scroller never rests past its new end.
+    for scroll in [leftScroll,rightScroll] where !scroll.isTracking && !scroll.isDecelerating {
+      let end = max(0,scroll.contentSize.height-scroll.bounds.height)
+      if scroll.contentOffset.x != 0 || scroll.contentOffset.y > end { scroll.contentOffset = CGPoint(x:0,y:min(scroll.contentOffset.y,end)) }
+    }
+  }
+  private func mirror(_ r: CGRect, _ width: CGFloat) -> CGRect { CGRect(x:width-r.maxX,y:r.minY,width:r.width,height:r.height) }
+  private func adopt(_ view: UIView, in parent: UIView) { if view.superview !== parent { parent.addSubview(view) } }
+  @discardableResult private func place(_ label: UILabel, in parent: UIView, y: CGFloat, width: CGFloat, x: CGFloat = 0) -> CGFloat {
+    adopt(label,in:parent)
+    guard !label.isHidden, (label.attributedText?.length ?? 0) > 0 else { label.frame = CGRect(x:x,y:y,width:width,height:0); return y }
+    let h = ceil(label.sizeThatFits(CGSize(width:width,height:.greatestFiniteMagnitude)).height)
+    label.frame = CGRect(x:x,y:y,width:width,height:h); return label.frame.maxY
+  }
+  /// The graphite well: the live controller, and under it the finish's name between previous
+  /// and next keys (or "Mix and match" for the user's own look).
+  private func placeHero(in parent: UIView, y: CGFloat, width: CGFloat, maxHeight: CGFloat, x: CGFloat = 0) -> CGFloat {
+    adopt(well,in:parent)
+    let caption: CGFloat = 46, pad: CGFloat = 12
+    let padHeight = max(70,min((width-pad*2)/2.05,maxHeight-caption-pad))
+    let padWidth = min(width-pad*2,padHeight*2.05)
+    well.frame = CGRect(x:x,y:y,width:width,height:padHeight+caption+pad)
+    showcase.frame = CGRect(x:(width-padWidth)/2,y:pad,width:padWidth,height:padHeight)
+    let row = CGRect(x:0,y:pad+padHeight,width:width,height:caption)
+    let mixing = previewLook != nil
+    previousFinish.isHidden = mixing; nextFinish.isHidden = mixing
+    previousFinish.frame = CGRect(x:10,y:row.minY+3,width:36,height:36)
+    nextFinish.frame = CGRect(x:width-46,y:row.minY+3,width:36,height:36)
+    if L10n.isRightToLeft { swap(&previousFinish.frame,&nextFinish.frame) }
+    finishName.frame = CGRect(x:54,y:row.minY,width:width-108,height:42)
+    let s: CGFloat = 7, inset: CGFloat = 9
+    for (screw,(px,py)) in zip(screws,[(inset,inset),(width-inset-s,inset),(inset,well.frame.height-inset-s),(width-inset-s,well.frame.height-inset-s)]) {
+      screw.frame = CGRect(x:px,y:py,width:s,height:s)
+      let path = UIBezierPath(ovalIn:CGRect(x:0,y:0,width:s,height:s))
+      path.move(to:CGPoint(x:1.6,y:s/2)); path.addLine(to:CGPoint(x:s-1.6,y:s/2))
+      screw.path = path.cgPath
+    }
+    return well.frame.maxY
+  }
+  /// The three plans (or the thank-you when Pro is active), any store message, and the chosen
+  /// plan's renewal or one-payment terms.
+  private func placePlans(in parent: UIView, y start: CGFloat, width: CGFloat, rowHeight: CGFloat, active: Bool, x: CGFloat = 0) -> CGFloat {
+    var y = start
+    adopt(plansBox,in:parent); plansBox.isHidden = active
+    for v in [activeTitle,activeBody] { v.isHidden = !active }
+    if active {
+      plansBox.frame = CGRect(x:x,y:y,width:width,height:0)
+      y = place(activeTitle,in:parent,y:y+2,width:width,x:x)
+      y = place(activeBody,in:parent,y:y+6,width:width,x:x)
+    } else {
+      var rowY: CGFloat = 0
+      for (i,card) in planCards.enumerated() {
+        let h = max(rowHeight,card.height(for:width))
+        card.frame = CGRect(x:0,y:rowY,width:width,height:h); rowY += h
+        if i < separators.count {
+          let scale = window?.screen.scale ?? 2
+          separators[i].frame = CGRect(x:0,y:rowY-1/scale,width:width,height:1/scale)
+        }
+      }
+      plansBox.frame = CGRect(x:x,y:y,width:width,height:rowY); y = plansBox.frame.maxY
+    }
+    status.isHidden = statusText == nil; status.text = statusText
+    if statusText != nil { y = place(status,in:parent,y:y+10,width:width,x:x) } else { adopt(status,in:parent); status.frame = .zero }
+    terms.isHidden = active || (terms.text ?? "").isEmpty
+    if !terms.isHidden { y = place(terms,in:parent,y:y+10,width:width,x:x) } else { adopt(terms,in:parent); terms.frame = .zero }
+    return y
+  }
+  private func placeBenefits(in parent: UIView, y: CGFloat, width: CGFloat, x: CGFloat = 0) -> CGFloat {
+    adopt(benefitsRule,in:parent)
+    benefitsRule.frame = CGRect(x:x,y:y,width:width,height:1)
+    return place(benefits,in:parent,y:y+14,width:width,x:x)
+  }
+  /// Restore (or Manage for a running subscription), Terms and Privacy as plain printed keys.
+  private func placeLinks(in parent: UIView, frame: CGRect) {
+    let keys = [restoreKey.isHidden ? manageKey : restoreKey,termsKey,privacyKey]
+    for key in [restoreKey,manageKey,termsKey,privacyKey] { adopt(key,in:parent) }
+    let width = max(44,(frame.width-16)/3)
+    for (i,key) in keys.enumerated() { key.frame = CGRect(x:frame.minX+CGFloat(i)*(width+8),y:frame.minY,width:width,height:frame.height) }
+    if L10n.isRightToLeft && parent === self {
+      let a = keys.first!.frame, c = keys.last!.frame; keys.first!.frame = c; keys.last!.frame = a
+    }
+  }
+
+  // MARK: Finishes
+
+  private func stepFinish(_ step: Int) {
+    guard previewLook == nil, !finishes.isEmpty else { return }
+    Theme.tap(); finishIndex = (finishIndex+step+finishes.count) % finishes.count
+    showFinish(animated:true)
+    UIAccessibility.post(notification:.announcement,argument:finishName.text)
   }
   private func showFinish(animated: Bool) {
-    guard !finishes.isEmpty else { return }
-    let finish = finishes[finishIndex % finishes.count]
-    let apply = { [self] in showcase.skinName = finish.id; finishLCD.text = finish.name.uppercased()+(finish.fx == .none ? "" : " · "+tr("ANIMATED")) }
-    if animated && !reduceMotion { UIView.transition(with:screenView,duration:0.45,options:.transitionCrossDissolve,animations:apply) }
-    else { apply() }
-  }
-  override func didMoveToSuperview() {
-    super.didMoveToSuperview(); finishTimer?.invalidate()
-    guard superview != nil else { return }
-    finishTimer = Timer.scheduledTimer(withTimeInterval:2.2,repeats:true) { [weak self] _ in
-      guard let self else { return }; self.finishIndex += 1; self.showFinish(animated:true)
+    let apply: () -> Void
+    if let look = previewLook {
+      apply = { [self] in showcase.look = look; showcase.connectionText = tr("MY LOOK"); finishName.text = tr("Mix and match") }
+    } else {
+      guard !finishes.isEmpty else { return }
+      if finishIndex == 0, let gold = finishes.firstIndex(where: { $0.id == "gold" }) { finishIndex = gold }
+      let finish = finishes[finishIndex % finishes.count]
+      apply = { [self] in showcase.skinName = finish.id; showcase.connectionText = tr("EVERY FINISH"); finishName.text = tr(finish.name) }
     }
+    if animated && !reduceMotion { UIView.transition(with:well,duration:0.3,options:.transitionCrossDissolve,animations:apply) }
+    else { apply() }
+    well.accessibilityLabel = finishName.text
   }
+
+  // MARK: Store
+
   /// A plan's price with its period: "$1.99 / month", "$14.99 / year" or "$39.99".
-  private func priceText(_ id: String, short: Bool = false) -> String? {
+  private func priceText(_ id: String) -> String? {
     guard let product = Purchases.shared.products[id] else {
       // Captures only (the simulator has no store prices).
       guard Self.capturePrice != nil else { return nil }
-      return ["pro.controller.plus.monthly": short ? "$1.99/mo" : "$1.99 / month", "pro.controller.plus.annual": short ? "$14.99/yr" : "$14.99 / year", "pro.controller.plus": "$39.99"][id]
+      return [Purchases.monthlyID: tr("{0} / month", "$1.99"), Purchases.annualID: tr("{0} / year", "$14.99"), Purchases.lifetimeID: "$39.99"][id]
     }
     guard let period = product.subscription?.subscriptionPeriod else { return product.displayPrice }
     // The store's own price, its period in the app's language.
     let price = product.displayPrice
     switch period.unit {
-    case .day where period.value == 7, .week: return short ? tr("{0}/wk", price) : tr("{0} / week", price)
-    case .day: return short ? tr("{0}/day", price) : tr("{0} / day", price)
-    case .month: return period.value == 1 ? (short ? tr("{0}/mo", price) : tr("{0} / month", price)) : (short ? tr("{0}/{1} months", price, period.value) : tr("{0} / {1} months", price, period.value))
-    case .year: return short ? tr("{0}/yr", price) : tr("{0} / year", price)
-    @unknown default: return short ? tr("{0}/period", price) : tr("{0} / period", price)
+    case .day where period.value == 7, .week: return tr("{0} / week", price)
+    case .day: return tr("{0} / day", price)
+    case .month: return period.value == 1 ? tr("{0} / month", price) : tr("{0} / {1} months", price, period.value)
+    case .year: return tr("{0} / year", price)
+    @unknown default: return tr("{0} / period", price)
     }
-  }
-  /// How much less a year costs than twelve months, from the store's prices ("SAVE 37%").
-  private func yearlySaving() -> String? {
-    if let m = Purchases.shared.products[Purchases.monthlyID]?.price, let y = Purchases.shared.products[Purchases.annualID]?.price, m > 0 {
-      let saving = Int((1 - NSDecimalNumber(decimal: y).doubleValue / (NSDecimalNumber(decimal: m).doubleValue * 12)) * 100)
-      return saving >= 5 ? tr("SAVE {0}%", saving) : nil
-    }
-    return Self.capturePrice != nil ? tr("SAVE {0}%", 37) : nil
   }
   private static var capturePrice: String? {
 #if DEBUG
@@ -142,75 +395,112 @@ final class ProView: UIView {
     return nil
 #endif
   }
+  private func planName(_ id: String) -> String {
+    [Purchases.monthlyID:tr("Monthly"),Purchases.annualID:tr("Yearly"),Purchases.lifetimeID:tr("Lifetime")][id] ?? ""
+  }
   func refresh() {
     let purchases = Purchases.shared, active = purchases.entitled
     shownActive = active
     let subscribed = active && purchases.entitledProduct != Purchases.lifetimeID
     for card in planCards {
-      let name = [Purchases.monthlyID:tr("MONTHLY"),Purchases.annualID:tr("YEARLY"),Purchases.lifetimeID:tr("LIFETIME")][card.id] ?? ""
-      card.set(name:name,price:priceText(card.id,short:true) ?? "…")
+      card.set(name:planName(card.id),price:priceText(card.id))
       card.isSelected = card.id == selectedPlan; card.isHidden = active
     }
-    restore.isHidden = active; manage.isHidden = !subscribed
     // A lifetime owner has no subscription to manage; the restore key stays available.
-    if active && !subscribed { restore.isHidden = false }
-    cta.title.text = active ? tr("PRO IS ACTIVE") : tr("GET PRO")
-    cta.isEnabled = !active && !busy && priceText(selectedPlan) != nil
-    var text = [
-      tr("YOUR CONTROLLER, YOUR LOOK"), tr("Animated finishes, Button sparks, sound packs and custom controller and LCD colours."), "",
-      tr("MORE WAYS TO PLAY"), tr("Streamer controls, macros, saved decks and per-game profiles."), "",
-      tr("THE PRO NETWORK"), tr("Direct play comes first. When it cannot connect, Pro can use the Pro relay network."), "",
-      tr("SUPPORT CONTROLLER+"), tr("Pro helps keep the base controller free. All controller modes and SDK games stay free."), "", "",
-    ].joined(separator: "\n")
+    restoreKey.isHidden = subscribed; manageKey.isHidden = !subscribed
+    let price = priceText(selectedPlan)
+    // No price after the store answered: the key only asks the store again.
+    let title = active ? tr("Pro is active") : storeUnavailable ? tr("Retry") : tr("Get Pro")
+    cta.title.text = title; cta.accessibilityLabel = title
+    cta.isEnabled = !active && !busy && !closing && (price != nil || storeUnavailable)
+    // Pro that is active reads as a gold plate, not a faded key.
+    if active { cta.alpha = 1 }
+    activeTitle.text = tr("Pro is active")
+    activeBody.text = tr("Thank you for supporting Controller+!")+"\n"+(subscribed ? tr("Manage or cancel your plan with MANAGE.") : tr("Your lifetime purchase is active on this Apple Account."))
     if active {
-      text += tr("PRO IS ACTIVE")+"\n"+tr("Thank you for supporting Controller+!")+"\n"+(subscribed ? tr("Manage or cancel your plan with MANAGE.") : tr("Your lifetime purchase is active on this Apple Account."))
-    } else if let price = priceText(selectedPlan) {
-      let name = selectedPlan == Purchases.monthlyID ? tr("MONTHLY") : selectedPlan == Purchases.annualID ? tr("YEARLY") : tr("LIFETIME")
-      text = tr("SELECTED: {0}", name)+"\n"+price+"\n\n"+text
-      text += selectedPlan == Purchases.lifetimeID
-        ? tr("ONE PAYMENT")+"\n"+tr("Pro is yours for life on this Apple Account, on every iPhone and iPad.")
-        : tr("SUBSCRIPTION")+"\n"+tr("Renews automatically at {0} until you cancel. Cancel in Settings > your name > Subscriptions at least a day before renewal.", price)
-      if selectedPlan == Purchases.annualID, let saving = yearlySaving() { text += "\n"+tr("{0} compared with twelve monthly payments.", saving) }
+      terms.text = nil
+    } else if let price {
+      terms.attributedText = termsText(selectedPlan == Purchases.lifetimeID
+        ? (tr("One payment"),tr("Pro is yours for life on this Apple Account, on every iPhone and iPad."))
+        : (tr("Subscription"),tr("Renews automatically at {0} until you cancel. Cancel in Settings > your name > Subscriptions at least a day before renewal.", price)))
+      if statusText == tr("Loading prices from the App Store…") || statusText == tr("App Store prices are unavailable. Close this page and try again.") { statusText = nil }
     } else {
-      text = (storeUnavailable ? tr("App Store prices are unavailable. Close this page and try again.") : tr("Loading prices from the App Store…"))+"\n\n"+text
-      if !requestedStore {
-        requestedStore = true
-        Task { [weak self] in
-          do { try await Purchases.shared.load() } catch { self?.storeUnavailable = true }
-          if Purchases.shared.plans.isEmpty { self?.storeUnavailable = true }
-          self?.refresh()
-        }
-      }
+      terms.text = nil
+      statusText = storeUnavailable ? tr("App Store prices are unavailable. Close this page and try again.") : tr("Loading prices from the App Store…")
+      if !requestedStore { loadPrices() }
     }
-    document.text = text+"\n\n"+tr("TERMS AND PRIVACY")+"\n"+tr("Use the physical keys below to read the terms or privacy policy. RESTORE checks purchases on this Apple Account.")
+    if active, statusText == tr("Loading prices from the App Store…") { statusText = nil }
+    updateSummary()
     setNeedsLayout()
+  }
+  /// The line under the controller. Pro already active keeps the plain description (the thanks
+  /// sits where the plans were); a held mix says what Get Pro and Close each do with it;
+  /// otherwise the page says the controller is free and what Pro adds.
+  private func updateSummary() {
+    if Purchases.shared.entitled { lead.text = tr("Every finish and effect, the Pro network, and support for Controller+.") }
+    else if previewLook != nil { lead.text = tr("Get Pro to keep this look. Closing brings back your previous look.") }
+    else { lead.text = tr("Play for free. Pro adds custom looks, sounds and effects.") }
+  }
+  private func termsText(_ parts: (String, String)) -> NSAttributedString {
+    let text = NSMutableAttributedString(string:parts.0+". ",attributes:[.font:font(14,.bold),.foregroundColor:Self.ink])
+    text.append(NSAttributedString(string:parts.1,attributes:[.font:font(14,.regular),.foregroundColor:Self.softInk]))
+    return text
+  }
+  /// Asks the store for prices once at a time. Whether the chosen plan then has one is read
+  /// from the products themselves, so one missing plan never hides the others or loads forever.
+  private func loadPrices() {
+    guard !loadingPrices else { return }
+    requestedStore = true; loadingPrices = true
+    Task { [weak self] in
+      try? await Purchases.shared.load()
+      guard let self else { return }
+      self.loadingPrices = false; self.refresh()
+    }
   }
   private func manageSubscription() {
     guard let scene = window?.windowScene else { return }
     Task { try? await AppStore.showManageSubscriptions(in:scene) }
   }
   private func buy() {
-    guard !busy, cta.isEnabled else { return }
-    busy = true; cta.isEnabled = false; document.heading = tr("OPENING THE APP STORE")
+    guard !busy, !closing, cta.isEnabled, !Purchases.shared.entitled else { return }
+    // The plan the user sees chosen now is the one bought, whatever happens to the page later.
+    let plan = selectedPlan
+    guard Purchases.shared.products[plan] != nil else {
+      // No store product. Without a price the key is Retry and only asks the store again; a
+      // capture's made-up price never buys anything.
+      if priceText(plan) == nil { statusText = nil; loadPrices(); refresh() }
+      return
+    }
+    busy = true; statusText = tr("Opening the App Store"); refresh()
     Analytics.shared.track("paywall_cta")
     Task { [weak self] in
-      let bought = (try? await Purchases.shared.buy(self?.selectedPlan ?? Purchases.monthlyID)) ?? false
-      guard let self else { return }; self.busy = false; self.document.heading = "CONTROLLER+ PRO"
-      self.refresh(); if bought { self.celebrate() }
+      var outcome: Purchases.Outcome
+      do { outcome = try await Purchases.shared.purchase(plan) }
+      catch StoreKitError.userCancelled { outcome = .cancelled }
+      catch { outcome = .failed }
+      guard let self else { return }
+      self.busy = false
+      switch outcome {
+      case .active, .cancelled: self.statusText = nil
+      case .pending: self.statusText = tr("Purchase pending.")
+      case .failed: self.statusText = tr("The purchase could not be completed. Try again later.")
+      }
+      self.refresh(); if outcome == .active { self.celebrate() }
     }
   }
   private func restorePurchase() {
-    guard !busy else { return }; busy = true; restore.isEnabled = false
-    document.heading = tr("CHECKING PURCHASES")
+    guard !busy else { return }; busy = true; restoreKey.isEnabled = false
+    statusText = tr("CHECKING PURCHASES"); refresh()
     Task { [weak self] in
       do { try await Purchases.shared.restore() } catch {
         guard let self else { return }
-        self.busy = false; self.restore.isEnabled = true
-        self.document.heading = tr("COULD NOT CHECK PURCHASES")
+        self.busy = false; self.restoreKey.isEnabled = true
+        self.statusText = tr("Could not check purchases. Try Restore again."); self.refresh()
         return
       }
-      guard let self else { return }; self.busy = false; self.restore.isEnabled = true; self.refresh()
-      self.document.heading = Purchases.shared.entitled ? tr("PURCHASE RESTORED") : tr("NO PURCHASE FOUND")
+      guard let self else { return }; self.busy = false; self.restoreKey.isEnabled = true
+      self.statusText = Purchases.shared.entitled ? tr("Purchase restored. Pro is active.") : tr("No Pro purchase found")
+      self.refresh()
       if Purchases.shared.entitled { self.celebrate() }
     }
   }
@@ -222,7 +512,7 @@ final class ProView: UIView {
     emitter.emitterPosition = CGPoint(x: bounds.midX, y: -10)
     emitter.emitterShape = .line
     emitter.emitterSize = CGSize(width: bounds.width, height: 1)
-    emitter.emitterCells = ["#ff4f8b", "#ffe259", "#4dffb8", "#4dc3ff", "#a14dff", "#ffffff"].map { hex in
+    emitter.emitterCells = ["#e8a417", "#ffd35a", "#d33a3a", "#2458c4", "#2e9a52", "#22211d"].map { hex in
       let cell = CAEmitterCell()
       cell.birthRate = 18
       cell.lifetime = 4
@@ -250,115 +540,96 @@ final class ProView: UIView {
   func present(in host: UIView) {
     frame = host.bounds; autoresizingMask = [.flexibleWidth,.flexibleHeight]; alpha = 0
     host.addSubview(self); Analytics.shared.track("paywall_view", source.map { ["source":$0] } ?? [:])
-    UIView.animate(withDuration:0.25) { self.alpha = 1 }
-    UIAccessibility.post(notification:.screenChanged,argument:document)
+    UIView.animate(withDuration:reduceMotion ? 0 : 0.25) { self.alpha = 1 }
+    UIAccessibility.post(notification:.screenChanged,argument:wordmark)
   }
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    // Say once that there is more to read below.
+    if window != nil { DispatchQueue.main.async { [weak self] in self?.leftScroll.flashScrollIndicators(); self?.rightScroll.flashScrollIndicators() } }
+  }
+  /// The VoiceOver two-finger scrub (the system back gesture) closes the page like Close.
+  override func accessibilityPerformEscape() -> Bool { dismissPage(); return true }
   @objc func dismissPage() {
-    finishTimer?.invalidate()
+    guard !closing else { return }; closing = true
     UIView.animate(withDuration:0.2,animations:{ self.alpha = 0 }) { _ in self.removeFromSuperview(); self.onClose?() }
   }
 }
 
-struct ProPanelLayout {
-  let shell: CGRect, preview: CGRect, finish: CGRect, document: CGRect, buy: CGRect
-  let plans: [CGRect], tools: [CGRect], links: [CGRect]
-  init(size: CGSize, safe: UIEdgeInsets, squarePhone: Bool = false) {
-    let area = CGRect(x:max(12,safe.left),y:max(12,safe.top),width:size.width-max(12,safe.left)-max(12,safe.right),height:size.height-max(12,safe.top)-max(12,safe.bottom))
-    shell = CGRect(x:area.midX-min(1280,area.width)/2,y:area.midY-min(1100,area.height)/2,width:min(1280,area.width),height:min(1100,area.height))
-    let inner = shell.insetBy(dx:shell.width < 400 ? 18 : 24,dy:18), gap: CGFloat = 8
-    let wide = inner.width > inner.height*1.25
-    let compact = !wide && inner.height < 540
-    var planHeight: CGFloat = compact ? 100 : 120, buyHeight: CGFloat = 44, planTop: CGFloat? = nil
-    let rail: CGRect
-    // The opened iPhone Duo's nearly square screen leaves half the right column empty in the
-    // usual arrangement. There the left column is the whole Pro story on one tall LCD, and the
-    // right column runs from the live finishes down to the plans, Get Pro and the footer keys.
-    let tall = wide && squarePhone
-    if tall {
-      let width = (inner.width-gap)*0.48
-      document = CGRect(x:inner.minX,y:inner.minY,width:width,height:inner.height-52)
-      rail = CGRect(x:inner.minX+width+gap,y:inner.minY,width:inner.width-width-gap,height:inner.height)
-      // Plans and Get Pro first take a little more height; the finishes take what is left, and
-      // what the finishes cannot use makes the plans taller (bigger prices) and parts the keys.
-      planHeight = 150; buyHeight = 60
-      let room = rail.height-44-gap*5-42-planHeight-buyHeight
-      let h = max(84,min(rail.width/2.05,room)), previewWidth = min(rail.width,h*2.05)
-      preview = CGRect(x:rail.midX-previewWidth/2,y:rail.minY,width:previewWidth,height:h)
-      finish = CGRect(x:rail.minX,y:preview.maxY+gap,width:rail.width,height:42)
-      let spare = max(0,room-h), grow = min(spare/2,40)
-      planHeight += grow
-      planTop = finish.maxY+gap*2+(spare-grow)/2
-    } else if wide {
-      let width = (inner.width-gap)*0.48
-      let h = min(width/2.05,inner.height*0.32,max(40,inner.height-206))
-      let previewWidth = min(width,h*2.05)
-      preview = CGRect(x:inner.minX+(width-previewWidth)/2,y:inner.minY,width:previewWidth,height:h)
-      finish = CGRect(x:inner.minX,y:preview.maxY+gap,width:width,height:42)
-      document = CGRect(x:inner.minX,y:finish.maxY+gap,width:width,height:inner.maxY-finish.maxY-gap-52)
-      rail = CGRect(x:inner.minX+width+gap,y:inner.minY,width:inner.width-width-gap,height:inner.height)
-    } else {
-      let h = compact ? 84 : min(inner.width/2.05,max(84,inner.height*0.19))
-      preview = CGRect(x:inner.minX,y:inner.minY,width:inner.width,height:h)
-      finish = CGRect(x:inner.minX,y:preview.maxY+gap,width:inner.width,height:42)
-      let railHeight = planHeight+156
-      rail = CGRect(x:inner.minX,y:inner.maxY-railHeight,width:inner.width,height:railHeight)
-      document = CGRect(x:inner.minX,y:finish.maxY+gap,width:inner.width,height:rail.minY-finish.maxY-gap*2)
-    }
-    let planWidth = (rail.width-gap*2)/3, top = planTop ?? rail.minY
-    plans = (0..<3).map { CGRect(x:rail.minX+CGFloat($0)*(planWidth+gap),y:top,width:planWidth,height:planHeight) }
-    let buyRect = CGRect(x:rail.minX,y:top+planHeight+gap,width:rail.width,height:buyHeight)
-    buy = buyRect
-    let keyWidth = (rail.width-gap*2)/3
-    if tall {
-      let footerWidth = (rail.width-gap*3)/4
-      let footer = (0..<4).map { CGRect(x:rail.minX+CGFloat($0)*(footerWidth+gap),y:rail.maxY-44,width:footerWidth,height:44) }
-      let scrollWidth = (document.width-gap)/2
-      tools = [CGRect(x:document.minX,y:document.maxY+gap,width:scrollWidth,height:44),CGRect(x:document.minX+scrollWidth+gap,y:document.maxY+gap,width:scrollWidth,height:44),footer[0]]
-      links = Array(footer.dropFirst())
-    } else if wide {
-      let footerWidth = (rail.width-gap*3)/4
-      let footer = (0..<4).map { CGRect(x:rail.minX+CGFloat($0)*(footerWidth+gap),y:rail.maxY-44,width:footerWidth,height:44) }
-      let scrollWidth = (document.width-gap)/2
-      tools = [CGRect(x:document.minX,y:document.maxY+gap,width:scrollWidth,height:44),CGRect(x:document.minX+scrollWidth+gap,y:document.maxY+gap,width:scrollWidth,height:44),footer[0]]
-      links = Array(footer.dropFirst())
-    } else {
-      let row = (0..<3).map { CGRect(x:rail.minX+CGFloat($0)*(keyWidth+gap),y:buyRect.maxY+gap,width:keyWidth,height:44) }
-      tools = row; links = row.map { $0.offsetBy(dx:0,dy:52) }
-    }
-  }
-}
-
-/// Prices sit on glass; the physical key below chooses the plan.
+/// One full-width plan row: a radio, the plan's name and its full price with period. A tap
+/// anywhere on the row chooses it.
 final class PlanCard: UIControl {
-  let id: String, display = InsetLCD()
-  private var planName = "", planPrice = ""
-  private lazy var key = KeyButton(tr("SELECT"),style:.dark) { [weak self] in self?.sendActions(for:.touchUpInside) }
+  let id: String
+  let nameLabel = UILabel(), priceLabel = UILabel()
+  private let radio = CAShapeLayer(), tick = CAShapeLayer()
+  private(set) var price: String?
   init(id: String) {
     self.id = id; super.init(frame:.zero)
-    display.textSize = 10; display.fitsText = true; display.isUserInteractionEnabled = false
-    key.title.font = Theme.pixel(9,bold:true); key.titleInset = 3
-    key.accessibilityIdentifier = "pro-plan-"+id
-    addSubview(display); addSubview(key)
+    for label in [nameLabel,priceLabel] {
+      label.textColor = ProView.ink; label.isUserInteractionEnabled = false; addSubview(label)
+    }
+    nameLabel.textAlignment = L10n.textStart; nameLabel.numberOfLines = 2; nameLabel.adjustsFontSizeToFitWidth = true; nameLabel.minimumScaleFactor = 0.8
+    priceLabel.numberOfLines = 2; priceLabel.textAlignment = .right
+    radio.lineWidth = 2; tick.lineWidth = 2.6; tick.fillColor = UIColor.clear.cgColor
+    tick.strokeColor = UIColor.hex("#22180a").cgColor; tick.lineCap = .round; tick.lineJoin = .round
+    layer.addSublayer(radio); layer.addSublayer(tick)
+    isAccessibilityElement = true; accessibilityIdentifier = "pro-plan-"+id
+    updateLook()
   }
   required init?(coder: NSCoder) { fatalError() }
-  func set(name: String, price: String) {
-    planName = name; planPrice = price; updateDisplay()
-    key.accessibilityLabel = tr("Choose {0}", name.lowercased(with: L10n.locale))+", "+price
+  func applyFonts(name: UIFont, price: UIFont) { nameLabel.font = name; priceLabel.font = price; setNeedsLayout() }
+  func set(name: String, price: String?) {
+    self.price = price
+    nameLabel.text = name; priceLabel.text = price ?? "…"
+    accessibilityLabel = name+", "+(price ?? tr("Loading prices from the App Store…"))
+    setNeedsLayout()
   }
-  private func updateDisplay() {
-    let compact = bounds.height > 0 && bounds.height < 120
-    display.heading = compact ? "" : planName
-    display.text = compact ? planName+"\n"+planPrice : planPrice.replacingOccurrences(of:"/",with:"\n/")
+  private var leading: CGFloat { 54 }
+  /// Name and price share a line when they fit; otherwise the price goes under the name.
+  private func stacked(_ width: CGFloat) -> Bool {
+    let room = width-leading-16
+    return nameLabel.intrinsicContentSize.width+priceLabel.intrinsicContentSize.width+14 > room
   }
-  override var isSelected: Bool { didSet {
-    key.title.text = isSelected ? tr("SELECTED") : tr("SELECT")
-    if isSelected { key.accessibilityTraits.insert(.selected) } else { key.accessibilityTraits.remove(.selected) }
-    display.style = isSelected ? .init(back:.hex("#ffe293"),ink:.hex("#3b2c15"),glow:false) : .init(back:.hex("#a9b88d"),ink:.hex("#1f3020"),glow:false)
-  } }
+  func height(for width: CGFloat) -> CGFloat {
+    guard stacked(width) else { return 0 }
+    let room = width-leading-16
+    let name = nameLabel.sizeThatFits(CGSize(width:room,height:.greatestFiniteMagnitude)).height
+    let price = priceLabel.sizeThatFits(CGSize(width:room,height:.greatestFiniteMagnitude)).height
+    return ceil(name+price+22)
+  }
+  override var isSelected: Bool { didSet { updateLook() } }
+  override var isHighlighted: Bool { didSet { updateLook() } }
+  private func updateLook() {
+    backgroundColor = isSelected ? .hex("#fcedc2") : isHighlighted ? .hex("#f1eee4") : .clear
+    radio.fillColor = (isSelected ? ProView.amber : UIColor.hex("#fbfaf6")).cgColor
+    radio.strokeColor = (isSelected ? UIColor.hex("#9a6b05") : UIColor.hex("#8a8474")).cgColor
+    tick.isHidden = !isSelected
+    if isSelected { accessibilityTraits = [.button,.selected] } else { accessibilityTraits = .button }
+  }
   override func layoutSubviews() {
-    super.layoutSubviews(); updateDisplay()
-    let height = max(0,bounds.height-52)
-    display.frame = CGRect(x:0,y:0,width:bounds.width,height:height)
-    key.frame = CGRect(x:0,y:height+8,width:bounds.width,height:44)
+    super.layoutSubviews()
+    let rtl = L10n.isRightToLeft
+    func flip(_ r: CGRect) -> CGRect { rtl ? CGRect(x:bounds.width-r.maxX,y:r.minY,width:r.width,height:r.height) : r }
+    let d: CGFloat = 26, circle = flip(CGRect(x:16,y:(bounds.height-d)/2,width:d,height:d))
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    radio.frame = circle; radio.path = UIBezierPath(ovalIn:CGRect(x:1,y:1,width:d-2,height:d-2)).cgPath
+    tick.frame = circle
+    let path = UIBezierPath(); path.move(to:CGPoint(x:7.5,y:13.5)); path.addLine(to:CGPoint(x:11.5,y:17.5)); path.addLine(to:CGPoint(x:18.5,y:9))
+    tick.path = path.cgPath
+    CATransaction.commit()
+    let room = bounds.width-leading-16
+    priceLabel.textAlignment = rtl ? .left : .right
+    if stacked(bounds.width) {
+      let name = ceil(nameLabel.sizeThatFits(CGSize(width:room,height:.greatestFiniteMagnitude)).height)
+      let price = ceil(priceLabel.sizeThatFits(CGSize(width:room,height:.greatestFiniteMagnitude)).height)
+      let y = (bounds.height-name-price-2)/2
+      nameLabel.frame = flip(CGRect(x:leading,y:y,width:room,height:name))
+      priceLabel.textAlignment = L10n.textStart
+      priceLabel.frame = flip(CGRect(x:leading,y:y+name+2,width:room,height:price))
+    } else {
+      let priceWidth = ceil(priceLabel.intrinsicContentSize.width)
+      priceLabel.frame = flip(CGRect(x:bounds.width-16-priceWidth,y:0,width:priceWidth,height:bounds.height))
+      nameLabel.frame = flip(CGRect(x:leading,y:0,width:room-priceWidth-14,height:bounds.height))
+    }
   }
 }

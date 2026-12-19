@@ -166,9 +166,11 @@ final class ControllerPad: UIView {
   var pixelFX: PixelFX = .off { didSet { mirror?.pixelFX = pixelFX } }
   private var proPart: PartLayer?, proGlow = CALayer(), proDown = false
   /// The menu console's WEBSITE / APP key (opens controller.plus) and SHARE key (sends the link).
+  var onLanguage: (() -> Void)?
   var onWebsite: (() -> Void)?, onShare: ((UIView) -> Void)?
   /// The menu console's printed contact address: a plain email to it.
   var onContact: (() -> Void)?
+  private var languagePart: PartLayer?, languageDown = false
   private var websitePart: PartLayer?, sharePart: PartLayer?, websiteDown = false, shareDown = false
   var player = "PLAYER" { didSet { screen.player = player; mirror?.screen.player = player } }
   var connectionText = "Not connected · —" { didSet { screen.connection = connectionText; mirror?.screen.connection = connectionText } }
@@ -262,7 +264,7 @@ final class ControllerPad: UIView {
   private var stickValues: [CGPoint] = [.zero, .zero]
   private var dpadDirections = Set<Int>()
 
-  private enum Target: Equatable { case button(Int), dpad, stick(Int), menu, pro, part(String), website, share, contact }
+  private enum Target: Equatable { case button(Int), dpad, stick(Int), menu, language, pro, part(String), website, share, contact }
   private struct Touch { var target: Target; var point: CGPoint; var began: CFTimeInterval; var travelled: CGFloat; var vertical = false }
   private var touches: [ObjectIdentifier: Touch] = [:]
   private var pulses: [Int: CFTimeInterval] = [:]
@@ -382,7 +384,9 @@ final class ControllerPad: UIView {
     sticks = [layout.leftStick, layout.rightStick].enumerated().map { i, c in c == nil ? nil : part(3) { [weak self] ctx in self?.paintStick(ctx, i) } }
     select = part(2) { [weak self] ctx in self?.paintKey(ctx, select: true) }
     start = part(2) { [weak self] ctx in self?.paintKey(ctx, select: false) }
-    menu = part(2) { [weak self] ctx in self?.paintMenu(ctx) }
+    if layout.kind != .console { menu = part(2) { [weak self] ctx in self?.paintMenu(ctx) } }
+    languagePart?.removeFromSuperlayer()
+    languagePart = layout.languageKey == nil ? nil : part(3) { [weak self] ctx in self?.paintLanguage(ctx) }
     proPart?.removeFromSuperlayer()
     proPart = layout.proKey == nil ? nil : part(3) { [weak self] ctx in self?.paintPro(ctx) }
     websitePart?.removeFromSuperlayer(); sharePart?.removeFromSuperlayer()
@@ -457,6 +461,7 @@ final class ControllerPad: UIView {
     place(start, keyBox(select: false), pad: 8)
     let mr = layout.menuRadius
     place(menu, CGRect(x: layout.menu.x - mr, y: layout.menu.y - mr, width: mr * 2, height: mr * 2), pad: 10)
+    if let c = layout.languageKey { place(languagePart, linkBox(c, layout.languageSize), pad: 12) }
     if let c = layout.websiteKey { place(websitePart, linkBox(c, layout.websiteSize), pad: 12) }
     if let c = layout.shareKey { place(sharePart, linkBox(c, layout.shareSize), pad: 12) }
     if let c = layout.proKey {
@@ -577,8 +582,10 @@ final class ControllerPad: UIView {
     let keyWell = t.dpadRecess.shade(-0.06)
     if layout.hasSelect { recess(ctx, layout.pill(layout.select, length: layout.pillLength + 6, thickness: layout.pillThickness + 6, angle: layout.pillAngle), keyWell, depth: 0.6) }
     if layout.hasStart { recess(ctx, layout.pill(layout.start, length: layout.pillLength + 6, thickness: layout.pillThickness + 6, angle: layout.pillAngle), keyWell, depth: 0.6) }
-    let menuWell = layout.menuRadius + 3
-    recess(ctx, CGPath(ellipseIn: CGRect(x: layout.menu.x - menuWell, y: layout.menu.y - menuWell, width: menuWell * 2, height: menuWell * 2), transform: nil), keyWell, depth: 0.6)
+    if layout.kind != .console {
+      let menuWell = layout.menuRadius + 3
+      recess(ctx, CGPath(ellipseIn: CGRect(x: layout.menu.x - menuWell, y: layout.menu.y - menuWell, width: menuWell * 2, height: menuWell * 2), transform: nil), keyWell, depth: 0.6)
+    }
     // The screen bezel and its glass.
     let bezel = CGPath(roundedRect: layout.lcd, cornerWidth: 18, cornerHeight: 18, transform: nil)
     Paint.linear(ctx, bezel, [t.bezel.shade(0.25), t.bezel, t.bezel.shade(-0.25)], from: CGPoint(x: 0, y: layout.lcd.minY), to: CGPoint(x: 0, y: layout.lcd.maxY), locations: [0, 0.4, 1])
@@ -596,8 +603,10 @@ final class ControllerPad: UIView {
     var tb = CGAffineTransform(translationX: left + bw / 2, y: layout.brand.y), tp = CGAffineTransform(translationX: left + bw + gap + pw / 2, y: layout.brand.y - layout.brandSize * 0.05)
     deboss(ctx, brand.copy(using: &tb)!, t.print)
     deboss(ctx, plus.copy(using: &tp)!, t.mixed ? t.print : t.fx == .none ? UIColor.hex("#c8323a") : (t.accent.first ?? t.print))
-    let menuWord = Paint.glyphs(layout.kind == .console ? tr("BACK") : tr("MENU"), font: Paint.rounded(layout.keyNameSize, .bold), center: CGPoint(x: layout.menu.x, y: layout.menu.y + layout.menuRadius + (layout.kind == .complete ? 11 : 13)), tracking: 0.5, fit: layout.menuRadius * 2 + 24)
-    printName(ctx, menuWord, t.print)
+    if layout.kind != .console {
+      let menuWord = Paint.glyphs(tr("MENU"), font: Paint.rounded(layout.keyNameSize, .bold), center: CGPoint(x: layout.menu.x, y: layout.menu.y + layout.menuRadius + (layout.kind == .complete ? 11 : 13)), tracking: 0.5, fit: layout.menuRadius * 2 + 24)
+      printName(ctx, menuWord, t.print)
+    }
     // The contact address, printed in full under the console's screen, never translated or cased.
     if let c = layout.contact {
       printName(ctx, Paint.glyphs(ProblemReport.recipient, font: Paint.rounded(PadLayout.contactSize, .bold), center: c, tracking: 0.3, fit: layout.lcd.width - 16), t.print)
@@ -1203,12 +1212,38 @@ final class ControllerPad: UIView {
     recess(ctx, CGPath(roundedRect: well, cornerWidth: well.height / 2, cornerHeight: well.height / 2, transform: nil), theme.dpadRecess, depth: 0.9)
     let path = CGPath(roundedRect: r, cornerWidth: s.height / 2, cornerHeight: s.height / 2, transform: nil)
     paintRubber(ctx, path, pressed: down, tint: website ? DesktopLink.teal : UIColor.hex("#3a3a44"))
-    let word = website ? DesktopLink.key : DesktopLink.shareKey
-    // A longer word in another language shrinks evenly to stay inside the pill, clear of its
-    // round ends; English is drawn exactly as before.
-    let g = Paint.glyphs(word, font: Paint.rounded(website ? 13 : 12, .black), center: CGPoint(x: r.midX, y: r.midY + 1), fit: r.width - 2 * max(9, s.height * 0.28))
+    let g = Self.linkLabel(website ? DesktopLink.key : DesktopLink.shareKey, website: website, key: r)
     ctx.addPath(g); ctx.setFillColor(UIColor.white.cgColor); ctx.fillPath()
   }
+  /// The word on WEBSITE / APP or SHARE for the key face `key` (pressed or not). Its measured ink
+  /// shrinks evenly, in every language including English, until it fits a content area clearly
+  /// smaller than the pill: 74% of WEBSITE / APP's width or 63% of SHARE's, and 42% of the
+  /// height. The natural size is the ceiling, so a short word is never enlarged.
+  static func linkLabel(_ word: String, website: Bool, key r: CGRect) -> CGPath {
+    Paint.glyphs(word, font: Paint.rounded(website ? 13 : 12, .black), center: CGPoint(x: r.midX, y: r.midY + 1),
+      inside: CGSize(width: r.width * (website ? 0.74 : 0.63), height: r.height * 0.42))
+  }
+  private func paintLanguage(_ ctx: CGContext) {
+    guard let c = layout.languageKey else { return }
+    let box = linkBox(c, layout.languageSize)
+    let well = box.insetBy(dx: -7, dy: -6)
+    recess(ctx, CGPath(roundedRect: well, cornerWidth: well.height/2, cornerHeight: well.height/2, transform: nil), theme.dpadRecess, depth: 0.9)
+    let face = box.offsetBy(dx: 0, dy: languageDown ? 2 : 0)
+    paintRubber(ctx, CGPath(roundedRect: face, cornerWidth: 18, cornerHeight: 18, transform: nil), pressed: languageDown, tint: UIColor.hex("#3456aa"))
+    // A globe remains recognisable even if the current language is unfamiliar.
+    ctx.saveGState()
+    let point = CGPoint(x: face.minX + 21, y: face.midY + 1)
+    let globe = CGRect(x: point.x-8, y: point.y-8, width: 16, height: 16)
+    ctx.setStrokeColor(UIColor.white.cgColor); ctx.setLineWidth(1.4)
+    ctx.strokeEllipse(in: globe); ctx.strokeEllipse(in: globe.insetBy(dx: 4.5, dy: 0))
+    ctx.move(to: CGPoint(x: globe.minX, y: point.y)); ctx.addLine(to: CGPoint(x: globe.maxX, y: point.y)); ctx.strokePath()
+    let label = face.width < 110 ? L10n.Parts(L10n.tag).language.uppercased() : tr("Language").shownUppercased
+    let word = Paint.glyphs(label, font: Paint.rounded(13, .black),
+      center: CGPoint(x: face.midX+10, y: point.y), inside: CGSize(width: face.width-44, height: face.height*0.42))
+    ctx.addPath(word); ctx.setFillColor(UIColor.white.cgColor); ctx.fillPath()
+    ctx.restoreGState()
+  }
+
   /// The Get Pro key: a gold pill with a star, unmistakably the one to press.
   private func paintPro(_ ctx: CGContext) {
     guard let c = layout.proKey else { return }
@@ -1226,7 +1261,8 @@ final class ControllerPad: UIView {
     // page's own translation and shrinks evenly to stay inside the pill (English as before).
     let active = Purchases.shared.available
     let word = "★ " + (active ? "PRO" : tr("GET PRO"))
-    let g = Paint.glyphs(word, font: Paint.rounded(active ? 20 : 17, .black), center: CGPoint(x: r.midX, y: r.midY + 1), fit: r.width - 2 * max(12, s.height * 0.32))
+    // Star and word together, ink-centred on the face as drawn (r already carries the press).
+    let g = Paint.glyphs(word, font: Paint.rounded(active ? 20 : 17, .black), center: CGPoint(x: r.midX, y: r.midY), fit: r.width - 2 * max(12, s.height * 0.32))
     ctx.addPath(g)
     ctx.setFillColor(UIColor.hex("#4a2a00").cgColor)
     ctx.fillPath()
@@ -1235,14 +1271,6 @@ final class ControllerPad: UIView {
     let r = layout.menuRadius, c = layout.menu
     let circle = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil)
     paintRubber(ctx, circle, pressed: menuDown)
-    if layout.kind == .console {
-      // In the menu the key is BACK (Kaan, 18 Dec 2026): a hooked arrow, as on a TV remote.
-      let arrow = MenuKeyIcon.backArrow(center: CGPoint(x: c.x, y: c.y + (menuDown ? 1 : 0)), s: r * 0.5)
-      ctx.addPath(arrow.shaft)
-      ctx.setStrokeColor(theme.print.shade(0.25).cgColor); ctx.setLineWidth(r * 0.17); ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.strokePath()
-      ctx.addPath(arrow.head); ctx.setFillColor(theme.print.shade(0.25).cgColor); ctx.fillPath()
-      return
-    }
     // A gear, engraved.
     let gear = CGMutablePath(), teeth = 8, outer = r * 0.62, inner = r * 0.46
     for i in 0..<(teeth * 2) {
@@ -1407,9 +1435,10 @@ final class ControllerPad: UIView {
       return StandardControls.index(t.id).map { .button($0) }
     }
     func within(_ c: CGPoint?, _ r: CGFloat) -> Bool { c.map { hypot(p.x - $0.x, p.y - $0.y) <= r } ?? false }
-    if layout.menuHit(16).contains(p) { return .menu }
+    if let c = layout.languageKey, linkBox(c, layout.languageSize).insetBy(dx: -5, dy: -8).contains(p) { return .language }
+    if layout.kind != .console, layout.menuHit(16).contains(p) { return .menu }
     if let c = layout.proKey, CGRect(x: c.x - layout.proSize.width / 2 - 12, y: c.y - layout.proSize.height / 2 - 12, width: layout.proSize.width + 24, height: layout.proSize.height + 24).contains(p) { return .pro }
-    // Their touch areas stop halfway to Get Pro's and to each other's, so none share a point.
+    // The contact strip and the three blue, teal and black keys have separate touch areas.
     if let c = layout.websiteKey, linkBox(c, layout.websiteSize).insetBy(dx: -2, dy: -8).contains(p) { return .website }
     if let c = layout.shareKey, linkBox(c, layout.shareSize).insetBy(dx: -2, dy: -8).contains(p) { return .share }
     if layout.contactBox?.contains(p) == true { return .contact }
@@ -1470,6 +1499,7 @@ final class ControllerPad: UIView {
         proPart?.setNeedsDisplay()
         PressFeedback.press(.button)
       }
+      if target == .language { languageDown = true; languagePart?.setNeedsDisplay(); PressFeedback.press(.small) }
       if target == .contact { PressFeedback.press(.small) }
       if target == .website || target == .share {
         if target == .website { websiteDown = true; websitePart?.setNeedsDisplay() } else { shareDown = true; sharePart?.setNeedsDisplay() }
@@ -1520,6 +1550,10 @@ final class ControllerPad: UIView {
         proDown = false
         proPart?.setNeedsDisplay()
         if target(t.location(in: self)) == .pro { onPro?() }
+      }
+      if touch.target == .language {
+        languageDown = false; languagePart?.setNeedsDisplay()
+        if target(t.location(in: self)) == .language { onLanguage?() }
       }
       if touch.target == .website {
         websiteDown = false; websitePart?.setNeedsDisplay()
@@ -1576,7 +1610,7 @@ final class ControllerPad: UIView {
         sticksNow[i] = v
         c.axes[i * 2] = v.x
         c.axes[i * 2 + 1] = v.y
-      case .menu, .pro, .website, .share, .contact: break
+      case .menu, .language, .pro, .website, .share, .contact: break
       }
     }
     let now = CACurrentMediaTime()
@@ -1707,6 +1741,7 @@ final class ControllerPad: UIView {
     dpadDirections = []
     stickValues = [.zero, .zero]
     menuDown = false
+    if languageDown { languageDown = false; languagePart?.setNeedsDisplay() }
     if proDown || websiteDown || shareDown {
       proDown = false; websiteDown = false; shareDown = false
       proPart?.setNeedsDisplay(); websitePart?.setNeedsDisplay(); sharePart?.setNeedsDisplay()
@@ -1791,13 +1826,25 @@ final class ControllerPad: UIView {
         elements.append(e)
       }
     }
-    let m = AccessibleButton(accessibilityContainer: self)
-    m.action = { [weak self] in self?.onMenu?() }
-    m.accessibilityLabel = layout.kind == .console ? tr("Back") : tr("Menu")
-    m.accessibilityIdentifier = "Controller options"
-    m.accessibilityFrameInContainerSpace = layout.menuHit(16).applying(mapping)
-    m.accessibilityTraits = .button
-    elements.append(m)
+    if layout.kind != .console {
+      let m = AccessibleButton(accessibilityContainer: self)
+      m.action = { [weak self] in self?.onMenu?() }
+      m.accessibilityLabel = tr("Menu")
+      m.accessibilityIdentifier = "Controller options"
+      m.accessibilityFrameInContainerSpace = layout.menuHit(16).applying(mapping)
+      m.accessibilityTraits = .button
+      elements.append(m)
+    }
+    if let c = layout.languageKey {
+      let button = AccessibleButton(accessibilityContainer: self)
+      button.action = { [weak self] in self?.onLanguage?() }
+      button.accessibilityLabel = tr("Language")
+      button.accessibilityValue = L10n.nativeName(L10n.tag)
+      button.accessibilityIdentifier = "language"
+      button.accessibilityTraits = .button
+      button.accessibilityFrameInContainerSpace = linkBox(c, layout.languageSize).insetBy(dx: -5, dy: -8).applying(mapping)
+      elements.insert(button, at: 0)
+    }
     if let c = layout.proKey {
       let pro = AccessibleButton(accessibilityContainer: self)
       pro.action = { [weak self] in self?.onPro?() }

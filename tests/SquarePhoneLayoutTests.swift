@@ -56,29 +56,23 @@ final class SquarePhoneLayoutTests: XCTestCase {
     XCTAssertFalse(ScreenFit.isSquarePhone(CGSize(width: 1180, height: 820), idiom: .pad))
     XCTAssertFalse(ScreenFit.isSquarePhone(CGSize(width: 1376, height: 1032), idiom: .pad))
   }
-  /// Pro on the opened Duo: no large empty corner, every part on the shell and clear of the rest.
-  @MainActor func testProUsesTheOpenedDuoAndKeepsOtherScreens() {
+  /// Pro on the opened Duo: the controller and benefits on the leading side; plans, terms, Get
+  /// Pro and the account links follow each other on the trailing side with no large empty band.
+  @MainActor func testProUsesTheOpenedDuo() throws {
     let duo = CGSize(width: 951, height: 669), safe = UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 0)
-    let l = ProPanelLayout(size: duo, safe: safe, squarePhone: true)
-    let parts = [l.preview, l.finish, l.document, l.buy] + l.plans + l.tools + l.links
-    for (i, part) in parts.enumerated() {
-      XCTAssertTrue(l.shell.contains(part), "\(part)")
-      XCTAssertGreaterThanOrEqual(part.width, 44); XCTAssertGreaterThanOrEqual(part.height, 40)
-      for other in parts.dropFirst(i + 1) { XCTAssertFalse(part.intersects(other), "\(part) / \(other)") }
+    let page = ProView(frame: CGRect(origin: .zero, size: duo)); page.layoutIfNeeded(); page.arrange(safe: safe)
+    func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    func frame(_ id: String) throws -> CGRect {
+      let view = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == id && !$0.isHidden }, id)
+      return view.convert(view.bounds, to: page)
     }
-    // The right column holds the finishes, plans, Get Pro and the footer, top to bottom, and the
-    // largest empty band in it is small.
-    let rail = [l.preview, l.finish, l.plans[0], l.buy, l.links[0]]
-    let bands = zip(rail.map(\.maxY), rail.dropFirst().map(\.minY)).map { $1 - $0 }
-    XCTAssertLessThan(bands.max() ?? 0, 60, "\(bands)")
-    XCTAssertGreaterThan(l.document.height, l.shell.height * 0.75, "the story gets the whole left column")
-    // The old arrangement on this screen, for the record: its right column was mostly empty.
-    let old = ProPanelLayout(size: duo, safe: safe)
-    XCTAssertGreaterThan(old.links[0].minY - old.buy.maxY, 250)
-    // Ordinary phones and iPads are unchanged by the flag's absence.
-    for size in [CGSize(width: 874, height: 402), CGSize(width: 1180, height: 820), CGSize(width: 402, height: 874)] {
-      let a = ProPanelLayout(size: size, safe: .zero), b = ProPanelLayout(size: size, safe: .zero, squarePhone: false)
-      XCTAssertEqual(a.document, b.document); XCTAssertEqual(a.buy, b.buy); XCTAssertEqual(a.plans, b.plans)
-    }
+    let plans = try Purchases.productIDs.map { try frame("pro-plan-" + $0) }, buy = try frame("pro-buy")
+    let links = try ["pro-restore", "pro-terms", "pro-privacy"].map(frame), pad = try XCTUnwrap(descendants(page).first { $0 is ControllerPad })
+    let hero = pad.convert(pad.bounds, to: page)
+    XCTAssertLessThan(hero.maxX, plans[0].minX, "controller leads, plans trail")
+    XCTAssertGreaterThan(hero.width, duo.width * 0.3, "a large live controller")
+    XCTAssertLessThan(buy.minY - plans[2].maxY, 200, "Get Pro follows the plans and terms")
+    for link in links { XCTAssertGreaterThan(link.minY, buy.maxY); XCTAssertLessThanOrEqual(link.maxY, duo.height - safe.bottom) }
+    XCTAssertGreaterThanOrEqual(buy.height, 52)
   }
 }

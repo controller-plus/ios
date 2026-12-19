@@ -73,19 +73,33 @@ import StoreKit
     onChanged?()
     NotificationCenter.default.post(name: Self.changed, object: self)
   }
+  /// How a Buy ended. Only `active` means a verified purchase made this phone Pro.
+  enum Outcome: Equatable {
+    /// Verified, finished and Pro is active.
+    case active
+    /// The user closed the App Store sheet.
+    case cancelled
+    /// Waiting for approval (Ask to Buy) or for the payment to clear; `listen()` finishes it.
+    case pending
+    /// No product, an unverified transaction, or a verified one that did not make Pro active.
+    case failed
+  }
   /// Buys a plan (by default the monthly one, the lowest entry price).
-  func buy(_ id: String = monthlyID) async throws -> Bool {
+  func buy(_ id: String = monthlyID) async throws -> Bool { try await purchase(id) == .active }
+  /// Buys exactly `id` and says how it ended. Errors from the store are thrown.
+  func purchase(_ id: String) async throws -> Outcome {
     if products[id] == nil { try await load() }
-    guard let product = products[id] else { return false }
+    guard let product = products[id] else { return .failed }
     switch try await product.purchase(options: Analytics.shared.accountToken.map { [.appAccountToken($0)] } ?? []) {
     case .success(let verification):
-      guard case .verified(let transaction) = verification else { return false }
+      guard case .verified(let transaction) = verification else { return .failed }
       await transaction.finish()
       Analytics.shared.purchased(product, transaction: transaction.id, original: transaction.originalID)
       await restoreState()
-      return entitled
-    case .pending, .userCancelled: return false
-    @unknown default: return false
+      return entitled ? .active : .failed
+    case .pending: return .pending
+    case .userCancelled: return .cancelled
+    @unknown default: return .failed
     }
   }
   func restore() async throws {

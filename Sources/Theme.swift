@@ -56,6 +56,15 @@ final class KeyCapLabel: UILabel {
 final class KeyButton: UIControl {
   var hapticsOnPress = true
   var titleInset: CGFloat = 10 { didSet { setNeedsLayout() } }
+  /// Opt-in: the title's measured ink is shrunk evenly from the font set before this is turned on
+  /// (never enlarged) until it sits inside `titleSafeArea`, centred, on one line.
+  var fitsTitleInk = false { didSet {
+    inkFont = fitsTitleInk ? title.font : nil; inkFitted = nil
+    if fitsTitleInk { title.numberOfLines = 1 }
+    setNeedsLayout()
+  } }
+  private var inkFont: UIFont?
+  private var inkFitted: (text: String, size: CGSize, font: UIFont, offset: CGPoint)?
   private(set) var touchAt: Double?
   override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
     touchAt = touch.timestamp*1000; return super.beginTracking(touch,with:event)
@@ -214,10 +223,32 @@ final class KeyButton: UIControl {
       title.frame = CGRect(x: icon.frame.maxX + 8, y: body.minY, width: titleWidth, height: body.height)
     } else if hasIcon {
       icon.frame = CGRect(x: body.midX - iconSize / 2, y: body.midY - iconSize / 2, width: iconSize, height: iconSize)
+    } else if let base = inkFont {
+      // Measured once per text and size, not per press: the press only moves the face.
+      let text = title.text ?? "", safe = Self.titleSafeArea(face: body, radius: radius, inset: titleInset)
+      if inkFitted == nil || inkFitted!.text != text || inkFitted!.size != body.size {
+        let ink = Paint.ink(text, font: base), k = Paint.inkScale(ink.box.size, inside: safe.size)
+        let font = base.withSize(base.pointSize * k)
+        // Where UIKit centres a single line, against where the ink's own centre is.
+        let offset = CGPoint(x: (ink.box.midX - ink.advance / 2) * k, y: font.ascender - font.lineHeight / 2 + ink.box.midY * k)
+        inkFitted = (text, body.size, font, offset)
+      }
+      let fitted = inkFitted!
+      title.font = fitted.font
+      title.frame = CGRect(x: body.minX + 2, y: body.minY, width: body.width - 4, height: body.height)
+        .offsetBy(dx: safe.midX - body.midX - fitted.offset.x, dy: safe.midY - body.midY - fitted.offset.y)
     } else {
       title.frame = body.insetBy(dx: titleInset, dy: 0)
     }
     CATransaction.commit()
+  }
+  /// The content area an ink-fitted title keeps to on a face: clear of the round ends (more than
+  /// half the corner radius at each end, plus a little more on wider keys, never less than the
+  /// key's own inset) and 42% of the face's height, centred.
+  static func titleSafeArea(face: CGRect, radius: CGFloat, inset: CGFloat) -> CGRect {
+    let side = min(face.width * 0.3, max(inset + 4, radius * 0.6 + face.width * 0.04))
+    let height = face.height * 0.42
+    return CGRect(x: face.minX + side, y: face.midY - height / 2, width: max(1, face.width - 2 * side), height: height)
   }
 }
 

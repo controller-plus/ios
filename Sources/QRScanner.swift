@@ -59,7 +59,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     desktopLine.text = DesktopLink.scannerLine.shownUppercased; desktopLine.textSize = 11; desktopLine.fitsText = true
     desktopLine.isAccessibilityElement = true; desktopLine.accessibilityLabel = DesktopLink.scannerLine
     for (key, id, label) in [(websiteKey, "scanner-website-app", tr("Website and app")), (shareKey, "scanner-share-link", tr("Share the app link"))] {
-      key.title.font = Theme.pixel(10, bold: true); key.titleInset = 5
+      key.title.font = Theme.pixel(10, bold: true); key.titleInset = 5; key.fitsTitleInk = true
       key.accessibilityIdentifier = id; key.accessibilityLabel = label; key.isHidden = !showsDesktopApp
     }
     desktopLine.isHidden = !showsDesktopApp

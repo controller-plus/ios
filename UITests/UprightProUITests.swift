@@ -70,12 +70,8 @@ final class StoreKitPurchaseUITests: XCTestCase {
     XCTAssertEqual(result, .completed, description)
   }
 
-  @MainActor private func document(_ app: XCUIApplication) -> String {
-    app.textViews["pro-document"].value as? String ?? ""
-  }
-
   @MainActor private func isActive(_ app: XCUIApplication) -> Bool {
-    document(app).contains("PRO IS ACTIVE")
+    app.staticTexts["pro-active"].exists && app.buttons["pro-buy"].label == "Pro is active"
   }
 
   @MainActor private func capture(_ name: String) {
@@ -111,11 +107,11 @@ final class StoreKitPurchaseUITests: XCTestCase {
     let deadline = Date().addingTimeInterval(20)
     while Date() < deadline {
       acknowledgeLocalAuthentication(app)
-      if app.staticTexts["PURCHASE RESTORED"].exists { return }
+      if app.staticTexts["pro-status"].label.contains("Purchase restored") { return }
       RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     }
     capture("restore-result")
-    XCTFail("Restore did not display PURCHASE RESTORED")
+    XCTFail("Restore did not display Purchase restored")
   }
 
   @MainActor private func confirmLocalPurchase(_ app: XCUIApplication) throws {
@@ -178,6 +174,7 @@ final class StoreKitPurchaseUITests: XCTestCase {
       print("STOREKIT_UI plan=\(id) label=\(plan.label) hittable=true")
     }
     XCTAssertFalse(isActive(app))
+    XCTAssertEqual(app.staticTexts["pro-summary"].label, "Play for free. Pro adds custom looks, sounds and effects.")
     XCTAssertTrue(app.buttons["pro-buy"].isEnabled)
     capture("01-get-pro-before-purchase")
   }
@@ -191,6 +188,8 @@ final class StoreKitPurchaseUITests: XCTestCase {
     wait("Lifetime purchase did not show Pro") { self.isActive(app) }
     XCTAssertEqual(session.allTransactions().filter { $0.productIdentifier == lifetime }.count, 1)
     XCTAssertFalse(app.buttons["pro-buy"].isEnabled)
+    // Pro that is active no longer asks for Get Pro.
+    XCTAssertFalse(app.staticTexts["pro-summary"].label.contains("Pro adds"))
     capture("02-get-pro-after-lifetime")
     print("STOREKIT_UI 02 lifetime transactionCount=1 screen=PRO IS ACTIVE")
   }

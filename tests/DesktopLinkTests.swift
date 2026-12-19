@@ -43,18 +43,23 @@ final class DesktopLinkTests: XCTestCase {
     return f
   }
   private func well(_ c: CGPoint, _ s: CGSize) -> CGRect { CGRect(x: c.x - s.width / 2 - 7, y: c.y - s.height / 2 - 6, width: s.width + 14, height: s.height + 12) }
-  /// Landscape: the row sits under Get Pro, clear of it, the D-pad's recess and the screen, on
+  /// Landscape: the row sits under Language, clear of it, the D-pad's recess and the screen, on
   /// the body; the name moved above MENU.
-  func testTheRowSitsUnderGetProClearOfEverything() throws {
+  func testLanguageAndProClearTheLinksAndGameButtons() throws {
     for (name, s) in [("17 Pro", fit(874, 402, side: 58, bottom: 21)), ("Pro Max", fit(956, 440, side: 58, bottom: 21)), ("16e", fit(844, 390, side: 47, bottom: 21)),
                       ("Pixel-like", fit(915, 412)), ("SE", fit(667, 375)), ("iPad", fit(1180, 820, bottom: 20))] {
       let l = PadLayout.console(screen: s)
       let pro = try XCTUnwrap(l.proKey), web = try XCTUnwrap(l.websiteKey, name), share = try XCTUnwrap(l.shareKey, name)
-      let proWell = well(pro, l.proSize), webWell = well(web, l.websiteSize), shareWell = well(share, l.shareSize)
+      let language = try XCTUnwrap(l.languageKey)
+      XCTAssertEqual(l.languageSize, l.websiteSize)
+      XCTAssertEqual(pro, l.menu)
+      XCTAssertGreaterThan(well(pro,l.proSize).minX, l.lcd.maxX)
+      XCTAssertLessThan(well(pro,l.proSize).maxY, l.face.y - l.faceDish)
+      let languageWell = well(language, l.languageSize), webWell = well(web, l.websiteSize), shareWell = well(share, l.shareSize)
       XCTAssertEqual(web.y, share.y); XCTAssertLessThan(web.x, share.x, "\(name): SHARE right beside WEBSITE / APP")
-      XCTAssertEqual((webWell.minX + shareWell.maxX) / 2, pro.x, accuracy: 0.01, "\(name): the row is centred under Get Pro")
+      XCTAssertEqual((webWell.minX + shareWell.maxX) / 2, language.x, accuracy: 0.01, "\(name): the row is centred under Language")
       XCTAssertGreaterThanOrEqual(shareWell.minX - webWell.maxX, 3, "\(name): two wells")
-      XCTAssertGreaterThanOrEqual(webWell.minY - proWell.maxY, 3, "\(name): under Get Pro's well")
+      XCTAssertGreaterThanOrEqual(webWell.minY - languageWell.maxY, 3, "\(name): under Language's well")
       XCTAssertLessThan(l.shareSize.width, l.websiteSize.width, "SHARE is the smaller key")
       let recessTop = l.dpad.y - l.dpadRecess
       for w in [webWell, shareWell] {
@@ -67,6 +72,97 @@ final class DesktopLinkTests: XCTestCase {
       XCTAssertLessThan(l.brand.y + l.brandSize * 0.6, l.menu.y - l.menuRadius, "\(name): the name sits above MENU")
       XCTAssertTrue(l.bodyPath().contains(CGPoint(x: l.brand.x + 60, y: l.brand.y)), "\(name): the name stays on the body")
     }
+  }
+}
+
+/// The two words fit their keys with room to spare, in English and every catalog: the measured
+/// ink shrinks evenly into a deliberately smaller content area, centred, pressed or not, and a
+/// short word keeps its natural size.
+final class LinkKeyFitTests: XCTestCase {
+  private static let overlong = ("WEBSITE AND DESKTOP APPLICATION", "SHARE THE LINK NOW")
+  private static let short = ("WEB", "JA")
+  /// (language, WEBSITE / APP, SHARE) for English and every catalog shipped in the app.
+  private func words() throws -> [(String, String, String)] {
+    var urls = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "Localization") ?? []
+    urls += Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? []
+    var seen = Set<String>(), out = [("en", "WEBSITE / APP", "SHARE")]
+    for url in urls where url.lastPathComponent.hasPrefix("cp-") {
+      let tag = String(url.deletingPathExtension().lastPathComponent.dropFirst(3))
+      guard seen.insert(tag).inserted, let table = L10n.Catalog.table(try Data(contentsOf: url)) else { continue }
+      let catalog = L10n.Catalog(tag: tag, table: table)
+      out.append((tag, catalog.text("WEBSITE / APP"), catalog.text("SHARE")))
+    }
+    XCTAssertGreaterThanOrEqual(out.count, 61, "English and every shipped catalog")
+    return out + [("overlong", Self.overlong.0, Self.overlong.1), ("short", Self.short.0, Self.short.1)]
+  }
+
+  func testTheConsoleWordsKeepClearOfTheRoundEndsInEveryLanguage() throws {
+    let l = PadLayout.console(screen: ScreenFit(size: CGSize(width: 940, height: 432)))
+    for (tag, web, share) in try words() {
+      for (word, website, size, part) in [(web, true, l.websiteSize, 0.74), (share, false, l.shareSize, 0.63)] {
+        for down: CGFloat in [0, 2] {
+          let key = CGRect(x: 300, y: 200 + down, width: size.width, height: size.height)
+          let box = ControllerPad.linkLabel(word, website: website, key: key).boundingBoxOfPath
+          let name = "\(tag) \(word) down \(down)"
+          XCTAssertLessThanOrEqual(box.width, size.width * part + 0.01, name)
+          XCTAssertGreaterThanOrEqual(box.minX - key.minX, size.width * (1 - part) / 2 - 0.01, name + ": clear of the left end")
+          XCTAssertGreaterThanOrEqual(key.maxX - box.maxX, size.width * (1 - part) / 2 - 0.01, name + ": clear of the right end")
+          XCTAssertLessThanOrEqual(box.height, size.height * 0.42 + 0.01, name)
+          XCTAssertEqual(box.midX, key.midX, accuracy: 0.01, name); XCTAssertEqual(box.midY, key.midY + 1, accuracy: 0.01, name)
+          // Never enlarged, never stretched: the natural ink at most, in its own proportions.
+          let natural = Paint.glyphs(word, font: Paint.rounded(website ? 13 : 12, .black), center: .zero).boundingBoxOfPath
+          XCTAssertLessThanOrEqual(box.width, natural.width + 0.01, name)
+          XCTAssertEqual(box.width / box.height, natural.width / natural.height, accuracy: 0.01, name)
+        }
+      }
+    }
+    let english = ControllerPad.linkLabel("WEBSITE / APP", website: true, key: CGRect(origin: .zero, size: l.websiteSize)).boundingBoxOfPath
+    XCTAssertLessThanOrEqual(english.width, 112 * 0.74 + 0.01, "English shrinks too")
+    for (word, website, size) in [(Self.short.0, true, l.websiteSize), (Self.short.1, false, l.shareSize)] {
+      let box = ControllerPad.linkLabel(word, website: website, key: CGRect(origin: .zero, size: size)).boundingBoxOfPath
+      let natural = Paint.glyphs(word, font: Paint.rounded(website ? 13 : 12, .black), center: .zero).boundingBoxOfPath
+      XCTAssertEqual(box.width, natural.width, accuracy: 0.01, "\(word) keeps its natural size"); XCTAssertEqual(box.height, natural.height, accuracy: 0.01)
+    }
+  }
+
+  /// The scanner's real keys at their real sizes, down to very narrow ones, in the pixel face and
+  /// the system face other scripts fall back to.
+  @MainActor func testTheScannerWordsSitInsideTheirKeysWithVisiblePadding() throws {
+    for (tag, web, share) in try words() {
+      for word in [web, share] {
+        for font in [Theme.pixel(10, bold: true), UIFont.monospacedSystemFont(ofSize: 10, weight: .heavy)] {
+          for width: CGFloat in [44, 60, 96, 196] {
+            let key = KeyButton(word, style: .teal) {}; key.hapticsOnPress = false
+            key.title.font = font; key.titleInset = 5; key.fitsTitleInk = true
+            key.frame = CGRect(x: 0, y: 0, width: width, height: 48); key.layoutIfNeeded()
+            let name = "\(tag) \(word) \(font.fontName) \(width)"
+            let face = CGRect(x: 0, y: 0, width: width, height: 48 - key.travel)
+            let safe = KeyButton.titleSafeArea(face: face, radius: min(48 * 0.42, width * 0.42, 22), inset: 5)
+            XCTAssertGreaterThanOrEqual(safe.minX, 9, name + ": visible padding at each end")
+            let up = drawnInk(key)
+            XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(up), "\(name): \(up) inside \(safe)")
+            XCTAssertEqual(up.midX, safe.midX, accuracy: 0.5, name); XCTAssertEqual(up.midY, safe.midY, accuracy: 0.5, name)
+            XCTAssertLessThanOrEqual(key.title.font.pointSize, 10.001, name + ": never enlarged")
+            XCTAssertEqual(key.title.numberOfLines, 1, name)
+            XCTAssertLessThanOrEqual(Paint.ink(word, font: key.title.font).advance, key.title.bounds.width + 0.01, name + ": UIKit has no reason to shrink or cut it")
+            let size = key.title.font.pointSize
+            key.isHighlighted = true; key.layoutIfNeeded()
+            let down = drawnInk(key)
+            XCTAssertEqual(key.title.font.pointSize, size, name + ": the press keeps the size")
+            XCTAssertEqual(down.minX, up.minX, accuracy: 0.01, name); XCTAssertEqual(down.minY, up.minY + key.travel, accuracy: 0.01, name)
+          }
+        }
+      }
+    }
+    let shortKey = KeyButton(Self.short.1, style: .dark) {}
+    shortKey.title.font = Theme.pixel(10, bold: true); shortKey.titleInset = 5; shortKey.fitsTitleInk = true
+    shortKey.frame = CGRect(x: 0, y: 0, width: 96, height: 48); shortKey.layoutIfNeeded()
+    XCTAssertEqual(shortKey.title.font.pointSize, 10, accuracy: 0.001, "a short word keeps its natural size")
+  }
+  /// Where a one-line centred UILabel puts the title's ink, in the key's coordinates.
+  private func drawnInk(_ key: KeyButton) -> CGRect {
+    let f = key.title.font!, label = key.title.frame, ink = Paint.ink(key.title.text ?? "", font: f)
+    return ink.box.offsetBy(dx: label.midX - ink.advance / 2, dy: label.midY - f.lineHeight / 2 + f.ascender)
   }
 }
 
@@ -105,7 +201,7 @@ final class ContactEmailTests: XCTestCase {
       XCTAssertGreaterThan(box.width, width, "\(name): the whole address is the button")
       XCTAssertFalse(disc(l.dpad, l.dpadRecess).intersects(box), "\(name): clear of the D-pad")
       XCTAssertFalse(disc(l.face, l.faceDish).intersects(box), "\(name): clear of A and B")
-      for (key, size) in [(l.proKey, l.proSize), (l.websiteKey, l.websiteSize), (l.shareKey, l.shareSize)] {
+      for (key, size) in [(l.languageKey, l.languageSize), (l.proKey, l.proSize), (l.websiteKey, l.websiteSize), (l.shareKey, l.shareSize)] {
         guard let key else { continue }
         XCTAssertFalse(CGRect(x: key.x - size.width / 2 - 7, y: key.y - size.height / 2 - 6, width: size.width + 14, height: size.height + 12).intersects(box), "\(name): clear of the console keys")
       }
@@ -193,5 +289,59 @@ final class ContactEmailTests: XCTestCase {
     SupportEmail.canSendMail = { true }
     page(.contact, mail: true).keys["contact-email"]?.sendActions(for: .touchUpInside)
     XCTAssertEqual(composed, 1, "EMAIL opens the plain compose sheet")
+  }
+}
+
+final class LanguageKeyTests: XCTestCase {
+  @MainActor func testChangeAndReturnToPhoneLanguage() throws {
+    let before = L10n.choice
+    defer { L10n.choose(before) }
+    XCTAssertFalse(L10n.choose("../unknown"))
+    XCTAssertTrue(L10n.choose("tr"))
+    XCTAssertEqual(L10n.tag, "tr")
+    XCTAssertEqual(tr("Language"), "Dil")
+    XCTAssertTrue(LanguagePicker.Option("tr").matches("turkce"))
+    XCTAssertTrue(LanguagePicker.Option("tr").matches("Turkish"))
+    XCTAssertEqual(DesktopLink.shareKey, tr("SHARE"))
+    XCTAssertTrue(L10n.choose("ar"))
+    XCTAssertTrue(L10n.isRightToLeft)
+    XCTAssertTrue(L10n.choose("en"))
+    XCTAssertFalse(L10n.isRightToLeft)
+    XCTAssertEqual(DesktopLink.shareKey, "SHARE")
+    XCTAssertTrue(L10n.choose(nil))
+    XCTAssertNil(L10n.choice)
+    XCTAssertEqual(L10n.tag, L10n.load(nil).tag)
+  }
+  @MainActor func testPickerSearchAndSelection() throws {
+    let saved = L10n.choice
+    defer { L10n.choose(saved) }
+    XCTAssertTrue(L10n.choose("en"))
+    let picker = LanguagePicker(style: .insetGrouped)
+    picker.loadViewIfNeeded()
+    let bar = try XCTUnwrap(picker.tableView.tableHeaderView as? UISearchBar)
+    XCTAssertEqual(picker.tableView(picker.tableView, numberOfRowsInSection: 0), L10n.tags.count + 1)
+    picker.searchBar(bar, textDidChange: "Türkçe")
+    XCTAssertEqual(picker.tableView(picker.tableView, numberOfRowsInSection: 0), 1)
+    let row = IndexPath(row: 0, section: 0)
+    XCTAssertEqual(picker.tableView(picker.tableView, cellForRowAt: row).accessibilityIdentifier, "language.tr")
+    var redraws = 0
+    picker.changed = { redraws += 1 }
+    picker.tableView(picker.tableView, didSelectRowAt: row)
+    XCTAssertEqual(redraws, 1)
+    XCTAssertEqual(L10n.choice, "tr")
+    XCTAssertEqual(tr("Language"), "Dil")
+    for tag in L10n.tags { XCTAssertEqual(L10n.load(tag).tag, tag) }
+  }
+  @MainActor func testConsoleUsesLanguageAndOnlyOneBack() {
+    let pad = ControllerPad(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+    pad.console = true
+    pad.layoutIfNeeded()
+    let keys = (pad.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+    XCTAssertFalse(keys.contains { $0.accessibilityIdentifier == "Controller options" })
+    var requested = 0
+    pad.onLanguage = { requested += 1 }
+    XCTAssertTrue(keys.first { $0.accessibilityIdentifier == "language" }?.accessibilityActivate() == true)
+    XCTAssertEqual(requested, 1)
+    XCTAssertEqual(keys.filter { $0.accessibilityIdentifier == "get-pro" }.count, 1)
   }
 }

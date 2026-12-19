@@ -143,35 +143,130 @@ final class ControllerLookPolishTests: XCTestCase {
       XCTAssertFalse(frames.contains { $0["event"] as? String == "desktop-click" })
     }
   }
-  @MainActor func testProHardwareAndLCDsFitEverySizeAndOrientation() {
-    for portrait in sizes { for size in [portrait,CGSize(width:portrait.height,height:portrait.width)] {
-      let safe = size.width > size.height ? UIEdgeInsets(top:0,left:59,bottom:21,right:59) : UIEdgeInsets(top:20,left:0,bottom:0,right:0)
-      let l = ProPanelLayout(size:size,safe:safe)
-      let parts = [l.preview,l.finish,l.document,l.buy]+l.plans+l.tools+l.links
+  /// The Get Pro page at every phone and iPad size, both ways round, with notch insets: Close,
+  /// the three plans, Get Pro and the account links are full-size keys inside the safe area and
+  /// clear of each other and prices are never cut. Get Pro follows the chosen plan's terms in the
+  /// same scroll view, never pinned over them: from a 390-point short side up it shows without
+  /// scrolling, and on smaller or heavily inset screens scrolling to the end brings it fully on screen.
+  @MainActor func testProFitsEverySizeAndOrientation() throws {
+    for portrait in sizes+[CGSize(width:390,height:844)] { for size in [portrait,CGSize(width:portrait.height,height:portrait.width)] {
+      let safe = size.width > size.height ? UIEdgeInsets(top:0,left:59,bottom:21,right:59) : UIEdgeInsets(top:47,left:0,bottom:34,right:0)
+      let page = ProView(frame:CGRect(origin:.zero,size:size)); page.layoutIfNeeded(); page.arrange(safe:safe)
+      let room = CGRect(origin:.zero,size:size).inset(by:safe)
+      // Where each key is on the page, and the part of it a scroll view shows without scrolling.
+      func frame(_ id: String) throws -> (whole: CGRect, shown: CGRect) {
+        let view = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == id && !$0.isHidden },"\(size) \(id)")
+        let whole = view.convert(view.bounds,to:page)
+        var parent = view.superview
+        while let p = parent, !(p is UIScrollView) { parent = p.superview }
+        return (whole,parent.map { whole.intersection($0.convert($0.bounds,to:page)) } ?? whole)
+      }
+      let ids = ["pro-close","pro-buy","pro-restore","pro-terms","pro-privacy"]+Purchases.productIDs.map { "pro-plan-"+$0 }
+      let found = try ids.map(frame), parts = found.map(\.whole)
       for (i,part) in parts.enumerated() {
-        XCTAssertTrue(l.shell.contains(part),"\(size): \(part)")
-        XCTAssertGreaterThanOrEqual(part.width,44); XCTAssertGreaterThanOrEqual(part.height,40)
-        for other in parts.dropFirst(i+1) { XCTAssertFalse(part.intersects(other),"\(size): \(part) / \(other)") }
+        XCTAssertGreaterThanOrEqual(part.height,44,"\(size) \(ids[i])"); XCTAssertGreaterThanOrEqual(part.width,44,"\(size) \(ids[i])")
+        XCTAssertGreaterThanOrEqual(part.minX,room.minX,"\(size) \(ids[i])"); XCTAssertLessThanOrEqual(part.maxX,room.maxX,"\(size) \(ids[i])")
+        for (j,other) in found.enumerated().dropFirst(i+1) where !found[i].shown.isNull && !other.shown.isNull {
+          XCTAssertFalse(found[i].shown.intersects(other.shown),"\(size): \(ids[i]) / \(ids[j])")
+        }
+      }
+      let close = parts[0], buy = parts[1]
+      XCTAssertGreaterThanOrEqual(close.minY,room.minY,"\(size) Close below the notch")
+      let key = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-buy" })
+      let terms = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-plan-terms" })
+      let scroll = try XCTUnwrap(key.superview as? UIScrollView,"\(size) Get Pro scrolls with the plans")
+      XCTAssertTrue(terms.superview === scroll && page.planCards.allSatisfy { $0.isDescendant(of:scroll) },"\(size) plans, terms and Get Pro share one scroll view")
+      XCTAssertGreaterThanOrEqual(key.frame.minY,max(terms.frame.maxY,page.planCards.map { $0.convert($0.bounds,to:scroll).maxY }.max() ?? 0),"\(size) Get Pro after the prices and terms")
+      XCTAssertGreaterThanOrEqual(scroll.frame.minY,close.maxY,"\(size) the scroller starts under the title")
+      if min(size.width,size.height) >= 390 { XCTAssertLessThanOrEqual(buy.maxY,room.maxY+1,"\(size) Get Pro on screen") }
+      // Scroll only far enough to reveal the entire key above the safe-area edge. On a
+      // short phone, the benefits below it can fill the whole viewport at the very end.
+      let visibleHeight = min(room.maxY,scroll.frame.maxY) - scroll.frame.minY
+      let reveal = max(0,key.frame.maxY - visibleHeight)
+      XCTAssertLessThanOrEqual(reveal,max(0,scroll.contentSize.height - scroll.bounds.height) + 1)
+      scroll.contentOffset.y = min(reveal,max(0,scroll.contentSize.height - scroll.bounds.height))
+      let end = key.convert(key.bounds,to:page)
+      XCTAssertGreaterThanOrEqual(end.minY,scroll.frame.minY,"\(size) Get Pro reachable"); XCTAssertLessThanOrEqual(end.maxY,room.maxY+1,"\(size) Get Pro reachable above the home bar")
+      for card in page.planCards {
+        XCTAssertGreaterThanOrEqual(card.priceLabel.font.pointSize,16); XCTAssertGreaterThanOrEqual(card.nameLabel.font.pointSize,16)
+        XCTAssertLessThanOrEqual(card.priceLabel.intrinsicContentSize.width,card.priceLabel.bounds.width+0.5,"\(size) price cut short")
       }
     } }
   }
-  @MainActor func testEveryProWordLivesOnGlassOrAKey() {
-    let page = ProView(frame:CGRect(x:0,y:0,width:667,height:375)); page.layoutIfNeeded()
-    for label in descendants(page).compactMap({ $0 as? UILabel }) where !(label.text ?? "").isEmpty {
-      var parent = label.superview, housed = false
-      while let view = parent, view !== page {
-        if view is InsetLCD || view is KeyButton || view is ControllerPad { housed = true; break }
-        parent = view.superview
+  /// One tap anywhere on a row chooses that plan; it alone reads as selected, and Get Pro waits
+  /// for the store's price instead of buying blind. With no store in this host the page says it
+  /// is loading prices.
+  @MainActor func testProPlansSelectWithOneTapAndPriceStatesStayHonest() throws {
+    let page = ProView(frame:CGRect(x:0,y:0,width:390,height:844)); page.layoutIfNeeded()
+    XCTAssertEqual(page.planCards.map(\.id),Purchases.productIDs)
+    for card in page.planCards {
+      card.sendActions(for:.touchUpInside); page.layoutIfNeeded()
+      for other in page.planCards {
+        XCTAssertEqual(other.isSelected,other === card)
+        XCTAssertEqual(other.accessibilityTraits.contains(.selected),other === card)
+        XCTAssertTrue(other.accessibilityTraits.contains(.button))
+        XCTAssertTrue(other.isAccessibilityElement); XCTAssertFalse((other.accessibilityLabel ?? "").isEmpty)
       }
-      XCTAssertTrue(housed,"Pro text outside its LCD or key: \(label.text ?? "")")
     }
-    XCTAssertEqual(page.planCards.count,3)
-    for card in page.planCards { XCTAssertFalse(card.display.text.isEmpty); XCTAssertFalse(card.display.heading.isEmpty) }
-    XCTAssertTrue(page.document.showsPosition); XCTAssertEqual(page.document.textSize,12)
-    XCTAssertTrue(page.document.text.contains("Renews automatically") || page.document.text.contains("Loading prices"))
-    page.document.heading = "PURCHASE RESTORED"
-    page.setNeedsLayout(); page.layoutIfNeeded()
-    XCTAssertEqual(page.document.heading,"PURCHASE RESTORED","Layout must preserve purchase feedback on the LCD")
+    let buy = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-buy" } as? KeyButton)
+    XCTAssertEqual(buy.title.text,"Get Pro")
+    let status = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-status" } as? UILabel)
+    let terms = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-plan-terms" } as? UILabel)
+    if page.planCards.contains(where: { $0.price == nil }) {
+      XCTAssertTrue(["Loading prices from the App Store…","App Store prices are unavailable. Close this page and try again."].contains(status.text ?? ""))
+      XCTAssertTrue(terms.isHidden)
+    } else {
+      XCTAssertTrue((terms.text ?? "").contains("for life"),"lifetime is selected last")
+    }
+    XCTAssertFalse(descendants(page).contains { $0 is InsetLCD },"no LCD glass for reading or prices")
+  }
+  /// Once the store has answered without a price for the chosen plan, Get Pro reads Retry, and
+  /// Retry only asks the store again: it shows loading and never opens a purchase.
+  @MainActor func testProMissingPriceTurnsTheKeyIntoRetryThatOnlyReloads() async throws {
+    let page = ProView(frame:CGRect(x:0,y:0,width:390,height:844)); page.layoutIfNeeded()
+    let buy = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-buy" } as? KeyButton)
+    let status = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-status" } as? UILabel)
+    let unavailable = "App Store prices are unavailable. Close this page and try again."
+    for _ in 0..<100 where status.text != unavailable && page.planCards[0].price == nil { try await Task.sleep(nanoseconds:50_000_000); page.layoutIfNeeded() }
+    guard page.planCards[0].price == nil else { throw XCTSkip("this host has store prices") }
+    XCTAssertEqual(status.text,unavailable); XCTAssertEqual(buy.title.text,"Retry"); XCTAssertTrue(buy.isEnabled)
+    buy.sendActions(for:.touchUpInside); page.layoutIfNeeded()
+    XCTAssertEqual(status.text,"Loading prices from the App Store…"); XCTAssertEqual(buy.title.text,"Get Pro")
+  }
+  /// A mix from the finish chooser is the hero, exactly, under "Mix and match", with no
+  /// previous/next keys; without one, the keys step through real Pro finishes on the live pad.
+  @MainActor func testProHeroShowsTheExactMixOrStepsThroughProFinishes() throws {
+    let mix = ControllerLook(body:"sand",buttons:"cobalt",screen:"paper",effect:"galaxy")
+    let page = ProView(frame:CGRect(x:0,y:0,width:844,height:390)); page.previewLook = mix; page.layoutIfNeeded()
+    let pad = try XCTUnwrap(descendants(page).first { $0 is ControllerPad } as? ControllerPad)
+    XCTAssertEqual(pad.look,mix)
+    XCTAssertTrue(descendants(page).contains { ($0 as? UILabel)?.text == "Mix and match" })
+    for id in ["pro-finish-previous","pro-finish-next"] { XCTAssertTrue(try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == id }).isHidden) }
+    RunLoop.current.run(until:Date().addingTimeInterval(2.6))
+    XCTAssertEqual(pad.look,mix,"nothing cycles away from the user's mix")
+
+    let plain = ProView(frame:CGRect(x:0,y:0,width:390,height:844)); plain.layoutIfNeeded()
+    let showcase = try XCTUnwrap(descendants(plain).first { $0 is ControllerPad } as? ControllerPad)
+    let first = showcase.look.finish
+    XCTAssertTrue(PadTheme.all.contains { $0.id == first && $0.pro })
+    let next = try XCTUnwrap(descendants(plain).first { $0.accessibilityIdentifier == "pro-finish-next" } as? UIButton)
+    let previous = try XCTUnwrap(descendants(plain).first { $0.accessibilityIdentifier == "pro-finish-previous" } as? UIButton)
+    next.sendActions(for:.touchUpInside)
+    XCTAssertNotEqual(showcase.look.finish,first); XCTAssertTrue(PadTheme.all.contains { $0.id == showcase.look.finish && $0.pro })
+    previous.sendActions(for:.touchUpInside)
+    XCTAssertEqual(showcase.look.finish,first)
+  }
+  /// Close, the escape gesture and a second press all end in exactly one onClose.
+  @MainActor func testProCloseIsIdempotent() throws {
+    let host = UIView(frame:CGRect(x:0,y:0,width:390,height:844)), page = ProView()
+    var closed = 0; page.onClose = { closed += 1 }
+    page.present(in:host)
+    let close = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-close" } as? UIButton)
+    XCTAssertEqual(close.accessibilityLabel,"Close")
+    close.sendActions(for:.touchUpInside); XCTAssertTrue(page.accessibilityPerformEscape()); page.dismissPage()
+    let done = expectation(description:"closed"); DispatchQueue.main.asyncAfter(deadline:.now()+0.6) { done.fulfill() }
+    wait(for:[done],timeout:2)
+    XCTAssertEqual(closed,1); XCTAssertNil(page.superview)
   }
   @MainActor func testProRotatesAndClosingRestoresTheRemoteOrientation() {
     let saved = ControllerMode.saved; ControllerMode.saved = .remote
@@ -182,20 +277,6 @@ final class ControllerLookPolishTests: XCTestCase {
     page.removeFromSuperview()
     XCTAssertEqual(controller.supportedInterfaceOrientations,controller.traitCollection.userInterfaceIdiom == .pad ? .all : .allButUpsideDown)
     controller.session.close()
-  }
-  @MainActor func testSmallProReaderAndPlanPricesKeepCompleteLines() {
-    for size in [CGSize(width:320,height:568),CGSize(width:568,height:320)] {
-      let page = ProView(frame:CGRect(origin:.zero,size:size))
-      for card in page.planCards { card.set(name:"MONTHLY",price:"1.23/mo") }
-      page.layoutIfNeeded()
-      XCTAssertGreaterThanOrEqual(page.document.editor.bounds.height,page.document.editor.font!.lineHeight*2)
-      for card in page.planCards {
-        XCTAssertTrue((card.display.heading+card.display.text).contains("MONTHLY"))
-        XCTAssertEqual(card.display.text.replacingOccurrences(of:"\n",with:""),card.display.heading.isEmpty ? "MONTHLY1.23/mo" : "1.23/mo")
-        XCTAssertGreaterThanOrEqual(card.display.editor.font!.pointSize,8)
-        XCTAssertLessThanOrEqual(card.display.editor.contentSize.height,card.display.editor.bounds.height+0.5)
-      }
-    }
   }
   @MainActor func testReportPasteAcceptsAuthorizedTextAtTheSelection() async throws {
     let panel = SupportController(page:.report,report:ProblemReport(app:"Controller+",version:"1",build:"1",os:"iOS",device:"Phone",network:"Wi-Fi",target:"Computer",hostVersion:"1",route:"Direct",player:"1",mode:"Remote",issue:nil,journal:ConnectionJournal())); panel.loadViewIfNeeded()

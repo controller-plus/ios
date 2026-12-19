@@ -127,28 +127,31 @@ final class ControllerLookPolishUITests: XCTestCase {
       XCTAssertTrue(app.staticTexts["REPORT COPIED"].waitForExistence(timeout:4)); app.terminate()
     }
   }
-  @MainActor func testProPricesAndExplanationsUseLCDsAndPhysicalKeys() throws {
+  @MainActor func testProPlansTermsAndKeysAreReadableAndOneTapAway() throws {
+    let plans = ["pro.controller.plus.monthly","pro.controller.plus.annual","pro.controller.plus"].map { "pro-plan-"+$0 }
     for portrait in [true,false] {
       let app = try launch("pro",portrait:portrait)
       XCTAssertTrue(app.buttons["pro-close"].waitForExistence(timeout:8))
-      assertOnScreen(app,["pro-up","pro-down","pro-buy","pro-restore","pro-terms","pro-privacy","pro-close"]+[
-        "pro-plan-pro.controller.plus.monthly","pro-plan-pro.controller.plus.annual","pro-plan-pro.controller.plus"])
-      XCTAssertTrue(app.textViews["pro-document"].exists); capture("pro"+(portrait ? "-portrait" : "-landscape"))
+      assertOnScreen(app,["pro-buy","pro-restore","pro-terms","pro-privacy","pro-close","pro-plan-terms"]+plans)
+      XCTAssertFalse(app.textViews["pro-document"].exists,"no paged LCD to read through")
+      capture("pro"+(portrait ? "-portrait" : "-landscape"))
       XCUIDevice.shared.orientation = portrait ? .landscapeLeft : .portrait
       wait { (app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height) == portrait }
-      assertOnScreen(app,["pro-up","pro-down","pro-buy","pro-close"])
+      assertOnScreen(app,["pro-buy","pro-close"]+plans)
       capture("pro-rotated"+(portrait ? "-landscape" : "-portrait"))
       XCUIDevice.shared.orientation = portrait ? .portrait : .landscapeLeft
       wait { (app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width) == portrait }
-      for (id,name) in [("pro.controller.plus.annual","YEARLY"),("pro.controller.plus","LIFETIME"),("pro.controller.plus.monthly","MONTHLY")] {
-        app.buttons["pro-plan-"+id].tap()
-        XCTAssertTrue(app.buttons["pro-plan-"+id].isSelected)
-        XCTAssertTrue((app.textViews["pro-document"].value as? String ?? "").contains("SELECTED: "+name))
+      // One tap anywhere on a row chooses it, and the chosen plan's terms sit by Get Pro.
+      for (id,terms) in [("pro.controller.plus.annual","Renews automatically"),("pro.controller.plus","for life"),("pro.controller.plus.monthly","Renews automatically")] {
+        let row = app.buttons["pro-plan-"+id]
+        row.coordinate(withNormalizedOffset:CGVector(dx:0.9,dy:0.5)).tap()
+        XCTAssertTrue(row.isSelected)
+        XCTAssertEqual(plans.filter { app.buttons[$0].isSelected },["pro-plan-"+id])
+        XCTAssertTrue(app.staticTexts["pro-plan-terms"].label.contains(terms),app.staticTexts["pro-plan-terms"].label)
       }
-      for _ in 0..<40 where app.buttons["pro-down"].isEnabled { app.buttons["pro-down"].tap() }
-      XCTAssertFalse(app.buttons["pro-down"].isEnabled); capture("pro-read-end"+(portrait ? "-portrait" : "-landscape"))
+      XCTAssertTrue(app.buttons["pro-buy"].isEnabled)
       XCTAssertFalse(app.alerts.firstMatch.exists); app.buttons["pro-close"].tap()
-      XCTAssertFalse(app.textViews["pro-document"].exists); app.terminate()
+      wait { !app.otherElements["pro-controller"].exists }; app.terminate()
     }
   }
   @MainActor func testLongNoticeAdvancesAutomaticallyAndNextStillWorks() throws {

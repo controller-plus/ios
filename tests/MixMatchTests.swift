@@ -79,6 +79,98 @@ final class MixMatchTests: XCTestCase {
     c.finishLookPreview();XCTAssertEqual(c.pad.look,.matched("brick"));XCTAssertEqual(c.lookStore.committed,.matched("brick"))
     c.chooseLook(mix,proAvailable:true);XCTAssertEqual(c.lookStore.committed,mix)
   }
+  /// A free phone with the menu open on a hosted controller whose kept look is Sand. The store is
+  /// the local one, with Debug's Pro preview off.
+  @MainActor private func freeMenuHost() async throws -> (GameViewController,() -> Void) {
+    let d=UserDefaults.standard,keys=["controller-look","controller-looks","controller-skin"],old=Dictionary(uniqueKeysWithValues:keys.map{($0,d.object(forKey:$0))})
+    let oldWindow=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap(\.windows).first{$0.isKeyWindow}
+    Purchases.previewOff=true;await Purchases.shared.restoreState()
+    let window=UIWindow(frame:CGRect(x:0,y:0,width:900,height:430)),c=GameViewController()
+    window.rootViewController=c;window.makeKeyAndVisible();c.loadViewIfNeeded()
+    let done={c.view.subviews.compactMap{$0 as? ProView}.forEach{$0.removeFromSuperview()};c.session.close();window.isHidden=true;window.rootViewController=nil;oldWindow?.makeKeyAndVisible();Purchases.previewOff=false
+      for key in keys {if let value=old[key] ?? nil{d.set(value,forKey:key)}else{d.removeObject(forKey:key)}}}
+    if Purchases.shared.available {done();throw XCTSkip("This store already has Pro")}
+    c.chooseLook(.matched("sand"));XCTAssertEqual(c.lookStore.committed,.matched("sand"))
+    c.pad.onMenu?();XCTAssertEqual(c.pad.screen.menu?.title,"Menu");return (c,done)
+  }
+  @MainActor private func choose(_ title:String,_ c:GameViewController,adjust:Int?=nil) throws {
+    let menu=try XCTUnwrap(c.pad.screen.menu);menu.cursor=try XCTUnwrap(menu.rows.firstIndex{$0.title==title},title)
+    if let adjust {c.pad.screen.adjust(adjust)} else {c.pad.screen.confirm()}
+  }
+  @MainActor private func proPages(_ c:GameViewController)->[ProView] {c.view.subviews.compactMap{$0 as? ProView}}
+  @MainActor private func closePro(_ c:GameViewController) async throws {
+    for page in proPages(c) {page.dismissPage();page.dismissPage()}
+    for _ in 0..<40 where !proPages(c).isEmpty {try await Task.sleep(for:.milliseconds(50))}
+    XCTAssertTrue(proPages(c).isEmpty)
+  }
+  /// Kaan, 19 Dec 2026: in the menu a mix that needs Pro stays put (no four-second rollback), and
+  /// leaving the menu shows the Get Pro page for it once; without Pro the kept look comes back.
+  @MainActor func testMenuMixIsHeldThenOfferedOnceAndCancelRestoresTheKeptLook() async throws {
+    let (c,done)=try await freeMenuHost();defer{done()}
+    try choose("Body",c,adjust:1)
+    let first=try XCTUnwrap(c.menuCandidate);XCTAssertTrue(first.needsPro);XCTAssertEqual(c.pad.look,first)
+    XCTAssertNil(Mirror(reflecting:c).children.first{$0.label=="lookPreviewTimer"}?.value as? Timer,"No timed preview in the menu")
+    c.finishLookPreview();XCTAssertEqual(c.pad.look,first,"A stale timer cannot drop a held look")
+    // Own colours, part rows and Surprise me all keep the newest locked look held.
+    c.controllerSettings().first{$0.id=="look-buttons"}?.write("cobalt")
+    c.controllerSettings().first{$0.id=="look-surprise"}?.write("random")
+    let candidate=try XCTUnwrap(c.menuCandidate);XCTAssertEqual(c.pad.look,candidate);XCTAssertTrue(c.previewingLook)
+    XCTAssertEqual(c.lookStore.committed,.matched("sand"),"Nothing locked is saved before Pro")
+    // Nested Back stays in the editor: the finish list shows the held look as its Mix and goes back.
+    try choose("Finish",c);XCTAssertTrue(c.pad.screen.menu?.rows.contains{$0.title=="Mix"} ?? false);XCTAssertEqual(c.pad.look,candidate)
+    c.pad.screen.goBack();XCTAssertEqual(c.pad.screen.menu?.title,"Menu");XCTAssertTrue(proPages(c).isEmpty);XCTAssertEqual(c.pad.look,candidate)
+    // Back out of the menu: the Get Pro page, once, for this exact look.
+    c.pad.screen.goBack()
+    XCTAssertNil(c.pad.screen.menu);XCTAssertEqual(proPages(c).count,1);XCTAssertEqual(proPages(c).first?.source,"mix")
+    XCTAssertEqual(c.mixDecision,candidate);XCTAssertEqual(c.pad.look,candidate);XCTAssertEqual(c.metricScreen,"pro")
+    // MENU and the options key do nothing behind the page; a store check without Pro changes nothing
+    // (a cancelled store sheet leaves the player on the plans with the look still shown).
+    c.pad.onMenu?();XCTAssertNil(c.pad.screen.menu);XCTAssertEqual(proPages(c).count,1)
+    Purchases.shared.onChanged?();XCTAssertEqual(c.mixDecision,candidate);XCTAssertEqual(c.pad.look,candidate)
+    try await closePro(c)
+    XCTAssertNil(c.mixDecision);XCTAssertFalse(c.previewingLook);XCTAssertEqual(c.pad.look,.matched("sand"));XCTAssertEqual(c.lookStore.committed,.matched("sand"))
+    // No second page: an unchanged menu opens and closes as usual.
+    c.pad.onMenu?();XCTAssertEqual(c.pad.screen.menu?.title,"Menu");c.pad.screen.goBack()
+    XCTAssertNil(c.pad.screen.menu);XCTAssertTrue(proPages(c).isEmpty)
+  }
+  @MainActor func testProGainedOnTheOfferKeepsTheExactLookOnce() async throws {
+    let (c,done)=try await freeMenuHost();defer{done()}
+    c.controllerSettings().first{$0.id=="look-surprise"}?.write("random")
+    let candidate=try XCTUnwrap(c.menuCandidate)
+    try choose("Close",c);XCTAssertEqual(proPages(c).count,1);XCTAssertEqual(c.mixDecision,candidate)
+    // A purchase or restore while the page is open (the entitlement is injected here).
+    c.proArrived(proAvailable:true)
+    XCTAssertEqual(c.lookStore.committed,candidate);XCTAssertNil(c.mixDecision);XCTAssertFalse(c.previewingLook)
+    let reported=c.controllerSettings(proAvailable:true).first{$0.id=="finish"}?.reportedValue?()
+    XCTAssertEqual(reported,candidate.finish)
+    c.proArrived(proAvailable:true);XCTAssertEqual(c.lookStore.committed,candidate)
+    try await closePro(c)
+    XCTAssertEqual(c.pad.look,candidate,"Closing the page after Pro keeps the look");XCTAssertEqual(c.lookStore.committed,candidate)
+  }
+  @MainActor func testExplicitGetProUsesTheSameDecisionAndForcedExitsRevertSilently() async throws {
+    let (c,done)=try await freeMenuHost();defer{done()}
+    // Get Pro while a locked look is held: the page decides it; the menu stays under the page.
+    try choose("Body",c,adjust:1);let candidate=try XCTUnwrap(c.menuCandidate)
+    try choose("Get Pro",c)
+    XCTAssertEqual(proPages(c).count,1);XCTAssertEqual(proPages(c).first?.source,"mix");XCTAssertEqual(c.mixDecision,candidate)
+    try await closePro(c)
+    XCTAssertEqual(c.pad.screen.menu?.title,"Menu");XCTAssertEqual(c.pad.look,.matched("sand"));XCTAssertNil(c.menuCandidate)
+    c.pad.screen.goBack();XCTAssertTrue(proPages(c).isEmpty,"Once dismissed, leaving the menu shows no second page")
+    // A way out that is not Back (here Enter code) drops the held look without any page.
+    c.pad.onMenu?();try choose("Body",c,adjust:1);XCTAssertNotNil(c.menuCandidate)
+    try choose("Enter code",c)
+    XCTAssertTrue(proPages(c).isEmpty);XCTAssertNil(c.menuCandidate);XCTAssertEqual(c.pad.look,.matched("sand"))
+    c.presentedViewController?.dismiss(animated:false)
+    for _ in 0..<40 where c.presentedViewController != nil {try await Task.sleep(for:.milliseconds(50))}
+    // A computer's look while the menu is open stays the four-second preview, and is never offered.
+    if c.pad.screen.menu == nil {c.pad.onMenu?()}
+    c.applyControllerSettings(["look-body":"brick"])
+    XCTAssertNil(c.menuCandidate);XCTAssertTrue(c.previewingLook)
+    let timer=try XCTUnwrap(Mirror(reflecting:c).children.first{$0.label=="lookPreviewTimer"}?.value as? Timer)
+    XCTAssertEqual(timer.fireDate.timeIntervalSinceNow,4,accuracy:0.5)
+    c.pad.screen.goBack();XCTAssertTrue(proPages(c).isEmpty)
+    timer.fire();XCTAssertEqual(c.pad.look,.matched("sand"));XCTAssertFalse(c.previewingLook)
+  }
   @MainActor func testSettingsAdvertiseCustomColoursAndSavedMetadata() throws {
     let c=GameViewController();defer{c.session.close()}
     let reports=c.controllerSettings(proAvailable:true).compactMap(\.report)

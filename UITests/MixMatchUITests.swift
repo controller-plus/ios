@@ -23,17 +23,29 @@ final class MixMatchUITests:XCTestCase {
     for name in ["Body","Buttons","Screen","Effect"] {XCTAssertTrue(row(name,app).exists,name)}
     capture("ios-look-rows-all")
   }
-  @MainActor func testLookRowsPreviewRevertAndMixProPage() {
+  /// In the menu a mix that needs Pro stays (no four-second rollback); leaving the menu opens the
+  /// Get Pro page once, and closing it without Pro brings the kept look back.
+  @MainActor func testLookRowsHoldMixAndOfferProOnLeavingTheMenu() {
     let app=launch(free:true);defer{app.terminate()};app.buttons["Controller options"].tap()
     select("Body",app);capture("ios-look-rows")
     app.buttons["dpad.right"].tap()
     XCTAssertTrue(row("Body",app).label.contains("Brick"),row("Body",app).label);capture("ios-free-preview")
-    let notice=app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@","part of Pro")).firstMatch
-    XCTAssertTrue(notice.waitForExistence(timeout:6));capture("ios-free-pro-message")
-    Thread.sleep(forTimeInterval:4.2)
-    XCTAssertTrue(row("Body",app).label.contains("Classic"))
-    select("Get Pro",app);app.buttons["menu.start"].tap()
-    XCTAssertTrue(app.otherElements["pro-controller"].waitForExistence(timeout:4));capture("ios-mix-pro-page")
+    Thread.sleep(forTimeInterval:4.5)
+    XCTAssertTrue(row("Body",app).label.contains("Brick"),"No rollback while editing in the menu")
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@","part of Pro")).firstMatch.exists)
+    let pro=app.otherElements["pro-controller"]
+    app.buttons["menu.select"].tap()
+    XCTAssertTrue(pro.waitForExistence(timeout:4));capture("ios-mix-pro-page")
+    app.buttons["pro-close"].tap()
+    XCTAssertTrue(pro.waitForNonExistence(timeout:4))
+    app.buttons["Controller options"].tap();select("Body",app)
+    XCTAssertTrue(row("Body",app).label.contains("Classic"),row("Body",app).label)
+    // Get Pro while a mix is held decides it the same way; the menu stays under the page.
+    app.buttons["dpad.right"].tap();select("Get Pro",app);app.buttons["menu.start"].tap()
+    XCTAssertTrue(pro.waitForExistence(timeout:4));app.buttons["pro-close"].tap();XCTAssertTrue(pro.waitForNonExistence(timeout:4))
+    select("Body",app);XCTAssertTrue(row("Body",app).label.contains("Classic"),row("Body",app).label)
+    // Once dismissed, leaving the menu shows no second page.
+    app.buttons["menu.select"].tap();Thread.sleep(forTimeInterval:1);XCTAssertFalse(pro.exists)
   }
   @MainActor func testOwnSwatchesSaveAndRecallAfterRelaunch() {
     let app=launch();app.buttons["Controller options"].tap();select("Body",app)

@@ -143,8 +143,15 @@ struct PadLayout: Equatable {
   var portraitConsole = false
   /// The menu console's dedicated Get Pro key (nil on the playing pads).
   var proKey: CGPoint?
+  var languageKey: CGPoint?
+  var languageSize: CGSize {
+    // Display Zoom can leave room only between Select and Start. Use a globe and the
+    // language code there, while the Language row remains available in the list.
+    if portraitConsole && proKey == nil { return CGSize(width: min(112, max(66, size.width - 244)), height: 36) }
+    return websiteSize
+  }
   /// The menu console's WEBSITE / APP key (teal: opens controller.plus) and the SHARE key
-  /// beside it, in a row next to Get Pro.
+  /// beside it, in their own row.
   var websiteKey: CGPoint?, shareKey: CGPoint?
   /// The menu console's printed contact address, centred under the screen in a strip of its own
   /// (nil on the playing pads). Tapping it writes to that address.
@@ -320,9 +327,11 @@ struct PadLayout: Equatable {
         l.contact = CGPoint(x: l.lcd.midX, y: (l.lcd.maxY + l.dpad.y - l.dpadRecess) / 2); l.contactHeight = 22
       }
       if keys {
-        l.proKey = CGPoint(x:w/2,y:row)
+        l.proKey = CGPoint(x:w/2+66,y:row)
+        l.languageKey = CGPoint(x:w/2-78,y:row)
         (l.websiteKey, l.shareKey) = { let r = PadLayout.linkRow(centre: w/2, y: links); return (r.website, r.share) }()
       }
+      if !keys { l.languageKey = CGPoint(x: l.menu.x, y: l.menu.y + 5) }
       return l
     }
     let cy = h * 0.5 + 10
@@ -345,14 +354,12 @@ struct PadLayout: Equatable {
     l.start.x -= 6
     // The contact address is printed on the plastic between the screen and the console's edge.
     l.contact = CGPoint(x: l.lcd.midX, y: (l.lcd.maxY + floor) / 2); l.contactHeight = floor - l.lcd.maxY - 4
-    // Get Pro: a gold key of its own at the top left, above the name, inside the rounded corner.
-    l.proKey = CGPoint(x: dpad.x, y: max(44, l.brand.y - 44))
-    // WEBSITE / APP and SHARE: a row of their own directly under Get Pro, clear of the D-pad's
-    // recess; the name moves to the top right corner, above MENU, to make the room.
-    if let pro = l.proKey {
-      (l.websiteKey, l.shareKey) = { let r = PadLayout.linkRow(centre: pro.x, y: pro.y + 56); return (r.website, r.share) }()
-      l.brand = CGPoint(x: l.menu.x, y: l.menu.y - l.menuRadius - 22)
-    }
+    // Language is always in the left column. Pro takes the duplicate Back position.
+    let language = CGPoint(x: dpad.x, y: max(44, l.brand.y - 44))
+    l.languageKey = language
+    (l.websiteKey, l.shareKey) = PadLayout.linkRow(centre: language.x, y: language.y + 56)
+    l.brand = CGPoint(x: l.menu.x, y: l.menu.y - l.menuRadius - 22)
+    l.proKey = l.menu
     return l
   }
 
@@ -968,6 +975,38 @@ enum Paint {
   /// `tracking` spaces the letters (design units), for printed labels that must read at a glance.
   /// `fit` (design units) narrows a translated word that is wider than its place; English is never changed.
   static func glyphs(_ text: String, font: UIFont, center: CGPoint, tracking: CGFloat = 0, fit: CGFloat = 0) -> CGPath {
+    let path = outline(text, font: font, tracking: tracking)
+    let box = path.boundingBoxOfPath
+    var move = CGAffineTransform(translationX: center.x - box.midX, y: center.y - box.midY)
+    if fit > 0, box.width > fit, !L10n.isEnglish {
+      let k = fit / box.width
+      move = CGAffineTransform(translationX: -box.midX, y: -box.midY).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
+    }
+    return path.copy(using: &move) ?? path
+  }
+  /// `text`'s ink, centred on `center` and shrunk evenly (never stretched, never enlarged) until
+  /// it fits `inside` on both axes, in every language including English. The opt-in variant of
+  /// `glyphs(fit:)` for keys whose words must stay clear of their round ends.
+  static func glyphs(_ text: String, font: UIFont, center: CGPoint, inside: CGSize) -> CGPath {
+    let path = outline(text, font: font)
+    guard !path.isEmpty else { return path }
+    let box = path.boundingBoxOfPath, k = inkScale(box.size, inside: inside)
+    var move = CGAffineTransform(translationX: -box.midX, y: -box.midY).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
+    return path.copy(using: &move) ?? path
+  }
+  /// The even scale (at most 1) that brings an ink box of `size` inside `inside` on both axes.
+  static func inkScale(_ size: CGSize, inside: CGSize) -> CGFloat {
+    guard size.width > 0, size.height > 0 else { return 1 }
+    return max(0.01, min(1, inside.width / size.width, inside.height / size.height))
+  }
+  /// The ink of `text` set in `font` on one line, in UIKit's downward y with the baseline at 0 and
+  /// the line starting at x 0, and the line's advance width.
+  static func ink(_ text: String, font: UIFont) -> (box: CGRect, advance: CGFloat) {
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+    let path = outline(text, font: font)
+    return (path.isEmpty ? .zero : path.boundingBoxOfPath, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+  }
+  private static func outline(_ text: String, font: UIFont, tracking: CGFloat = 0) -> CGPath {
     var attributes: [NSAttributedString.Key: Any] = [.font: font]
     if tracking != 0 { attributes[.kern] = tracking }
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
@@ -985,13 +1024,7 @@ enum Paint {
         path.addPath(g, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[i].x, ty: -positions[i].y))
       }
     }
-    let box = path.boundingBoxOfPath
-    var move = CGAffineTransform(translationX: center.x - box.midX, y: center.y - box.midY)
-    if fit > 0, box.width > fit, !L10n.isEnglish {
-      let k = fit / box.width
-      move = CGAffineTransform(translationX: -box.midX, y: -box.midY).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
-    }
-    return path.copy(using: &move) ?? path
+    return path
   }
   static func rounded(_ size: CGFloat, _ weight: UIFont.Weight = .heavy) -> UIFont {
     let base = UIFont.systemFont(ofSize: size, weight: weight)

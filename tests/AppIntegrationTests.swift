@@ -442,7 +442,17 @@ final class StoreKitPurchaseTests: XCTestCase {
     let page = ProView(frame: CGRect(x: 0, y: 0, width: 402, height: 874)); page.layoutIfNeeded()
     for card in page.planCards {
       let product = try XCTUnwrap(p.products[card.id])
-      XCTAssertTrue(card.display.text.contains(product.displayPrice), "The screen's price comes from the store")
+      XCTAssertTrue((card.priceLabel.text ?? "").contains(product.displayPrice), "The screen's price comes from the store")
+      XCTAssertTrue((card.accessibilityLabel ?? "").contains(product.displayPrice), "VoiceOver reads the full price")
+    }
+    // The chosen plan's own terms, with its store price, sit next to Get Pro.
+    func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let terms = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-plan-terms" } as? UILabel)
+    for card in page.planCards {
+      card.sendActions(for: .touchUpInside); page.layoutIfNeeded()
+      let product = try XCTUnwrap(p.products[card.id]), text = terms.text ?? ""
+      if card.id == Purchases.lifetimeID { XCTAssertTrue(text.contains("for life"), text) }
+      else { XCTAssertTrue(text.contains("Renews automatically") && text.contains(product.displayPrice), text) }
     }
   }
   /// A purchase reaching the app from the store (StoreKit's own sheet, another device, a
@@ -452,12 +462,15 @@ final class StoreKitPurchaseTests: XCTestCase {
   @MainActor func test02LifetimePurchaseShowsProOnTheOpenPage() async throws {
     let session = try await startSession()
     let page = ProView(frame: CGRect(x: 0, y: 0, width: 402, height: 874)), buy = try key("pro-buy", in: page)
-    XCTAssertEqual(buy.title.text, "GET PRO")
+    XCTAssertEqual(buy.title.text, "Get Pro")
     _ = try await session.buyProduct(identifier: Purchases.lifetimeID)
-    try await eventually("The open page did not show the lifetime purchase") { Purchases.shared.entitled && buy.title.text == "PRO IS ACTIVE" }
+    try await eventually("The open page did not show the lifetime purchase") { Purchases.shared.entitled && buy.title.text == "Pro is active" }
     XCTAssertEqual(Purchases.shared.entitledProduct, Purchases.lifetimeID)
     XCTAssertTrue(page.planCards.allSatisfy(\.isHidden))
-    XCTAssertTrue(page.document.text.contains("PRO IS ACTIVE"))
+    func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let thanks = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-active" } as? UILabel)
+    XCTAssertFalse(thanks.isHidden); XCTAssertEqual(thanks.text, "Pro is active")
+    XCTAssertFalse(buy.isEnabled)
     await assertLocalVerified(Purchases.lifetimeID)
   }
   @MainActor func test03RestoreIntoAFreshPurchasesInstance() async throws {
@@ -496,12 +509,12 @@ final class StoreKitPurchaseTests: XCTestCase {
     let session = try await startSession()
     let page = ProView(frame: CGRect(x: 0, y: 0, width: 402, height: 874)), buy = try key("pro-buy", in: page)
     _ = try await session.buyProduct(identifier: Purchases.lifetimeID)
-    try await eventually("The open page did not show the purchase") { buy.title.text == "PRO IS ACTIVE" }
+    try await eventually("The open page did not show the purchase") { buy.title.text == "Pro is active" }
     let tx = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier == Purchases.lifetimeID })
     try session.refundTransaction(identifier: tx.identifier)
     try await eventually("The refund did not end Pro") { !Purchases.shared.entitled }
     XCTAssertNil(Purchases.shared.proof)
-    try await eventually("The open page still says PRO IS ACTIVE after the refund", timeout: 2) { buy.title.text == "GET PRO" }
+    try await eventually("The open page still says Pro is active after the refund", timeout: 2) { buy.title.text == "Get Pro" }
     XCTAssertFalse(page.planCards.contains(where: \.isHidden), "The plans are offered again")
   }
   /// Scenario 7: an Ask to Buy approval brings Pro to a Pro page that is open.
@@ -511,11 +524,11 @@ final class StoreKitPurchaseTests: XCTestCase {
     let page = ProView(frame: CGRect(x: 0, y: 0, width: 402, height: 874)), buy = try key("pro-buy", in: page)
     let bought = try await Purchases.shared.buy(Purchases.lifetimeID)
     XCTAssertFalse(bought); XCTAssertFalse(Purchases.shared.entitled)
-    XCTAssertEqual(buy.title.text, "GET PRO")
+    XCTAssertEqual(buy.title.text, "Get Pro")
     let pending = try XCTUnwrap(session.allTransactions().first { $0.pendingAskToBuyConfirmation })
     try session.approveAskToBuyTransaction(identifier: pending.identifier)
     try await eventually("The approval did not grant Pro") { Purchases.shared.entitled }
-    try await eventually("The open page still offers GET PRO after the approval", timeout: 2) { buy.title.text == "PRO IS ACTIVE" }
+    try await eventually("The open page still offers Get Pro after the approval", timeout: 2) { buy.title.text == "Pro is active" }
     await assertLocalVerified(Purchases.lifetimeID)
   }
   /// Scenario 8: the console's gold key follows Pro the moment it changes, both ways.

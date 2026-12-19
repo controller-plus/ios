@@ -4,10 +4,10 @@ import UIKit
 /// key beside it that sends the link. In every settings console, and on the scanner while this
 /// phone has no saved computer.
 enum DesktopLink {
-  static let key = tr("WEBSITE / APP")
-  static let shareKey = tr("SHARE")
-  static let scannerLine = tr("No computer yet? Get the free app for Mac, Windows and Linux.")
-  static let shareText = tr("Turn your phone into a gamepad: get the free Controller+ desktop app at {0}", "https://controller.plus/?ref=app-share")
+  static var key: String { tr("WEBSITE / APP") }
+  static var shareKey: String { tr("SHARE") }
+  static var scannerLine: String { tr("No computer yet? Get the free app for Mac, Windows and Linux.") }
+  static var shareText: String { tr("Turn your phone into a gamepad: get the free Controller+ desktop app at {0}", "https://controller.plus/?ref=app-share") }
   static let openURL = URL(string: "https://controller.plus/?ref=app-open")!
   /// Its own colour: no other key is teal (the face buttons are red, yellow, blue and green).
   static let teal = UIColor.hex("#18B4C8")

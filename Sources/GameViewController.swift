@@ -23,6 +23,15 @@ import UIKit
   let lookStore = LookStore()
   private var lookPreviewTimer: Timer?
   private(set) var previewingLook = false
+  /// A Pro look chosen in the phone's own menu without Pro. It stays on the controller while the
+  /// menu is open; closing the menu offers it once on the Get Pro page. A forced exit drops it.
+  private(set) var menuCandidate: ControllerLook?
+  /// The look the open Get Pro page is deciding: kept if Pro arrives before the page closes,
+  /// otherwise the last kept look comes back. The id ties the page's close to its own decision.
+  private(set) var mixDecision: ControllerLook?
+  private var mixDecisionID = 0
+  /// Set while a computer's settings are applied: its look choices are timed previews.
+  private var applyingComputerSettings = false
   /// Where the next Pro page was opened from, for the paywall's own report: a mix or the finish list.
   private var proSource: String?
   /// A Pro sound pack being tried in settings by someone without Pro.
@@ -122,6 +131,7 @@ import UIKit
     pad.onMenu = { [weak self] in self?.menuKey() }
     pad.onPro = { [weak self] in self?.showPro() }
     pad.onParts = { [weak self] held in self?.partKeys(held) }
+    pad.onLanguage = { [weak self] in self?.showLanguage() }
     pad.onWebsite = { DesktopLink.open(surface: "settings") }
     pad.onShare = { DesktopLink.share(surface: "settings", from: $0) }
     pad.onContact = { [weak self] in self?.emailUs() }
@@ -138,7 +148,7 @@ import UIKit
       guard !inputPaused, presentedViewController == nil else { return }
       if consumeDisconnect(c) { return }
       // The controller's own buttons drive its menus; in a game they go to the game.
-      if settingsMenu != nil { return menuInput(c) }
+      if settingsMenu != nil { return proPageOpen ? () : menuInput(c) }
       if bay.active && bay.mode == .pair { return homeInput(c) }
       if practice != nil { return practiceInput(c) }
       guard gameSurface?.connectionSuspended != true else { return }
@@ -209,7 +219,7 @@ import UIKit
     applySavedSkin()
     showEntry()
     // The open settings list follows Pro too (its Get Pro row becomes Pro is active, and back).
-    Purchases.shared.onChanged = { [weak self] in self?.applySavedSkin(); self?.session.submitEntitlement(Purchases.shared.proof); self?.session.settings.changed(); self?.refreshSettingsMenu() }
+    Purchases.shared.onChanged = { [weak self] in self?.proArrived(); self?.applySavedSkin(); self?.session.submitEntitlement(Purchases.shared.proof); self?.session.settings.changed(); self?.refreshSettingsMenu() }
     Purchases.shared.listen()
     Task { await Purchases.shared.restoreState() }
     NotificationCenter.default.addObserver(
@@ -796,7 +806,7 @@ import UIKit
     Analytics.shared.track("mode_change", ["mode": ControllerMode.saved.rawValue])
     // The menu stays on the big screen; the chosen controller appears when it closes.
     let cursor = settingsMenu?.cursor ?? 0
-    let menu = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.closeSettings() }
+    let menu = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.playerClosesMenu() }
     menu.cursor = min(cursor, menu.rows.count - 1)
     openMenu(menu)
   }
@@ -817,6 +827,7 @@ import UIKit
   }
   /// MENU opens the menu; in the menu the same key is BACK: one step back, as B is.
   private func menuKey() {
+    guard !proPageOpen else { return }
     if settingsMenu != nil { lcd.goBack() } else { options() }
   }
   /// What the home knows about remembered computers: how many, and the one played on last.
@@ -913,8 +924,13 @@ import UIKit
   }
   private func closeSettings() {
     guard settingsMenu != nil else { return }
-    // A list that previews its highlight (the finishes) leaves nothing behind when it closes.
-    if settingsMenu?.onHighlight != nil { show(look: keptLook) }
+    // A held Pro look that is not being decided on the Get Pro page goes, without a notice
+    // (a scan, a disconnect, a join). A list that previews its highlight (the finishes) leaves
+    // nothing behind when it closes.
+    if menuCandidate != nil {
+      menuCandidate = nil
+      if mixDecision == nil { previewingLook = false; show(look: keptLook) }
+    } else if settingsMenu?.onHighlight != nil { show(look: mixDecision ?? keptLook) }
     settingsMenu = nil
     refreshDisconnectKeys()
     defer { scheduleViewResult(); applyOrientation() }
@@ -1467,8 +1483,17 @@ import UIKit
     guard next.valid else { return }
     lookPreviewTimer?.invalidate();lookPreviewTimer=nil
     let locked=next.needsPro && !(proAvailable ?? Purchases.shared.available)
+    // Chosen in the phone's menu, a locked look is held until the menu closes; a computer's
+    // choice (or one made with no menu open) is the four-second preview.
+    let held=locked && settingsMenu != nil && !applyingComputerSettings
+    // Any new choice replaces a held look; one from outside the menu also ends an open decision.
+    menuCandidate=held ? next : nil
+    if !held { mixDecision=nil }
     previewingLook=locked;pad.look=next;gameSurface?.theme=pad.theme
-    if locked {
+    if held {
+      proSource=nil
+      Analytics.shared.track("look_mix_preview",next.fields)
+    } else if locked {
       proSource = next.finish == "mix" ? "mix" : nil
       Analytics.shared.track("look_mix_preview",next.fields)
       lookPreviewTimer=Timer(timeInterval:4,repeats:false) { [weak self] _ in
@@ -1481,8 +1506,40 @@ import UIKit
     }
     refreshSettingsMenu();lcd.setNeedsDisplay();view.setNeedsLayout();session.settings.changed()
   }
+  /// The player leaves the menu (Back, Close, MENU or the options key) with a held Pro look:
+  /// the Get Pro page opens once for it. Every other way out goes through closeSettings, which
+  /// puts the kept look back without a page.
+  func playerClosesMenu() {
+    guard settingsMenu != nil else { return }
+    guard let candidate=menuCandidate, !Purchases.shared.available, !proPageOpen else { return closeSettings() }
+    menuCandidate=nil;mixDecision=candidate;mixDecisionID+=1
+    closeSettings()
+    show(look:candidate)
+    proSource="mix";showPro()
+  }
+  /// Pro arrived (a purchase, a restore or an approval): a held or offered look is kept, once.
+  func proArrived(proAvailable: Bool? = nil) {
+    guard proAvailable ?? Purchases.shared.available, let look=mixDecision ?? menuCandidate else { return }
+    mixDecision=nil;menuCandidate=nil
+    previewingLook=false;lookPreviewTimer?.invalidate();lookPreviewTimer=nil
+    pad.look=look;gameSurface?.theme=pad.theme;lookStore.commit(look)
+    Analytics.shared.track("look_mix_set",look.fields)
+    refreshSettingsMenu();lcd.setNeedsDisplay();view.setNeedsLayout();session.settings.changed()
+  }
+  /// The Get Pro page that was deciding a look closed. Without Pro the last kept look comes back;
+  /// a close that belongs to an older decision, or comes twice, changes nothing.
+  func resolveMixDecision(_ id: Int, proAvailable: Bool? = nil) {
+    guard id == mixDecisionID, mixDecision != nil else { return }
+    if proAvailable ?? Purchases.shared.available { return proArrived(proAvailable:true) }
+    mixDecision=nil;previewingLook=false
+    show(look:keptLook)
+    // The finish list was built with the held Mix in it: list the kept finishes again.
+    if settingsMenu?.onHighlight != nil { showFinishes() } else { refreshSettingsMenu() }
+    lcd.setNeedsDisplay();session.settings.changed()
+  }
+  private var proPageOpen: Bool { view.subviews.contains { $0 is ProView } }
   func finishLookPreview() {
-    guard previewingLook else{return}
+    guard previewingLook, menuCandidate == nil, mixDecision == nil else{return}
     let mixed=pad.look.finish == "mix", name=pad.theme.name
     previewingLook=false;lookPreviewTimer?.invalidate();lookPreviewTimer=nil
     pad.look=keptLook
@@ -1491,7 +1548,7 @@ import UIKit
     session.settings.changed();view.setNeedsLayout()
   }
   private func returnToLookRow(_ title:String) {
-    let menu=LCDMenu(title:"Menu",rows:settingRows(),footer:"< > change · B close") { [weak self] in self?.closeSettings() }
+    let menu=LCDMenu(title:"Menu",rows:settingRows(),footer:"< > change · B close") { [weak self] in self?.playerClosesMenu() }
     menu.cursor=menu.rows.firstIndex { $0.title==title } ?? 0;openMenu(menu)
   }
   private func showOwnColours(_ id:String) {
@@ -1600,11 +1657,32 @@ import UIKit
     let keys = FaceLabels.menuKeys(pad.labelSet)
     return (keys.confirm, keys.cancel)
   }
+  private func showLanguage() {
+    guard presentedViewController == nil, !proPageOpen else { return }
+    let picker = LanguagePicker(style: .insetGrouped)
+    picker.changed = { [weak self] in
+      guard let self else { return }
+      pad.refreshLayout()
+      if let menu = settingsMenu {
+        let here = menu.title == "Menu" && menu.rows.indices.contains(menu.cursor) ? menu.rows[menu.cursor].title : "Language"
+        let fresh = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.playerClosesMenu() }
+        fresh.cursor = fresh.rows.firstIndex { $0.title == here } ?? 0
+        openMenu(fresh)
+      }
+      lcd.setNeedsDisplay()
+      view.setNeedsLayout()
+    }
+    let navigation = UINavigationController(rootViewController: picker)
+    navigation.modalPresentationStyle = .formSheet
+    present(navigation, animated: true)
+  }
+
   /// The menu on the controller's LCD, opened with the MENU key.
   private func options() {
-    if settingsMenu != nil { return closeSettings() }
+    guard !proPageOpen else { return }
+    if settingsMenu != nil { return playerClosesMenu() }
     guard padScreen else { return legacyOptions() }
-    let menu = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.closeSettings() }
+    let menu = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.playerClosesMenu() }
     // Before a game the cursor starts on Scan QR code, the top row. In a game or practice it starts
     // on Shape, never on End practice or Disconnect: pressing A out of habit must not end anything.
     menu.cursor = joining ? 0 : menu.rows.firstIndex { $0.title == "Shape" } ?? 0
@@ -1819,6 +1897,7 @@ import UIKit
     guard let set = raw as? [String: Any] else { return }
     // Resolve look parts together, before writing any of them. Unknown rows remain ignored.
     let lookKeys = ["finish"] + ControllerLook.rowIDs
+    applyingComputerSettings = true; defer { applyingComputerSettings = false }
     if lookKeys.contains(where: { set[$0] != nil }), let next=pad.look.applying(set,saved:lookStore.saved) {
       let options=controllerSettings().first { $0.id=="finish" }?.report?["options"] as? [[String]] ?? []
       let finishAllowed=(set["finish"] as? String).map { id in options.contains { $0[0]==id } } ?? true
@@ -1879,12 +1958,13 @@ import UIKit
   /// the Pro page for one it may not; B (or closing the menu) puts the kept look back.
   func showFinishes() {
     guard let setting = controllerSettings().first(where: { $0.id == "finish" }) else { return }
-    // A four-second preview begun on a part row ends here, without its notice.
-    lookPreviewTimer?.invalidate(); lookPreviewTimer = nil; previewingLook = false
-    show(look: keptLook)
-    let kept = keptLook, slots = lookStore.saved
+    // A four-second preview ends here, without its notice. A Pro look held in this menu stays:
+    // it is the list's Mix.
+    lookPreviewTimer?.invalidate(); lookPreviewTimer = nil; previewingLook = menuCandidate != nil
+    let kept = menuCandidate ?? keptLook, slots = lookStore.saved
+    show(look: kept)
     func look(_ id: String) -> ControllerLook? { id == "mix" ? kept : kept.applying(["finish": id], saved: slots) }
-    let menu = PadTheme.finishMenu(selected: { [weak self] in self?.keptLook.finish ?? "classic" }, saved: slots,
+    let menu = PadTheme.finishMenu(selected: { [weak self] in (self?.menuCandidate ?? self?.keptLook)?.finish ?? "classic" }, saved: slots,
       highlight: { [weak self] id in
         guard let self, let next = look(id) else { return }
         show(look: next)
@@ -1892,7 +1972,8 @@ import UIKit
         guard let self, let next = look(id) else { return }
         if next.needsPro && !Purchases.shared.available {
           proSource = next.finish == "mix" ? "mix" : "finish"
-          showPro()
+          // Mix is the held look: the page decides it. A Pro finish is only shown there.
+          showPro(offeringHeld: id == "mix")
           return
         }
         _ = setting.apply(id)
@@ -1901,7 +1982,7 @@ import UIKit
         lcd.setNeedsDisplay()
       }, back: { [weak self] in
         guard let self else { return }
-        show(look: keptLook)
+        show(look: menuCandidate ?? keptLook)
         returnToLookRow("Finish")
       })
     openMenu(menu)
@@ -1948,6 +2029,7 @@ import UIKit
       top.append(LCDMenu.Row(title: "Play computer games", help: "Controller+ for Mac, Windows and Linux · controller.plus/downloads") { [weak self] _ in self?.showSupport(.contact) })
     }
     // Pro right above the first setting, where the cursor starts: impossible to miss.
+    rows.append(LCDMenu.Row(title: "Language", value: { L10n.nativeName(L10n.tag) }, adjustable: false) { [weak self] _ in self?.showLanguage() })
     rows.append(LCDMenu.Row(title: Purchases.shared.available ? "Pro is active" : "Get Pro", tone: .pro, help: "Every finish and effect, the Pro network, and support for Controller+.", adjustable: false) { [weak self] _ in self?.showPro() })
     rows.append(LCDMenu.Row(title: "Website / app", help: "controller.plus: the free app for Mac, Windows and Linux.", adjustable: false) { _ in DesktopLink.open(surface: "settings") })
     rows += controllerSettings().flatMap { setting -> [LCDMenu.Row] in
@@ -1987,7 +2069,7 @@ import UIKit
     rows.append(LCDMenu.Row(title: "Version", value: { AppVersion.current }, help: "This app's version. A game can ask for a newer one.", adjustable: false) { [weak self] _ in
       self?.showSupport(.version)
     })
-    rows.append(LCDMenu.Row(title: "Close", help: "Back to the controller.") { [weak self] _ in self?.closeSettings() })
+    rows.append(LCDMenu.Row(title: "Close", help: "Back to the controller.") { [weak self] _ in self?.playerClosesMenu() })
     let sections = ["PLAY","LOOK","FEEL","CONNECTION","ABOUT"]
     rows = rows.map { row in
       var row = row
@@ -2385,11 +2467,18 @@ import UIKit
   }
   /// The Get Pro page, over everything: the finishes on a live controller, the Pro network,
   /// supporting Controller+, and the store's price.
-  private func showPro() {
-    guard !view.subviews.contains(where: { $0 is ProView }) else { return }
+  /// Opened while a Pro look is held in the menu (Get Pro, or the list's Mix), the page decides
+  /// that look, as closing the menu would.
+  private func showPro(offeringHeld: Bool = true) {
+    guard !proPageOpen else { return }
+    if offeringHeld, let candidate = menuCandidate, !Purchases.shared.available {
+      menuCandidate = nil; mixDecision = candidate; mixDecisionID += 1; proSource = "mix"
+    }
     let page = ProView()
     if let proSource { page.source = proSource; self.proSource = nil }
-    page.onClose = { [weak self] in self?.lcd.setNeedsDisplay(); self?.applyOrientation() }
+    page.previewLook = mixDecision
+    let decision = mixDecisionID
+    page.onClose = { [weak self] in self?.resolveMixDecision(decision); self?.lcd.setNeedsDisplay(); self?.applyOrientation() }
     page.present(in: view)
     applyOrientation()
   }

@@ -26,15 +26,21 @@ final class FlightView: DrawnSurface, ControlSurface {
   private var track: CGRect { CGRect(x: edge + 88, y: min(404 + dy, hardware.maxY - 52) - 232, width: 34, height: 232) }
   /// FIRE and its keys rise on short screens so the lowest key's dish stays inside.
   private var keyShift: CGFloat { min(0, hardware.maxY - 24 - (438 + dy)) }
-  private var fireC: CGPoint { CGPoint(x: canvas.width - edge - 116, y: 304 + dy + keyShift) }
+  /// Where the FIRE console's B X Y, their dish and the console's left side hang from.
+  private var console: CGFloat { canvas.width - edge - 116 }
+  /// FIRE sits in the middle of the console's room right of the dish, so its guard collar
+  /// stands clear of the dish and of the console's edge by the same gap.
+  private var fireC: CGPoint { CGPoint(x: (dish.maxX + pods[1].maxX) / 2, y: 304 + dy + keyShift) }
   private let fireR: CGFloat = 58
   private let keyR: CGFloat = 30
   /// Centre and standard button index; FIRE is button 0.
   private var keys: [(c: CGPoint, index: Int)] {
-    [(CGPoint(x: fireC.x - 112, y: max(192, 200 + dy + keyShift)), 3), (CGPoint(x: fireC.x - 138, y: 304 + dy + keyShift), 2), (CGPoint(x: fireC.x - 112, y: 408 + dy + keyShift), 1)]
+    [(CGPoint(x: console - 112, y: max(192, 200 + dy + keyShift)), 3), (CGPoint(x: console - 138, y: 304 + dy + keyShift), 2), (CGPoint(x: console - 112, y: 408 + dy + keyShift), 1)]
   }
+  /// The dish under B X Y.
+  private var dish: CGRect { CGRect(x: keys[1].c.x - keyR - 18, y: keys[0].c.y - keyR - 14, width: (keyR + 18) * 2 + 26, height: keys[2].c.y - keys[0].c.y + (keyR + 14) * 2) }
   /// The instrument takes the room between the throttle's scale and the key dish.
-  private var cockpit: (min: CGFloat, max: CGFloat) { (track.maxX + 150 + 14, fireC.x - 138 - keyR - 18 - 14) }
+  private var cockpit: (min: CGFloat, max: CGFloat) { (track.maxX + 150 + 14, console - 138 - keyR - 18 - 14) }
   private var plateSize: CGFloat { min(300, max(200, cockpit.max - cockpit.min)) }
   private var centre: CGPoint { CGPoint(x: (cockpit.min + cockpit.max) / 2, y: 292 + dy) }
   private var ball: CGFloat { plateSize * 0.44 }
@@ -55,7 +61,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   private var pods: [CGRect] {
     // The throttle console ends 8 units before the hood on narrow screens rather than stepping
     // around it; its scale and names keep their room.
-    let b = hardware, l = min(track.maxX + 150, hood.minX - 8), r = fireC.x - 196
+    let b = hardware, l = min(track.maxX + 150, hood.minX - 8), r = console - 196
     return [CGRect(x: b.minX, y: 114, width: l - b.minX, height: b.maxY - 114), CGRect(x: r, y: 142, width: b.maxX - r, height: b.maxY - 142)]
   }
 
@@ -175,9 +181,7 @@ final class FlightView: DrawnSurface, ControlSurface {
         // A guard collar around FIRE and a dish under B X Y.
         let collar = CGPath(ellipseIn: CGRect(x: fireC.x - fireR - 16, y: fireC.y - fireR - 16, width: (fireR + 16) * 2, height: (fireR + 16) * 2), transform: nil)
         recess(ctx, collar, theme.dish.shade(-0.1), depth: 1.4)
-        let dish = CGMutablePath()
-        dish.addPath(CGPath(roundedRect: CGRect(x: keys[1].c.x - keyR - 18, y: keys[0].c.y - keyR - 14, width: (keyR + 18) * 2 + 26, height: keys[2].c.y - keys[0].c.y + (keyR + 14) * 2), cornerWidth: keyR + 16, cornerHeight: keyR + 16, transform: nil))
-        recess(ctx, dish, theme.dish, depth: 0.8)
+        recess(ctx, CGPath(roundedRect: dish, cornerWidth: keyR + 16, cornerHeight: keyR + 16, transform: nil), theme.dish, depth: 0.8)
         // Hazard stripes on the guard's lip.
         ctx.saveGState()
         ctx.addPath(collar)
