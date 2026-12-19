@@ -1,0 +1,112 @@
+name: ControllerPlus
+options:
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  ControllerPlus:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      # Resources/<tag>.lproj/InfoPlist.strings become localized variant groups (the permission
+      # prompts in 61 languages); the word catalogs stay one folder, Localization/cp-<tag>.json.
+      - path: Resources
+        excludes: ["feedback/**", "Localization/**"]
+        buildPhase: resources
+      - path: Resources/feedback
+        type: folder
+        buildPhase: resources
+      - path: Resources/Localization
+        type: folder
+        buildPhase: resources
+      - path: Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: controller.plus
+        PRODUCT_NAME: controller-plus
+        PRODUCT_MODULE_NAME: ControllerPlus
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Unsigned simulator builds need the same Keychain identity as scripts/build.py.
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=iphonesimulator*]: NO
+        ENABLE_DEBUG_DYLIB[sdk=iphonesimulator*]: NO
+        OTHER_LDFLAGS[sdk=iphonesimulator*]: '$(inherited) -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$(SRCROOT)/BuildSupport/Simulator.entitlements"'
+    postBuildScripts:
+      - name: Debug surface captures
+        script: |
+          if [ "$CONFIGURATION" = "Debug" ]; then
+            cp "$SRCROOT/CaptureResources/demos.json" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/surface-demos.json"
+          else
+            rm -f "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/surface-demos.json"
+          fi
+        inputFiles: ["$(SRCROOT)/CaptureResources/demos.json"]
+        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/surface-demos.json"]
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - framework: Frameworks/LibDataChannel.xcframework
+        embed: false
+      - sdk: libc++.tbd
+  ControllerPlusTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: tests
+        excludes: ["*.json", "*.c", "*.cjs", "*.mjs", "*.py", "__pycache__", "**/__pycache__/**", "**/*.pyc", "mutations/**", "CompatibilityHosts/**"]
+      - path: tests/CompatibilityHosts
+        type: folder
+        buildPhase: resources
+      - path: tests/trackpad-vectors.json
+        buildPhase: resources
+      - path: tests/keyboard-vectors.json
+        buildPhase: resources
+      - path: tests/remote-motion-vectors.json
+        buildPhase: resources
+      - path: tests/remote-v4-layout.json
+        buildPhase: resources
+      - path: tests/parts-vectors.json
+        buildPhase: resources
+    settings:
+      base:
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/controller-plus.app/controller-plus"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        PRODUCT_BUNDLE_IDENTIFIER: tests.controller.plus
+        GENERATE_INFOPLIST_FILE: YES
+        # The tests' own pixel loops run optimized (a glow geometry at 2x: 0.6 s unoptimized,
+        # 25 ms optimized); the app they test is built as before.
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+        # Made once before any unit test: answers every store request locally (tests/LocalStore.swift).
+        INFOPLIST_KEY_NSPrincipalClass: ControllerPlusTestBundle
+    dependencies:
+      - target: ControllerPlus
+  ControllerPlusUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uitests.controller.plus
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ControllerPlus
+    dependencies:
+      - target: ControllerPlus
+schemes:
+  ControllerPlus:
+    build:
+      targets:
+        ControllerPlus: all
+        ControllerPlusUITests: [test]
+        ControllerPlusTests: [test]
+    test:
+      commandLineArguments:
+        --capture: true
+      targets:
+        - ControllerPlusUITests
+        - ControllerPlusTests

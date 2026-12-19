@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Aparat służy do skanowania kodu QR z ekranu komputera lub gry, by połączyć kontroler.";
+"NSLocalNetworkUsageDescription" = "Dostęp do sieci lokalnej pozwala połączyć telefon bezpośrednio z grą lub aplikacją na komputerze w tej sieci.";
+"NSMotionUsageDescription" = "Dostęp do czujników ruchu pozwala sterować grą przez przechylanie i poruszanie telefonem, gdy włączysz tę funkcję.";

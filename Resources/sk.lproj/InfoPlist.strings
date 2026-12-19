@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Fotoaparát slúži na naskenovanie QR kódu na obrazovke počítača alebo v hre a pripojenie ovládača.";
+"NSLocalNetworkUsageDescription" = "Prístup k miestnej sieti umožní telefónu pripojiť sa priamo k hre alebo k sprievodnej aplikácii v počítači.";
+"NSMotionUsageDescription" = "Ak zapneš ovládanie pohybom, môžeš hru ovládať nakláňaním a pohybom telefónu.";

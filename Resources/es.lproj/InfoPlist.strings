@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Escanea el QR del ordenador o del juego para conectar el mando.";
+"NSLocalNetworkUsageDescription" = "Conecta el móvil directamente a un juego o a la app de escritorio en tu red local.";
+"NSMotionUsageDescription" = "Usa la inclinación y el movimiento para controlar el juego cuando los actives.";

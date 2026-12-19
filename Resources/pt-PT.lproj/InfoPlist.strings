@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "A câmara permite ler o código QR no computador ou no jogo para ligar o comando.";
+"NSLocalNetworkUsageDescription" = "O acesso à rede local permite ligar o telemóvel diretamente a um jogo ou à app para computador na tua rede.";
+"NSMotionUsageDescription" = "Os sensores permitem usar a inclinação e o movimento para controlar o jogo quando ativares essas opções.";

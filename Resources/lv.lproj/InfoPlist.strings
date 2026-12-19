@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Skenē QR kodu datora vai spēles ekrānā, lai pievienotu pulti.";
+"NSLocalNetworkUsageDescription" = "Savieno tālruni tieši ar spēli vai datora palīglietotni savā tīklā.";
+"NSMotionUsageDescription" = "Kad ieslēgsi kustību vadību, varēsi vadīt spēli, sasverot un kustinot tālruni.";

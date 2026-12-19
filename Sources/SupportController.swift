@@ -1,0 +1,440 @@
+import MessageUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// Help is another controller: a framed document LCD and a dock of physical keys.
+@MainActor final class SupportController: UIViewController, @preconcurrency MFMailComposeViewControllerDelegate {
+  enum Page { case details, report, contact, version }
+  /// The installed version as one line, without parentheses when the bundle has no build number.
+  static func versionLine(_ version: String = AppVersion.current, build: String = AppVersion.build) -> String {
+    let build = build.trimmingCharacters(in:.whitespacesAndNewlines)
+    return build.isEmpty ? "Controller+ \(version)" : "Controller+ \(version) (\(build))"
+  }
+  let page: Page
+  let report: ProblemReport
+  var screenshot: UIImage?
+  var onReport: (() -> Void)?
+  var notice: ConnectionIssue?
+  var noticeTitle: String?
+  /// Opened because a tap on the address found no mail app: the page says so over the address.
+  var mailUnavailable = false
+  private let shell = SupportShell(), header = InsetLCD(), document = InsetLCD(), picture = UIImageView()
+  private var keys: [KeyButton] = [], includeScreenshot = false, editingReport = false
+  private let keyboard = ReportKeyboard()
+  private(set) lazy var pasteControl: UIPasteControl = {
+    let configuration = UIPasteControl.Configuration()
+    configuration.displayMode = .iconAndLabel; configuration.cornerStyle = .capsule
+    configuration.baseBackgroundColor = .clear; configuration.baseForegroundColor = Theme.cream
+    let control = UIPasteControl(configuration:configuration)
+    control.target = self; control.accessibilityIdentifier = "report-paste"
+    return control
+  }()
+  private lazy var up = key("", id:"support-up", symbol:"chevron.up") { [weak self] in self?.document.move(-1) }
+  private lazy var down = key("", id:"support-down", symbol:"chevron.down") { [weak self] in self?.document.move(1) }
+  init(page: Page, report: ProblemReport, screenshot: UIImage? = nil) {
+    self.page = page; self.report = report; self.screenshot = screenshot
+    super.init(nibName:nil,bundle:nil)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override var supportedInterfaceOrientations: UIInterfaceOrientationMask { Orientation.mask(for: traitCollection) }
+  override var prefersStatusBarHidden: Bool { true }
+  override var prefersHomeIndicatorAutoHidden: Bool { true }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .black; view.accessibilityIdentifier = "support-controller"
+    if page == .report { pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers:[UTType.plainText.identifier]) }
+    title = noticeTitle ?? (page == .details ? tr("Connection details") : page == .report ? tr("Report a problem") : page == .version ? tr("Version") : tr("Contact & desktop app"))
+    header.heading = title ?? ""
+    header.textSize = 10; header.fitsText = true
+    header.text = page == .contact ? ProblemReport.recipient : page == .report ? tr("Edit, copy or email. Nothing sends itself.") : tr("Email {0}.", ProblemReport.recipient)
+    if notice != nil { header.text = tr("Update this phone to connect.") }
+    if mailUnavailable { header.heading = tr("Mail could not open") }
+    if page == .version { header.heading = tr("Version"); header.text = Self.versionLine() }
+    header.accessibilityIdentifier = "support-header"
+    document.showsPosition = true
+    document.editor.accessibilityIdentifier = page == .report ? "report-body" : page == .details ? "connection-log" : page == .version ? "version-text" : "support-text"
+    document.editor.accessibilityLabel = title
+    document.onPosition = { [weak self] before, after in self?.up.isEnabled = before; self?.down.isEnabled = after }
+    up.accessibilityLabel = tr("Scroll up"); down.accessibilityLabel = tr("Scroll down")
+    picture.image = screenshot; picture.contentMode = .scaleAspectFit
+    picture.backgroundColor = .black; picture.layer.cornerRadius = 8; picture.clipsToBounds = true
+    picture.layer.borderWidth = 4; picture.layer.borderColor = UIColor.hex("#48454d").cgColor
+    picture.isAccessibilityElement = true; picture.accessibilityLabel = tr("Controller screenshot preview. Not attached.")
+    picture.isHidden = screenshot == nil || page != .report
+    for v in [shell,header,document,picture,up,down,keyboard] { view.addSubview(v) }
+    keyboard.isHidden = true
+    keyboard.onKey = { [weak self] key in self?.type(key) }
+    buildPage()
+    rebuildKeys()
+  }
+  private func key(_ text: String, id: String, symbol: String? = nil, style: KeyButton.Style = .dark, _ action: @escaping () -> Void) -> KeyButton {
+    let b = KeyButton(text,symbol:symbol,style:style) { KeySounds.shared.play(.small); action() }
+    b.accessibilityIdentifier = id; b.title.font = Theme.pixel(10,bold:true)
+    return b
+  }
+  private func add(_ text: String, id: String, style: KeyButton.Style = .dark, _ action: @escaping () -> Void) {
+    let b = key(text,id:id,style:style,action); keys.append(b); view.addSubview(b)
+  }
+  private func buildPage() {
+    if page == .version {
+      // The header holds the version; this document is only the address and how to report a bug.
+      document.heading = tr("CONTACT")
+      document.text = ProblemReport.recipient + "\n\n" + tr("For a bug, tell us what happened. Add a screenshot or screen recording if it helps.")
+    } else if page == .contact {
+      document.heading = tr("CONTACT + DESKTOP")
+      document.text = [tr("Questions or a problem?"), tr("Email {0}.", ProblemReport.recipient), "",
+        tr("For a bug, tell us what happened. Add a screenshot or screen recording if it helps."), "",
+        tr("PLAY ON YOUR COMPUTER"), tr("Install Controller+ on your Mac, Windows or Linux computer. Open it, then scan its code with this phone."), "",
+        tr("Use your phone in games that accept a controller or game keys."), "", "controller.plus/downloads"].joined(separator: "\n")
+    } else if page == .details {
+      document.code = (notice ?? report.issue)?.code
+      document.heading = notice == nil ? tr("CONNECTION") : tr("UPDATE")
+      // The labels in the app's language; the values and steps are diagnostics, kept in English.
+      document.text = ((notice ?? report.issue)?.shownDiagnosticExplanation ?? tr("No current error.")) + "\n\n\(report.target)\n" + tr("Route: {0}", report.route) + "\n" + tr("Player: {0}", report.player) + "\n" + tr("Network: {0}", report.network) + "\n\n" + tr("LAST {0} STEPS", report.journal.steps.count) + "\n" + tr("Local time. Kept until the app closes.") + "\n\n" + (report.journal.text.isEmpty ? tr("No steps yet.") : report.journal.text)
+      if let notice { document.text = notice.shownExplanation }
+    } else {
+      document.heading = tr("REPORT · PHOTO OFF")
+      document.text = report.body
+      // Without a mail account the page still names the address: COPY, then paste it there.
+      header.text = SupportEmail.canSendMail() ? tr("To: {0}", ProblemReport.recipient) : tr("Paste into an email to {0}.", ProblemReport.recipient)
+    }
+  }
+  private func rebuildKeys() {
+    keys.forEach { $0.removeFromSuperview() }; keys.removeAll()
+    if editingReport {
+      add(tr("ALL"),id:"report-select-all") { [weak self] in
+        guard let self else { return }; document.editor.selectedRange = NSRange(location:0,length:(document.text as NSString).length)
+      }
+      add("",id:"report-paste-well") {}
+      keys.last?.isAccessibilityElement = false; keys.last?.isUserInteractionEnabled = false
+      pasteControl.removeFromSuperview(); view.addSubview(pasteControl)
+      add(tr("DONE"),id:"report-edit-done",style:.magenta) { [weak self] in self?.edit(false) }
+    } else {
+      pasteControl.removeFromSuperview()
+      if page == .report {
+        add(tr("COPY"),id:"report-copy",style:.dark) { [weak self] in self?.copyReport() }
+        add(tr("EDIT"),id:"report-edit") { [weak self] in self?.edit(true) }
+        if screenshot != nil {
+          add(includeScreenshot ? tr("PHOTO ON") : tr("PHOTO OFF"),id:"report-screenshot") { [weak self] in
+            guard let self else { return }; includeScreenshot.toggle()
+            document.heading = includeScreenshot ? tr("REPORT · PHOTO ON") : tr("REPORT · PHOTO OFF")
+            picture.accessibilityLabel = includeScreenshot ? tr("Controller screenshot preview. Attached.") : tr("Controller screenshot preview. Not attached.")
+            header.text = includeScreenshot ? tr("Controller picture selected. Check it below.") : tr("Controller picture stays off your report.")
+            rebuildKeys()
+          }
+          keys.last?.accessibilityLabel = tr("Attach controller screenshot")
+          keys.last?.accessibilityValue = includeScreenshot ? tr("On") : tr("Off")
+        }
+        if SupportEmail.canSendMail() { add(tr("EMAIL"),id:"report-email") { [weak self] in self?.compose() } }
+      } else {
+        if page == .version {
+          // COPY puts the version line alone on the clipboard, only on this tap.
+          add(tr("COPY"),id:"version-copy") { [weak self] in self?.copyVersion() }
+          keys.last?.accessibilityLabel = tr("Copy") + " " + tr("Version")
+        } else if notice == nil {
+          add(tr("REPORT"),id:page == .contact ? "contact-report" : "support-report",style:.dark) { [weak self] in
+            guard let self else { return }; dismiss(animated:true) { self.onReport?() }
+          }
+        }
+        if page == .contact {
+          add(tr("DOWNLOADS"),id:"desktop-downloads") { UIApplication.shared.open(URL(string:"https://controller.plus/downloads")!) }
+          // A plain email to the address on show, apart from the report: nothing is attached.
+          add(tr("EMAIL"),id:"contact-email") { [weak self] in self?.email() }
+          add(tr("COPY EMAIL"),id:"contact-copy") { [weak self] in
+            UIPasteboard.general.string = ProblemReport.recipient; self?.header.text = tr("Email copied: {0}", ProblemReport.recipient)
+          }
+        } else if page == .details, let issue = notice ?? report.issue {
+          if ["L1","S1","M1","M2"].contains(issue.code) {
+            add(tr("SETTINGS"),id:"support-settings") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) }
+          }
+          if issue.code == "V1" {
+            add(tr("UPDATE"),id:"support-update") { UIApplication.shared.open(URL(string:"https://controller.plus/update?platform=ios")!) }
+          }
+        }
+        if page == .version { add(tr("EMAIL"),id:"version-email") { [weak self] in self?.email() } }
+        else if page == .details, notice == nil { add(tr("EMAIL"),id:"support-email") { [weak self] in self?.email() } }
+      }
+      add(notice != nil ? tr("NOT NOW") : tr("CLOSE"),id:"support-close",style:.magenta) { [weak self] in self?.dismiss(animated:true) }
+    }
+    view.setNeedsLayout()
+  }
+  private func email() {
+    SupportEmail.start(from: self) { [weak self] in
+      self?.header.heading = tr("Mail could not open"); self?.header.text = ProblemReport.recipient
+    }
+  }
+  private func copyVersion() {
+    UIPasteboard.general.string = Self.versionLine()
+    header.heading = tr("Details copied"); header.text = Self.versionLine()
+    UIAccessibility.post(notification:.announcement,argument:tr("Details copied"))
+  }
+  private func copyReport() {
+    UIPasteboard.general.string = "To: \(ProblemReport.recipient)\nSubject: \(report.subject)\n\n" + document.text
+    header.heading = tr("REPORT COPIED")
+    header.text = tr("Paste into an email to {0}.", ProblemReport.recipient)
+    UIAccessibility.post(notification:.announcement,argument:tr("Report copied. Paste it into an email to {0}.", ProblemReport.recipient))
+  }
+  override func paste(itemProviders: [NSItemProvider]) {
+    guard editingReport, let provider = itemProviders.first(where:{ $0.canLoadObject(ofClass:NSString.self) }) else { return }
+    _ = provider.loadObject(ofClass:NSString.self) { [weak self] value, _ in
+      let text = value as? String
+      Task { @MainActor in
+        guard let self, self.editingReport, let text else { return }
+        let editor = self.document.editor
+        let room = max(0,20000-(editor.text as NSString).length+editor.selectedRange.length)
+        editor.insertText(String(text.prefix(room)))
+        self.document.updatePosition(); self.header.text = tr("Text pasted. Copy or email when ready.")
+        KeySounds.shared.play(.small); Theme.tap(.light,0.7)
+      }
+    }
+  }
+  private func edit(_ value: Bool) {
+    editingReport = value
+    document.editor.isEditable = value; document.editor.isSelectable = value
+    keyboard.isHidden = !value; picture.isHidden = value || screenshot == nil
+    if value { document.editor.becomeFirstResponder() } else { document.editor.resignFirstResponder() }
+    header.heading = value ? tr("EDIT REPORT") : tr("REPORT A PROBLEM")
+    header.text = value ? tr("Tap text. ALL selects all.") : tr("Copy or email when ready. Nothing sends itself.")
+    rebuildKeys()
+  }
+  private var typingState = KeyboardState()
+  private func type(_ key: BoardKey) {
+    let editor = document.editor, range = editor.selectedRange, source = editor.text as NSString? ?? ""
+    guard range.location != NSNotFound, NSMaxRange(range) <= source.length else { return }
+    if key.kind == "shift" {
+      typingState = SurfaceKeyboard.shared.apply(typingState,key)
+      keyboard.shift = typingState.shift
+      return
+    }
+    if key.kind == "delete", range.length > 0 {
+      editor.deleteBackward(); typingState = KeyboardState(text:source.substring(to:range.location))
+      document.updatePosition(); return
+    }
+    let prefix = source.substring(to:range.location)
+    if range.length > 0 || prefix != typingState.value { typingState = KeyboardState(text:prefix,shift:typingState.shift) }
+    if key.kind == "enter" { typingState.commit(); typingState.text += "\n" }
+    else { typingState = SurfaceKeyboard.shared.apply(typingState,key,maxLength:20000) }
+    let end = editor.position(from:editor.beginningOfDocument,offset:NSMaxRange(range))!
+    let replace = editor.textRange(from:editor.beginningOfDocument,to:end)!
+    editor.replace(replace,withText:typingState.value)
+    editor.selectedRange = NSRange(location:(typingState.value as NSString).length,length:0)
+    editor.scrollRangeToVisible(editor.selectedRange)
+    keyboard.shift = typingState.shift; document.updatePosition()
+  }
+  private func compose() {
+    guard SupportEmail.canSendMail() else { return }
+    let mail = MFMailComposeViewController(); mail.mailComposeDelegate = self
+    mail.setToRecipients([ProblemReport.recipient]); mail.setSubject(report.subject)
+    mail.setMessageBody(document.text,isHTML:false)
+    if includeScreenshot, let data = screenshot?.pngData() { mail.addAttachmentData(data,mimeType:"image/png",fileName:"controller-screen.png") }
+    present(mail,animated:true)
+  }
+  func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) { controller.dismiss(animated:true) }
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let widths: [CGFloat] = editingReport ? [44,44,44,max(88,pasteControl.intrinsicContentSize.width),44] : []
+    let l = SupportPanelLayout(size:view.bounds.size,safe:view.safeAreaInsets,actions:keys.count,editing:editingReport,minimumKeyWidths:widths)
+    shell.frame = l.shell; header.frame = l.header; document.frame = l.document
+    up.frame = l.up; down.frame = l.down
+    for (key,rect) in zip(keys,l.keys) { key.frame = rect }
+    if editingReport, let well = keys.first(where:{ $0.accessibilityIdentifier == "report-paste-well" }) { pasteControl.frame = well.frame }
+    keyboard.frame = l.keyboard
+    if !picture.isHidden {
+      // The preview lives in its own recessed window, below the report's text.
+      let height = min(112,l.document.height*0.3)
+      picture.frame = CGRect(x:l.document.minX+14,y:l.document.maxY-height-20,width:l.document.width-28,height:height)
+      document.frame.size.height -= height+18
+    }
+    document.layoutIfNeeded()
+  }
+}
+
+/// A bounded molded shell, with grip scallops and screw heads instead of sheet chrome.
+final class SupportShell: UIView {
+  var theme = PadTheme.classic { didSet { setNeedsDisplay() } }
+  override init(frame: CGRect) { super.init(frame:frame); backgroundColor = .clear; contentMode = .redraw; isUserInteractionEnabled = false }
+  required init?(coder: NSCoder) { fatalError() }
+  override func draw(_ rect: CGRect) {
+    guard let c = UIGraphicsGetCurrentContext() else { return }
+    let body = UIBezierPath(roundedRect:bounds.insetBy(dx:2,dy:2),cornerRadius:min(48,bounds.width*0.12)).cgPath
+    Kit.body(c,body,theme)
+    for x in [CGFloat(14),bounds.width-14] { for y in [CGFloat(30),bounds.height-30] {
+      c.setFillColor(UIColor.hex("#8a8582").cgColor); c.fillEllipse(in:CGRect(x:x-3,y:y-3,width:6,height:6))
+      c.setStrokeColor(UIColor.hex("#514e51").cgColor); c.setLineWidth(1)
+      c.move(to:CGPoint(x:x-2,y:y)); c.addLine(to:CGPoint(x:x+2,y:y)); c.strokePath()
+    } }
+    let attrs: [NSAttributedString.Key:Any] = [.font:Theme.pixel(8),.foregroundColor:UIColor.hex("#625d61")]
+    let text = "CONTROLLER+", width = (text as NSString).size(withAttributes:attrs).width
+    (text as NSString).draw(at:CGPoint(x:bounds.midX-width/2,y:bounds.height-19),withAttributes:attrs)
+  }
+}
+
+/// A plain email to hello@controller.plus, only ever started by a tap: the system's compose sheet
+/// addressed to it and nothing else (no subject, text, report or picture), else the phone's own
+/// mail app, else `unavailable` (the caller shows the address with COPY EMAIL). Separate from
+/// Report a problem, which prepares connection details.
+@MainActor enum SupportEmail {
+  static let url = URL(string: "mailto:" + ProblemReport.recipient)!
+  enum Route: Equatable { case compose, mailApp }
+  static func route(canSendMail: Bool) -> Route { canSendMail ? .compose : .mailApp }
+  /// What the paths do; tests replace them, so a test never opens a compose sheet or mail app.
+  static var canSendMail: () -> Bool = { MFMailComposeViewController.canSendMail() }
+  static var composer: (UIViewController) -> Void = { presentCompose(from: $0) }
+  static var opener: (URL) async -> Bool = { await UIApplication.shared.open($0) }
+  static func start(from host: UIViewController, unavailable: @escaping () -> Void) {
+    switch route(canSendMail: canSendMail()) {
+    case .compose: composer(host)
+    case .mailApp: Task { if await !opener(url) { unavailable() } }
+    }
+  }
+  /// The compose sheet with the address alone.
+  static func composeSheet() -> MFMailComposeViewController {
+    let mail = MFMailComposeViewController()
+    mail.mailComposeDelegate = closer
+    mail.setToRecipients([ProblemReport.recipient])
+    return mail
+  }
+  private static func presentCompose(from host: UIViewController) { host.present(composeSheet(), animated: true) }
+  private static let closer = Closer()
+  @MainActor private final class Closer: NSObject, @preconcurrency MFMailComposeViewControllerDelegate {
+    func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) { controller.dismiss(animated: true) }
+  }
+}
+
+struct SupportPanelLayout {
+  let shell: CGRect, header: CGRect, document: CGRect, up: CGRect, down: CGRect, keyboard: CGRect
+  let keys: [CGRect]
+  init(size: CGSize, safe: UIEdgeInsets, actions: Int, editing: Bool, minimumKeyWidths: [CGFloat] = []) {
+    let area = CGRect(x:max(12,safe.left),y:max(12,safe.top),width:max(1,size.width-max(12,safe.left)-max(12,safe.right)),height:max(1,size.height-max(12,safe.top)-max(12,safe.bottom)))
+    let width = min(940,area.width), height = min(900,area.height)
+    shell = CGRect(x:area.midX-width/2,y:area.midY-height/2,width:width,height:height)
+    let pad: CGFloat = width < 400 ? 22 : 28, gap: CGFloat = 12
+    let inner = shell.insetBy(dx:pad,dy:pad), wide = width > height*1.25
+    if wide && editing {
+      let count = actions+2, keyGap: CGFloat = 8
+      let minima = (0..<count).map { max(44,minimumKeyWidths.indices.contains($0) ? minimumKeyWidths[$0] : 44) }
+      let minimumRow = minima.reduce(0,+)+CGFloat(count-1)*keyGap
+      let textWidth = min(280,inner.width*0.33,max(44,inner.width-minimumRow-gap))
+      let rightX = inner.minX+textWidth+gap, rightWidth = inner.maxX-rightX
+      header = CGRect(x:inner.minX,y:inner.minY,width:textWidth,height:76)
+      document = CGRect(x:inner.minX,y:header.maxY+gap,width:textWidth,height:inner.maxY-header.maxY-gap-8)
+      keyboard = CGRect(x:rightX,y:document.minY,width:rightWidth,height:document.height)
+      let available = rightWidth-CGFloat(count-1)*keyGap, total = minima.reduce(0,+)
+      let extra = max(0,available-total)/CGFloat(count), scale = min(1,available/total)
+      var x = rightX
+      let row = minima.map { width -> CGRect in
+        let rect = CGRect(x:x,y:inner.minY,width:width*scale+extra,height:44)
+        x = rect.maxX+keyGap; return rect
+      }
+      up = row[0]; down = row[1]; keys = Array(row.dropFirst(2))
+      return
+    }
+    header = CGRect(x:inner.minX,y:inner.minY,width:inner.width,height:wide ? 56 : 68)
+    let top = header.maxY+gap, bottom = inner.maxY-8
+    let rows = max(1,Int(ceil(Double(actions)/2))), keyH: CGFloat = 44, keyGap: CGFloat = wide ? 8 : 12
+    let dockHeight = 44+keyGap+CGFloat(rows)*keyH+CGFloat(rows-1)*keyGap
+    let dock: CGRect
+    if wide {
+      let dockWidth: CGFloat = editing ? min(200,inner.width*0.27) : min(248,inner.width*0.32)
+      dock = CGRect(x:inner.maxX-dockWidth,y:top,width:dockWidth,height:bottom-top)
+      let contentWidth = inner.width-dockWidth-gap
+      if editing {
+        let textWidth = max(120,contentWidth*0.34)
+        document = CGRect(x:inner.minX,y:top,width:textWidth,height:bottom-top)
+        keyboard = CGRect(x:document.maxX+8,y:top,width:max(1,contentWidth-textWidth-8),height:bottom-top)
+      } else {
+        document = CGRect(x:inner.minX,y:top,width:contentWidth,height:bottom-top)
+        keyboard = .zero
+      }
+    } else {
+      dock = CGRect(x:inner.minX,y:bottom-dockHeight,width:inner.width,height:dockHeight)
+      let keyboardH = editing ? min(244,height*0.37) : 0
+      keyboard = editing ? CGRect(x:inner.minX,y:dock.minY-gap-keyboardH,width:inner.width,height:keyboardH) : .zero
+      document = CGRect(x:inner.minX,y:top,width:inner.width,height:max(44,(editing ? keyboard.minY : dock.minY)-gap-top))
+    }
+    let keyW = (dock.width-keyGap)/2
+    up = CGRect(x:dock.minX,y:dock.minY,width:keyW,height:keyH)
+    down = up.offsetBy(dx:keyW+keyGap,dy:0)
+    keys = (0..<actions).map { i in CGRect(x:dock.minX+CGFloat(i%2)*(keyW+keyGap),y:dock.minY+keyH+keyGap+CGFloat(i/2)*(keyH+keyGap),width:keyW,height:keyH) }
+  }
+}
+
+/// The guide's settings page shares the help panel's LCD, shell and key layout.
+final class SettingsLCDPanel: UIView {
+  var onClose: (() -> Void)?
+  private let shell = SupportShell(), header = InsetLCD(), document = InsetLCD()
+  private lazy var up = makeKey("",symbol:"chevron.up",id:"settings-guide-up") { [weak self] in self?.document.move(-1) }
+  private lazy var down = makeKey("",symbol:"chevron.down",id:"settings-guide-down") { [weak self] in self?.document.move(1) }
+  private lazy var done = makeKey(tr("DONE"),id:"settings-guide-close",style:.magenta) { [weak self] in self?.onClose?() }
+  override init(frame: CGRect) {
+    super.init(frame:frame); backgroundColor = .black
+    header.heading = tr("SETTINGS GUIDE"); header.textSize = 10; header.fitsText = true
+    header.text = tr("UP/DOWN to read. MENU changes settings.")
+    document.heading = tr("EVERY SETTING"); document.showsPosition = true
+    document.text = SettingsGuide.sections.map { section in
+      section.title.shownUppercased+"\n\n"+section.items.map { $0.name.shownUppercased+"\n"+$0.text }.joined(separator:"\n\n")
+    }.joined(separator:"\n\n\n")
+    document.editor.accessibilityIdentifier = "settings-guide-text"
+    document.editor.accessibilityLabel = tr("Settings guide")
+    document.onPosition = { [weak self] before, after in self?.up.isEnabled = before; self?.down.isEnabled = after }
+    up.accessibilityLabel = tr("Scroll up"); down.accessibilityLabel = tr("Scroll down")
+    for v in [shell,header,document,up,down,done] { addSubview(v) }
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  private func makeKey(_ title: String, symbol: String? = nil, id: String, style: KeyButton.Style = .dark, action: @escaping () -> Void) -> KeyButton {
+    let key = KeyButton(title,symbol:symbol,style:style) { KeySounds.shared.play(.small); action() }
+    key.title.font = Theme.pixel(10,bold:true); key.accessibilityIdentifier = id
+    return key
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let l = SupportPanelLayout(size:bounds.size,safe:safeAreaInsets,actions:1,editing:false)
+    shell.frame = l.shell; header.frame = l.header; document.frame = l.document
+    up.frame = l.up; down.frame = l.down; done.frame = l.keys[0]
+    done.center.x = (up.frame.minX+down.frame.maxX)/2
+  }
+}
+
+/// The same bundled layouts and composition rules used by game screens, on plastic keys.
+final class ReportKeyboard: UIView {
+  var onKey: ((BoardKey) -> Void)?
+  var identifierPrefix = "report-key-" { didSet { rebuild() } }
+  var shift = false { didSet { if shift != oldValue { rebuild() } } }
+  private var page = "letters", language = SurfaceKeyboard.shared.layoutFor(Locale.preferredLanguages.first)
+  private var keys: [(BoardKey,KeyButton)] = []
+  private var node: SurfaceNode { var n = SurfaceNode(type:"keyboard"); n.charset = "text"; return n }
+  override init(frame: CGRect) { super.init(frame:frame); rebuild() }
+  required init?(coder: NSCoder) { fatalError() }
+  private func rebuild() {
+    keys.forEach { $0.1.removeFromSuperview() }; keys.removeAll()
+    let rows = SurfaceKeyboard.shared.rows(node,language:language,player:Locale.preferredLanguages.first ?? "en",page:page,shift:shift).rows
+    for k in rows.flatMap({ $0 }) where k.kind != "gap" {
+      let title = ["space":tr("SPACE"),"enter":tr("RETURN"),"page":page == "letters" ? "?123" : "ABC","language":language.uppercased(),"delete":"⌫","shift":"⇧"][k.kind] ?? k.text
+      let b = KeyButton(title,style:k.kind == "enter" ? .magenta : .dark) { [weak self] in self?.press(k) }
+      b.title.font = Theme.pixel(11); b.titleInset = 2
+      b.accessibilityIdentifier = identifierPrefix+k.id
+      addSubview(b); keys.append((k,b))
+      if !k.alt.isEmpty {
+        let hold = UILongPressGestureRecognizer(target:self,action:#selector(alternate(_:))); b.addGestureRecognizer(hold)
+      }
+    }
+    setNeedsLayout()
+  }
+  @objc private func alternate(_ gesture: UILongPressGestureRecognizer) {
+    guard gesture.state == .began, let key = keys.first(where: { $0.1 === gesture.view })?.0, let alternate = key.alt.first else { return }
+    PressFeedback.press(.small); onKey?(BoardKey(kind:"char",text:alternate))
+  }
+  private func press(_ key: BoardKey) {
+    KeySounds.shared.play(.small)
+    if key.kind == "page" { page = page == "letters" ? "symbols" : "letters"; rebuild() }
+    else if key.kind == "language" {
+      let languages = SurfaceKeyboard.shared.languages(node,player:Locale.preferredLanguages.first ?? "en")
+      language = languages[((languages.firstIndex(of:language) ?? 0)+1)%languages.count]; rebuild()
+    } else { onKey?(key) }
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let places = SurfaceKeyboard.shared.keys(node,rect:bounds,language:language,player:Locale.preferredLanguages.first ?? "en",page:page,shift:shift).filter { $0.key.kind != "gap" }
+    for ((_,view),place) in zip(keys,places) { view.frame = place.rect }
+  }
+}

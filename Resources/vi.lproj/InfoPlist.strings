@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Quét mã QR trên máy tính hoặc trong game để kết nối tay cầm.";
+"NSLocalNetworkUsageDescription" = "Kết nối trực tiếp điện thoại với game hoặc ứng dụng hỗ trợ trên máy tính cùng mạng.";
+"NSMotionUsageDescription" = "Dùng độ nghiêng và chuyển động để điều khiển game khi bạn bật các tính năng này.";

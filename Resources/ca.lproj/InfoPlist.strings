@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Escaneja el QR de l’ordinador o del joc per connectar el comandament.";
+"NSLocalNetworkUsageDescription" = "Connecta el mòbil directament a un joc o a l’app complementària d’un ordinador de la teva xarxa.";
+"NSMotionUsageDescription" = "Fes servir la inclinació i el moviment per controlar el joc quan els activis.";

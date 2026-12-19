@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "I-scan ang QR sa computer o laro mo para ikonekta ang controller mo.";
+"NSLocalNetworkUsageDescription" = "Direktang ikonekta ang telepono mo sa isang laro o sa kasamang app sa computer sa network mo.";
+"NSMotionUsageDescription" = "Kapag naka-on ang mga ito, magagamit mo ang pagkiling at paggalaw ng telepono para kontrolin ang laro.";

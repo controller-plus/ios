@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Kontrollerni ulash uchun kompyuter yoki o‘yin ekranidagi QR kodni skanla.";
+"NSLocalNetworkUsageDescription" = "Telefoningni mahalliy tarmoqdagi o‘yinga yoki kompyuterning yordamchi ilovasiga bevosita ula.";
+"NSMotionUsageDescription" = "Harakat orqali boshqarishni yoqsang, telefonni egib va qimirlatib o‘ynashing mumkin.";

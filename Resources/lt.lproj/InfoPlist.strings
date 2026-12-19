@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Kamera naudojama kompiuterio ar žaidimo ekrane rodomam QR kodui nuskaityti ir pulteliui prijungti.";
+"NSLocalNetworkUsageDescription" = "Prieiga prie vietinio tinklo leidžia telefonui tiesiogiai prisijungti prie žaidimo ar kompiuterio programos tavo tinkle.";
+"NSMotionUsageDescription" = "Kai įjungi valdymą judesiais, žaidimą gali valdyti pakreipdamas ir judindamas telefoną.";

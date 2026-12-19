@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Scan QR-koden på computeren eller i spillet for at forbinde din controller.";
+"NSLocalNetworkUsageDescription" = "Forbind telefonen direkte til et spil eller en tilhørende computerapp på dit netværk.";
+"NSMotionUsageDescription" = "Når du slår bevægelsesstyring til, kan du styre spillet ved at vippe og bevæge telefonen.";

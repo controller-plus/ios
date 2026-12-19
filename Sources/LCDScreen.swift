@@ -1,0 +1,870 @@
+import UIKit
+
+/// The main menu's title bar also shows the app's version, so it is seen without scrolling or
+/// opening a row: the title and the place ("MENU 3/12") from the start of the bar, a smaller
+/// "v1.21.2" at its end (mirrored right to left). Other menus keep their centred title.
+enum MenuBar {
+  /// Read once: the bundle's version never changes while the app runs, so drawing never asks
+  /// the bundle again.
+  static let version = AppVersion.current
+  static let versionTag = "v" + version
+  /// The main menu, never a computer that happens to be called "Menu": only the main menu has a
+  /// Version row.
+  @MainActor static func showsVersion(_ menu: LCDMenu) -> Bool {
+    menu.title == "Menu" && menu.label == nil && menu.rows.contains { $0.title == "Version" }
+  }
+  /// What VoiceOver adds after the main menu's row, in the existing "Version" words.
+  static func spoken(_ versionWord: String) -> String { versionWord + " " + version }
+  /// The title slot and the version slot across a bar from `left` to `right`. The version takes
+  /// its measured width, at most 40 % of the bar, so a long translated title keeps most of the
+  /// room and shrinks inside its own slot instead of meeting the version.
+  static func slots(left: CGFloat, right: CGFloat, versionWidth: CGFloat, gap: CGFloat, rightToLeft: Bool) -> (title: ClosedRange<CGFloat>, version: ClosedRange<CGFloat>) {
+    let vw = min(versionWidth, (right - left) * 0.4)
+    return rightToLeft ? (left + vw + gap ... right, left ... left + vw) : (left ... right - vw - gap, right - vw ... right)
+  }
+}
+
+/// A menu shown on the controller's LCD. Up and down pick a row; left and right change a choice;
+/// A (or START) accepts a choice and moves on, or opens a row that is not a choice. Touch picks.
+@MainActor final class LCDMenu {
+  enum Tone { case normal, primary, danger, pro }
+  struct Row {
+    var title: String
+    var section = ""
+    var swatches: (() -> [UIColor])?
+    var selectedSwatch: (() -> Int)?
+    var value: (() -> String)? = nil
+    var tone: Tone = .normal
+    /// What the row does, in plain words: shown at the foot of the screen while it is selected.
+    var help: String? = nil
+    /// `title`, `section` and `help` are this app's English words: rows are found by them and a
+    /// computer is sent them. The glass shows them in the app's language (`shownTitle`), unless
+    /// a label is given: a name or a message with values, already in the reader's language.
+    var label: String? = nil
+    var helpLabel: String? = nil
+    var sectionLabel: String? = nil
+    var shownTitle: String { label ?? tr(title) }
+    var shownHelp: String? { helpLabel ?? help.map(tr) }
+    /// A choice: only left and right change it (by -1 / +1), never A or START. Rows that
+    /// only show something (a name, a count, the version) are not choices: A opens them.
+    var adjustable: Bool
+    var action: (Int) -> Void
+    init(title: String, value: (() -> String)? = nil, tone: Tone = .normal, help: String? = nil, adjustable: Bool? = nil, action: @escaping (Int) -> Void) {
+      self.title = title
+      self.value = value
+      self.tone = tone
+      self.help = help
+      self.adjustable = adjustable ?? (value != nil)
+      self.action = action
+    }
+  }
+  /// The foot of the screen names the two keys by drawing them: the green accept key with its
+  /// check mark and the red back key with its arrow, whatever the buttons show in a game (Kaan,
+  /// 18 Dec 2026: "on the green one a confirm icon - on the red one a back / cancel icon"). A
+  /// list on shelves (the finishes) says that left and right jump a shelf.
+  var navigationPieces: [LCDPiece] {
+    let move = "▲︎▼︎ " + tr("MOVE") + "   "
+    let lead = shelfNavigation ? move + "◀︎▶︎ " + tr("SHELF") + "   " : rows.contains { $0.adjustable } ? move + "◀︎▶︎ " + tr("CHANGE") + "   " : move
+    let accept = (shelfNavigation || !rows.contains { $0.adjustable } ? tr("CHOOSE") : tr("OK")) + "   "
+    return [.words(lead), .key(.menu(.confirm)), .words(accept), .key(.menu(.back)), .words(tr("BACK"))]
+  }
+  /// The hint as text, each key as its mark: "▲▼ MOVE   ◀▶ CHANGE   ✓ OK   ↩ BACK".
+  var navigationHint: String { LCDPiece.text(navigationPieces) }
+  var title: String
+  /// The title as shown when it is a name (a computer's), not this app's words.
+  var label: String?
+  var shownTitle: String { label ?? tr(title) }
+  var rows: [Row]
+  /// Told the row whenever the highlight lands on another one, however it got there (the
+  /// D-pad, a touch, a drag, VoiceOver): a list that previews what is highlighted.
+  var onHighlight: ((Int) -> Void)?
+  /// A long list in sections (the finishes on their shelves): left and right jump to the first
+  /// row of the previous or next section instead of changing a choice.
+  var shelfNavigation = false
+  var cursor = 0 { didSet { if oldValue != cursor { onHighlight?(cursor) } } }
+  func moveShelf(_ delta: Int) {
+    guard shelfNavigation, rows.indices.contains(cursor) else { return }
+    let starts = rows.indices.filter { $0 == 0 || rows[$0].section != rows[$0 - 1].section }
+    let shelf = starts.lastIndex { $0 <= cursor } ?? 0
+    cursor = starts[(shelf + (delta < 0 ? -1 : 1) + starts.count) % starts.count]
+  }
+  var footer: String?
+  var back: (() -> Void)?
+  init(title: String, rows: [Row], footer: String? = nil, back: (() -> Void)? = nil) {
+    self.title = title
+    self.rows = rows
+    self.footer = footer
+    self.back = back
+  }
+}
+
+/// A key drawn on the glass where the LCD names one (Kaan, 18 Dec 2026: "it says A to play on
+/// COMPUTER_NAME - it should say X - and maybe have that digit coloured on the LCD"): a small
+/// picture of the key itself, its cap colour printed under the glass and its own letter, shape
+/// or icon, so the glass never names a key the controller does not show.
+struct LCDKey: Equatable {
+  enum Mark: Equatable { case legend(FaceLegend), icon(MenuKeyIcon) }
+  var mark: Mark, cap: UIColor, ink: UIColor
+  static func menu(_ icon: MenuKeyIcon) -> LCDKey { LCDKey(mark: .icon(icon), cap: icon.cap, ink: .white) }
+  /// The key's name in words, for screen readers: "Cross", "A", "OK".
+  var name: String {
+    switch mark {
+    case .legend(let legend): return legend.shownName
+    case .icon(let icon): return icon.shownName
+    }
+  }
+  /// How the key is written where text stands for it: its letter or word, the shape's symbol, or
+  /// the icon's mark.
+  var token: String {
+    switch mark {
+    case .legend(.text(let text)): return text.uppercased()
+    case .legend(.shape(let shape)): return ["cross": "✕", "circle": "○", "square": "□", "triangle": "△"][shape.rawValue]!
+    case .icon(let icon): return icon.token
+    }
+  }
+}
+
+/// A line on the glass: words, with key pictures among them.
+enum LCDPiece: Equatable {
+  case words(String), key(LCDKey)
+  /// The line as text, a key as its token: "✓ OK".
+  static func text(_ pieces: [LCDPiece]) -> String {
+    pieces.map { if case .words(let w) = $0 { return w } else if case .key(let k) = $0 { return k.token + " " } else { return "" } }.joined()
+  }
+}
+
+/// What the LCD says when there is nothing to play yet: a few big words, and a steady arrow at
+/// the key to press (Kaan, 18 Dec 2026: "the LCD font being too small"). It replaces the old
+/// five-row pairing list; the MENU key opens everything else.
+struct LCDPrompt: Equatable {
+  /// Where the key to press sits, seen from the LCD: below it (at this fraction of the glass's
+  /// width) or to its left.
+  enum Toward: Equatable { case none, down(CGFloat), left }
+  var title: String
+  var detail: String = ""
+  /// A last, smaller line (a remembered computer: "PLAY ON STUDIO MAC").
+  var footer: String = ""
+  /// Whether the footer starts with a picture of the key that does it (the controller showing
+  /// the glass draws its own key: A, or Cross with shapes; the Remote's main key).
+  var footerKey = false
+  /// Whether an arrow points out of the glass at SCAN QR (the controller says where it is).
+  var pointsAtScanKey = false
+  /// Tapping the words does what the key does.
+  var action: (() -> Void)? = nil
+  static func == (a: LCDPrompt, b: LCDPrompt) -> Bool {
+    a.title == b.title && a.detail == b.detail && a.footer == b.footer && a.footerKey == b.footerKey && a.pointsAtScanKey == b.pointsAtScanKey
+  }
+}
+
+/// The LCD built into the controller: in-game status, messages and menus, in pixel type.
+final class LCDScreen: UIView {
+  struct InkLine { let text: String, rect: CGRect, box: CGRect; let size: CGFloat, bold: Bool }
+  /// Fitted ink bounds let native layout checks inspect the exact strings that were painted.
+  private(set) var paintedLines = [InkLine]()
+  struct Style: Equatable { var back: UIColor, ink: UIColor, glow: Bool }
+  var style = Style(back: .hex("#a9b88d"), ink: .hex("#1f3020"), glow: false) { didSet { refreshNotice(); setNeedsDisplay() } }
+  var notice: LCDNotice? { didSet { refreshNotice(); setNeedsDisplay() } }
+  /// The settings console must remain navigable while a connection needs attention.
+  var noticesSuspended = false { didSet { refreshNotice() } }
+  /// Remote sends the same readout to its second LCD, leaving its game readout intact.
+  var onNotice: ((LCDNotice?) -> Void)? { didSet { refreshNotice() } }
+  let noticeView = LCDNoticeView()
+  var player = tr("PLAYER") { didSet { if oldValue != player { setNeedsDisplay() } } }
+  var connection = "" { didSet { if oldValue != connection { setNeedsDisplay() } } }
+  var diagnosticCode: String? { didSet { if oldValue != diagnosticCode { setNeedsDisplay() } } }
+  var onStatus: (() -> Void)?
+  var hint = "" { didSet { if oldValue != hint { setNeedsDisplay() } } }
+  var menu: LCDMenu? { didSet { scroll = 0; setNeedsDisplay() } }
+  /// The home's big words (no menu, message or practice game is on the glass then).
+  var prompt: LCDPrompt? { didSet { if oldValue != prompt { setNeedsDisplay() } } }
+  /// Where SCAN QR sits on the controller this glass is set in, asked when the words are drawn
+  /// (after the controller has laid itself out).
+  var scanKeyDirection: (() -> LCDPrompt.Toward)?
+  /// The key that plays on the last computer from the home, as the controller this glass is set
+  /// in paints it (asked when the words are drawn).
+  var homeKey: (() -> LCDKey?)?
+  /// A live readout drawn as segmented bars (the wheel's steering and pedals, the flight's
+  /// attitude and throttle). Shown instead of the status lines; messages and menus still win.
+  struct Gauge: Equatable {
+    var label: String
+    /// -1...1 when signed (a centre notch), 0...1 otherwise.
+    var value: Double
+    var signed = false
+  }
+  var gauges: [Gauge]? { didSet { if oldValue != gauges { setNeedsDisplay() } } }
+  /// Game text replaces gauges/status. Menus and local messages still take priority.
+  var gameLines: [String]? { didSet { if oldValue != gameLines { setNeedsDisplay() } } }
+  var keepsConnectionHeader = false { didSet { if oldValue != keepsConnectionHeader { setNeedsDisplay() } } }
+  /// Remote keeps connection summaries compact; game feedback warnings appear at game start.
+  private var centreArrow = false
+  var centre = RemoteCentreResult() {
+    didSet {
+      let previousArrow=centreArrow
+      centreArrow = !centre.centred && centre.tiltOff <= (centreArrow ? 18 : 12) && centre.still
+      if oldValue.centred != centre.centred || previousArrow != centreArrow || (oldValue.headingOff>0) != (centre.headingOff>0) {setNeedsDisplay()}
+    }
+  }
+  var centrePrompt = "" { didSet { if oldValue != centrePrompt {setNeedsDisplay()} } }
+  /// No CENTER lamp: the game has the phone pointed at the screen, not held upright.
+  var hidesCentre = false { didSet { if oldValue != hidesCentre {setNeedsDisplay()} } }
+  var remoteStatus = false {
+    didSet {
+      noticeView.paintsBacklight = !remoteStatus; noticeView.smallestWholeSize = remoteStatus ? 11 : nil
+      setNeedsLayout(); refreshNotice(); setNeedsDisplay()
+    }
+  }
+  /// A practice game drawn on the screen (no computer needed); redrawn by its owner.
+  var practice: PracticeGame? { didSet { setNeedsDisplay() } }
+  /// Small text at the top right of the gauges (for example TILT or DRAG).
+  var gaugeTag = "" { didSet { if oldValue != gaugeTag { setNeedsDisplay() } } }
+  var linkStatus = ControllerLinkStatus() { didSet { if oldValue != linkStatus { setNeedsDisplay() } } }
+  private var message: String?, messageToken = 0
+  private var scroll = 0, blink = true, timer: Timer?
+  private var rowRects: [Int: CGRect] = [:]
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isOpaque = false
+    backgroundColor = .clear
+    contentMode = .redraw
+    isAccessibilityElement = true
+    accessibilityTraits = .staticText
+    accessibilityIdentifier = "lcd"
+    addSubview(noticeView)
+    noticeView.onDetails = { [weak self] in self?.onStatus?() }
+    refreshNotice()
+    // Drag on the screen to move through a long menu, a row per notch.
+    addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(drag(_:))))
+    timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+      Task { @MainActor in
+        guard let self, self.menu != nil || self.message != nil else { return }
+        self.blink.toggle()
+        self.setNeedsDisplay()
+      }
+    }
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// Shows a message for a moment, over whatever the screen was showing.
+  func say(_ text: String, seconds: Double = 2.6) {
+    message = text.shownUppercased
+    messageToken += 1
+    let token = messageToken
+    flash()
+    refreshNotice()
+    setNeedsDisplay()
+    guard seconds.isFinite else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      guard let self, self.messageToken == token else { return }
+      self.message = nil
+      self.refreshNotice()
+      self.setNeedsDisplay()
+    }
+  }
+  func clearMessage() {
+    message = nil
+    messageToken += 1
+    refreshNotice()
+    setNeedsDisplay()
+  }
+  private func refreshNotice() {
+    // The Remote reads every connection and game notice on this glass in full (what happened and
+    // what to do), as the other controllers do. Only motion codes stay off it: the motion LCD
+    // below spells those out.
+    var next = (noticesSuspended || remoteStatus && notice?.isMotion == true ? nil : notice) ?? message.map { LCDNotice(text:$0) }
+    if remoteStatus, let words = next?.remoteText { next?.text = words }
+    let shownBefore = !noticeView.isHidden
+    noticeView.style = style
+    noticeView.notice = onNotice == nil ? next : nil
+    onNotice?(next)
+    // The Remote's notice has no backlight of its own, so the status rows under it go and come
+    // back with it.
+    if remoteStatus && shownBefore != !noticeView.isHidden { setNeedsDisplay() }
+    updateAccessibility()
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    // The Remote's glass sits inside a 7-point bezel: its notice keeps the status rows' margins
+    // (the code where REMOTE is, the words from the first row down).
+    noticeView.frame = remoteStatus ? bounds.insetBy(dx: 2, dy: 5) : bounds
+  }
+  func flash() {
+    guard !UIAccessibility.isReduceMotionEnabled else { return }
+    let pulse = CABasicAnimation(keyPath: "opacity")
+    pulse.fromValue = 0.35
+    pulse.toValue = 1
+    pulse.duration = 0.25
+    layer.add(pulse, forKey: "flash")
+  }
+
+  // MARK: Navigation (from the controller's buttons)
+
+  func move(_ delta: Int) {
+    guard let menu, !menu.rows.isEmpty else { return }
+    let next = ((menu.cursor + delta) % menu.rows.count + menu.rows.count) % menu.rows.count
+    guard next != menu.cursor else { return }
+    menu.cursor = next
+    blink = true
+    Haptics.shared.tick()
+    setNeedsDisplay()
+  }
+  /// Runs the selected row's action.
+  private func perform(_ delta: Int) {
+    guard let menu, menu.rows.indices.contains(menu.cursor) else { return }
+    if message != nil { clearMessage() }
+    Haptics.shared.play(.small)
+    menu.rows[menu.cursor].action(delta)
+    setNeedsDisplay()
+  }
+  /// A or START: a choice is accepted as it is and the next row is selected; any other row opens.
+  func confirm() {
+    guard let menu, menu.rows.indices.contains(menu.cursor) else { return }
+    if menu.rows[menu.cursor].adjustable {
+      if message != nil { clearMessage() }
+      move(1)
+    } else {
+      perform(1)
+    }
+  }
+  /// Left and right: change a choice, or jump a shelf in a sectioned list. Other rows ignore them.
+  func adjust(_ delta: Int) {
+    guard let menu else { return }
+    if menu.shelfNavigation {
+      let from = menu.cursor
+      menu.moveShelf(delta)
+      guard menu.cursor != from else { return }
+      blink = true
+      Haptics.shared.tick()
+      setNeedsDisplay()
+      return
+    }
+    guard menu.rows.indices.contains(menu.cursor), menu.rows[menu.cursor].adjustable else { return }
+    perform(delta)
+  }
+  func goBack() {
+    guard let back = menu?.back else { return }
+    Haptics.shared.play(.small)
+    back()
+  }
+
+  private var dragged: CGFloat = 0, dragMoves = 0
+  @objc private func drag(_ pan: UIPanGestureRecognizer) {
+    guard menu != nil else { return }
+    if pan.state == .began {
+      dragged = 0
+      dragMoves = 0
+    }
+    dragged += pan.translation(in: self).y
+    pan.setTranslation(.zero, in: self)
+    let notch = line * 0.6
+    while abs(dragged) >= notch {
+      move(dragged < 0 ? 1 : -1)
+      dragMoves += 1
+      dragged += dragged < 0 ? notch : -notch
+    }
+    // A quick flick that never reached a notch still moves a couple of rows.
+    if pan.state == .ended, dragMoves == 0 {
+      let velocity = pan.velocity(in: self).y
+      if abs(velocity) > 150 { move(velocity < 0 ? 2 : -2) }
+    }
+  }
+  private var touchStart: CGPoint?
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { touchStart = touches.first?.location(in: self) }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touchStart = nil }
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    // Only a tap picks a row; a drag scrolls.
+    guard let p = touches.first?.location(in: self), let start = touchStart, hypot(p.x - start.x, p.y - start.y) < 10 else { return }
+    touchStart = nil
+    if diagnosticCode != nil, menu == nil || p.y < line { onStatus?(); return }
+    if menu == nil, message == nil, practice == nil, let action = prompt?.action { Haptics.shared.play(.small); action(); return }
+    guard let menu else { onStatus?(); return }
+    if message != nil { clearMessage(); return }
+    guard let row = rowRects.first(where: { $0.value.contains(p) })?.key else { return }
+    let selected = menu.cursor == row
+    if !selected {
+      menu.cursor = row
+      Haptics.shared.tick()
+      setNeedsDisplay()
+    }
+    if selected {
+      if menu.rows[row].adjustable { adjust(p.x < bounds.midX ? -1 : 1) } else { perform(1) }
+    }
+  }
+
+  // MARK: Drawing
+
+  override func draw(_ rect: CGRect) {
+    paintedLines.removeAll(keepingCapacity:true)
+    guard let ctx = UIGraphicsGetCurrentContext() else { return }
+    // The Remote's glass paints an inner shadow, measured in this context's points.
+    Paint.begin(ctx)
+    let w = bounds.width, h = bounds.height
+    // Backlight and pixel grid.
+    ctx.setFillColor(style.back.cgColor)
+    ctx.fill(bounds)
+    if remoteStatus { RemoteGlass.paint(bounds,in:ctx,back:style.back,ink:style.ink) }
+    else { Paint.linear(ctx, CGPath(rect: bounds, transform: nil), [UIColor.white.withAlphaComponent(style.glow ? 0.04 : 0.12), .clear], from: .zero, to: CGPoint(x: 0, y: h)) }
+    rowRects = [:]
+    if remoteStatus && !noticeView.isHidden {
+      // A notice on the Remote reads on the bare glass: it covers the status rows and an open
+      // list (a computer's studio while it waits for LET IN), as the other controllers' notices
+      // cover theirs with their own backlight.
+    } else if let menu {
+      drawMenu(ctx, menu)
+    } else if let prompt, practice == nil {
+      drawPrompt(ctx, prompt)
+    } else if let practice {
+      practice.draw(ctx, bounds.insetBy(dx: bounds.width * 0.03, dy: bounds.height * 0.04), ink: style.ink, glow: style.glow)
+    } else {
+      drawStatus(ctx)
+    }
+    if !remoteStatus {
+      ctx.setFillColor(style.ink.withAlphaComponent(style.glow ? 0.05 : 0.07).cgColor)
+      for y in stride(from: CGFloat(0), to: h, by: 2) { ctx.fill(CGRect(x: 0, y: y, width: w, height: 0.5)) }
+      // Glass reflection.
+      Paint.linear(ctx, CGPath(rect: bounds, transform: nil), [UIColor.white.withAlphaComponent(0.10), UIColor.white.withAlphaComponent(0), UIColor.white.withAlphaComponent(0.04)], from: .zero, to: CGPoint(x: w, y: h), locations: [0, 0.45, 1])
+    }
+    // A message or the menu first; then the game's readout when it shows one, so VoiceOver reads
+    // what the screen shows.
+    accessibilityLabel = menu.map { $0.shownTitle + ", " + ($0.rows[safe: $0.cursor]?.shownTitle ?? "") + (MenuBar.showsVersion($0) ? ", " + MenuBar.spoken(tr("Version")) : "") }
+      ?? (practice == nil ? prompt.map { [$0.title, $0.detail, spokenFooter($0)].filter { !$0.isEmpty }.joined(separator: ", ") } : nil)
+      ?? (remoteStatus ? (noticeView.isHidden ? remoteLines : [tr("REMOTE"),player]).joined(separator:", ") : gameLines.flatMap { $0.isEmpty ? nil : ((keepsConnectionHeader ? [player, connection] : []) + $0).joined(separator: ", ") } ?? player + ", " + connection)
+    accessibilityValue = linkStatus.accessibleStatus + (diagnosticCode.map { " · " + $0 } ?? "")
+    updateAccessibility()
+  }
+  /// VoiceOver (and UI tests) see each menu row as a button (a choice as adjustable), and a
+  /// message as text.
+  private final class RowElement: UIAccessibilityElement {
+    var activate: (() -> Void)?
+    var step: ((Int) -> Void)?
+    override func accessibilityActivate() -> Bool { activate?(); return true }
+    override func accessibilityIncrement() { step?(1) }
+    override func accessibilityDecrement() { step?(-1) }
+  }
+  private func updateAccessibility() {
+    if !noticeView.isHidden {
+      accessibilityElements = [noticeView]
+    } else if let menu {
+      accessibilityElements = rowRects.sorted { $0.key < $1.key }.map { index, rect in
+        let e = RowElement(accessibilityContainer: self), row = menu.rows[index]
+        e.accessibilityLabel = "\(index + 1). " + row.shownTitle + (row.value.map { ", " + $0() } ?? "")
+        if index == menu.cursor { e.accessibilityValue = linkStatus.accessibleStatus }
+        e.accessibilityIdentifier = "lcd-row"
+        var traits: UIAccessibilityTraits = row.adjustable ? .adjustable : .button
+        if index == menu.cursor { traits.insert(.selected) }
+        e.accessibilityTraits = traits
+        e.accessibilityFrameInContainerSpace = rect
+        e.activate = { [weak self] in
+          let selected = menu.cursor == index
+          menu.cursor = index
+          if selected && !row.adjustable { self?.perform(1) } else { self?.setNeedsDisplay() }
+        }
+        if row.adjustable {
+          e.step = { [weak self] delta in
+            menu.cursor = index
+            self?.adjust(delta)
+          }
+        }
+        return e
+      }
+    } else {
+      accessibilityElements = nil
+    }
+    isAccessibilityElement = noticeView.isHidden && menu == nil
+  }
+  /// Menu rows: big enough to read at arm's length (Kaan, 18 Dec 2026: "the LCD font being too
+  /// small"), and still four to a glass; the list scrolls for the rest.
+  private var line: CGFloat {
+    guard menu != nil else { return max(13, bounds.height / 4.2) }
+    // A finger's 44 points or more where the screen has room; a small screen still fits the title
+    // bar and the selected row.
+    return min(50, bounds.height / 7.6)
+  }
+  private func font(_ size: CGFloat, bold: Bool = true) -> UIFont { Theme.pixel(size, bold: bold) }
+  /// The size, at most `base` and at least 60 % of it, at which `s` fits `width`, so a long line
+  /// ("NEARBY SERVER · 120 MS") shrinks before it is squeezed.
+  private func fitted(_ s: String, _ base: CGFloat, _ width: CGFloat) -> CGFloat {
+    let natural = (s as NSString).size(withAttributes: [.font: font(base)]).width
+    return natural <= width ? base : max(base * 0.6, base * width * 0.99 / natural)
+  }
+  /// Wrap first, then fit the complete text to its glass without ellipses.
+  @discardableResult
+  private func text(_ ctx: CGContext, _ s: String, _ rect: CGRect, size: CGFloat, align: NSTextAlignment = .left, color: UIColor? = nil, bold: Bool = true, maxLines: Int = 1) -> CGRect {
+    let style = NSMutableParagraphStyle()
+    style.alignment = align
+    style.baseWritingDirection = L10n.writingDirection
+    style.lineBreakMode = .byClipping
+    let ink = color ?? self.style.ink
+    let metric = max(1.2,font(size,bold:bold).lineHeight/max(0.001,size))
+    let fit: ControllerGeometry.WrappedText
+    if remoteStatus && menu == nil {
+      // Status rows keep their readable point size, including long player names.
+      let width = (s as NSString).size(withAttributes:[.font:font(size,bold:bold)]).width
+      fit = .init(lines:[s],size:size,scaleX:min(1,rect.width/max(1,width)),lineHeight:size*metric)
+    } else {
+      fit = ControllerGeometry.fitWrappedText(s,width:rect.width,height:rect.height*1.2/metric,size:size,maxLines:maxLines) {
+        ($0 as NSString).size(withAttributes:[.font:self.font($1,bold:bold)]).width
+      }
+    }
+    let attrs: [NSAttributedString.Key: Any] = [.font: font(fit.size, bold: bold), .foregroundColor: ink, .paragraphStyle: style]
+    ctx.saveGState()
+    if self.style.glow { ctx.setShadow(offset: .zero, blur: 5, color: ink.withAlphaComponent(0.8).cgColor) }
+    let scale = fit.scaleX, lineHeight = fit.size*metric
+    let top = rect.midY-CGFloat(fit.lines.count)*lineHeight/2
+    ctx.translateBy(x:rect.minX,y:0); ctx.scaleBy(x:scale,y:1)
+    for (index,line) in fit.lines.enumerated() {
+      let measured = (line as NSString).size(withAttributes:attrs)
+      let y = top+CGFloat(index)*lineHeight+(lineHeight-measured.height)/2
+      (line as NSString).draw(in:CGRect(x:0,y:y,width:rect.width/scale+0.01,height:measured.height),withAttributes:attrs)
+      let width = measured.width*scale
+      let x = align == .center ? rect.midX-width/2 : align == .right ? rect.maxX-width : rect.minX
+      paintedLines.append(InkLine(text:line,rect:CGRect(x:x,y:y,width:width,height:measured.height),box:rect,size:fit.size,bold:bold))
+    }
+    ctx.restoreGState()
+    return rect
+  }
+  /// What a screen reader hears for the home's last line: the key's name before the words.
+  private func spokenFooter(_ prompt: LCDPrompt) -> String {
+    guard !prompt.footer.isEmpty else { return "" }
+    guard prompt.footerKey, let key = homeKey?() else { return prompt.footer }
+    return key.name + ": " + prompt.footer
+  }
+  /// A key picture is this many times the size of the words beside it, with this much room after it.
+  static let keySpan: CGFloat = 1.3, keyGap: CGFloat = 0.35
+  /// A key's picture `d` tall, centred on `c`: its cap (a circle, or a capsule round a long word
+  /// such as the flight's FIRE, its letters as tall as a single letter's) and its mark, in
+  /// proportion to the real key.
+  private func keyArt(_ key: LCDKey, center c: CGPoint, diameter d: CGFloat) -> (cap: CGPath, mark: CGPath) {
+    let r = d / 2, font = Paint.rounded(r * 1.02, .heavy)
+    let mark: CGPath
+    switch key.mark {
+    case .legend(.text(let word)): mark = Paint.glyphs(word, font: font, center: c)
+    case .legend(.shape(let shape)): mark = FaceShapePath.outline(shape, center: c, letterFont: font)
+    case .icon(let icon): mark = icon.outline(center: c, radius: r, stroke: FaceShapePath.stem(font))
+    }
+    let wide = max(d, mark.boundingBoxOfPath.width + d * 0.6)
+    return (CGPath(roundedRect: CGRect(x: c.x - wide / 2, y: c.y - r, width: wide, height: d), cornerWidth: r, cornerHeight: r, transform: nil), mark)
+  }
+  /// Paints a key's picture: its colour as if printed under the glass (15 % of the glass's own
+  /// colour in it), a hairline of ink round it and its own letter, shape or icon in its ink. On a
+  /// backlit glass it glows in its colour.
+  private func drawKey(_ ctx: CGContext, _ key: LCDKey, center c: CGPoint, diameter d: CGFloat) {
+    let art = keyArt(key, center: c, diameter: d)
+    ctx.saveGState()
+    if style.glow { ctx.setShadow(offset: .zero, blur: d * 0.4, color: key.cap.withAlphaComponent(0.8).cgColor) }
+    ctx.addPath(art.cap); ctx.setFillColor(key.cap.mix(style.back, 0.15).cgColor); ctx.fillPath()
+    ctx.restoreGState()
+    ctx.addPath(art.cap); ctx.setStrokeColor(style.ink.withAlphaComponent(0.35).cgColor); ctx.setLineWidth(max(0.5, d * 0.05)); ctx.strokePath()
+    ctx.addPath(art.mark); ctx.setFillColor(key.ink.cgColor); ctx.fillPath()
+  }
+  /// A centred line of words and key pictures, fitted the way `text` fits a line: smaller (down
+  /// to 60 %), then narrower, never cut.
+  private func line(_ ctx: CGContext, _ pieces: [LCDPiece], _ rect: CGRect, size base: CGFloat, bold: Bool = true) {
+    func advances(_ size: CGFloat) -> [CGFloat] {
+      pieces.map {
+        switch $0 {
+        case .words(let words): return (words as NSString).size(withAttributes: [.font: font(size, bold: bold)]).width
+        case .key(let key): return keyArt(key, center: .zero, diameter: size * Self.keySpan).cap.boundingBoxOfPath.width + size * Self.keyGap
+        }
+      }
+    }
+    var size = base, total = advances(size).reduce(0, +)
+    if total > rect.width { size = max(base * 0.6, base * rect.width * 0.99 / total); total = advances(size).reduce(0, +) }
+    let scale = min(1, rect.width / max(1, total)), widths = advances(size)
+    let ink = font(size, bold: bold), attrs: [NSAttributedString.Key: Any] = [.font: ink, .foregroundColor: style.ink]
+    let left = rect.midX - total * scale / 2
+    // Keys sit on the middle of the capitals, not of the line box (which leaves room below).
+    let lineHeight = ("A" as NSString).size(withAttributes: attrs).height
+    let keyY = rect.midY - lineHeight / 2 + ink.ascender - ink.capHeight / 2
+    var x = left
+    for (piece, width) in zip(pieces, widths) {
+      switch piece {
+      case .words(let words):
+        let measured = (words as NSString).size(withAttributes: attrs)
+        ctx.saveGState()
+        if style.glow { ctx.setShadow(offset: .zero, blur: 5, color: style.ink.withAlphaComponent(0.8).cgColor) }
+        ctx.translateBy(x: x, y: 0); ctx.scaleBy(x: scale, y: 1)
+        (words as NSString).draw(at: CGPoint(x: 0, y: rect.midY - measured.height / 2), withAttributes: attrs)
+        ctx.restoreGState()
+      case .key(let key):
+        let d = size * Self.keySpan * scale, w = (width - size * Self.keyGap) * scale
+        drawKey(ctx, key, center: CGPoint(x: x + w / 2, y: keyY), diameter: d)
+      }
+      x += width * scale
+    }
+    let words = LCDPiece.text(pieces).split(separator: " ").joined(separator: " ")
+    paintedLines.append(InkLine(text: words, rect: CGRect(x: left, y: rect.midY - size * 0.65, width: total * scale, height: size * 1.3), box: rect, size: size, bold: bold))
+  }
+  /// Segmented bars, like a racing dash: signed gauges take a row each (with a centre notch),
+  /// plain gauges share the last row. Unlit segments stay faintly visible, as on a real LCD.
+  private func drawGauges(_ ctx: CGContext, _ gauges: [Gauge]) {
+    let w = bounds.width, h = bounds.height, pad = w * 0.05
+    let signed = gauges.filter(\.signed), plain = gauges.filter { !$0.signed }
+    let headerRows = connection.isEmpty ? 1 : 2
+    let rows = headerRows + signed.count + (plain.isEmpty ? 0 : 1)
+    let rowH = h / CGFloat(rows), label = max(7,rowH * 0.42)
+    text(ctx, player.shownUppercased, CGRect(x: pad, y: 0, width: w * 0.49, height: rowH), size: label * 1.1,maxLines:2)
+    if !gaugeTag.isEmpty {
+      text(ctx, gaugeTag.shownUppercased, CGRect(x: w * 0.55, y: 0, width: w * 0.45 - pad, height: rowH), size: label, align: .right, color: style.ink.withAlphaComponent(0.75), bold: false)
+    }
+    func bar(_ g: Gauge, _ frame: CGRect) {
+      let labelW = max(frame.width * (g.signed ? 0.2 : 0.3),(g.label.shownUppercased as NSString).size(withAttributes:[.font:font(label)]).width + 4)
+      text(ctx, g.label.shownUppercased, CGRect(x: frame.minX, y: frame.minY, width: labelW, height: frame.height), size: label)
+      let track = CGRect(x: frame.minX + labelW, y: frame.midY - frame.height * 0.24, width: frame.width - labelW, height: frame.height * 0.48)
+      let count = g.signed ? 21 : 12, gap = max(1.5, track.width * 0.012)
+      let seg = (track.width - gap * CGFloat(count - 1)) / CGFloat(count)
+      ctx.saveGState()
+      if style.glow { ctx.setShadow(offset: .zero, blur: 4, color: style.ink.withAlphaComponent(0.7).cgColor) }
+      for i in 0..<count {
+        let lit: Bool
+        if g.signed {
+          let centre = count / 2, reach = Int((abs(g.value) * Double(centre)).rounded())
+          lit = i == centre || (g.value < 0 ? (i < centre && i >= centre - reach) : (i > centre && i <= centre + reach))
+        } else {
+          lit = i < Int((g.value * Double(count)).rounded())
+        }
+        let isNotch = g.signed && i == count / 2
+        let r = CGRect(x: track.minX + CGFloat(i) * (seg + gap), y: track.minY - (isNotch ? track.height * 0.25 : 0), width: seg, height: track.height * (isNotch ? 1.5 : 1))
+        ctx.setFillColor(style.ink.withAlphaComponent(lit ? 1 : 0.1).cgColor)
+        ctx.fill(r)
+      }
+      ctx.restoreGState()
+    }
+    if !connection.isEmpty {
+      text(ctx,connection.shownUppercased,CGRect(x:pad,y:rowH,width:w-pad*2,height:rowH),size:label,maxLines:2)
+    }
+    var y = rowH*CGFloat(headerRows)
+    for g in signed {
+      bar(g, CGRect(x: pad, y: y, width: w - pad * 2, height: rowH))
+      y += rowH
+    }
+    if !plain.isEmpty {
+      let each = (w - pad * 2 - pad * CGFloat(plain.count - 1)) / CGFloat(plain.count)
+      for (i, g) in plain.enumerated() { bar(g, CGRect(x: pad + CGFloat(i) * (each + pad), y: y, width: each, height: rowH)) }
+    }
+  }
+  private func drawStatus(_ ctx: CGContext) {
+    if remoteStatus { drawRemoteStatus(ctx); return }
+    if let lines = gameLines {
+      let w = bounds.width, inset: CGFloat = keepsConnectionHeader ? 7 : 0
+      let height = max(1,bounds.height-2*inset), header = keepsConnectionHeader ? height*0.5 : 0
+      let row = (height-header) / 3, pad = w * 0.05
+      if keepsConnectionHeader {
+        text(ctx, player.shownUppercased, CGRect(x: pad, y: inset, width: w-2*pad, height: header*0.5), size: header*0.26,maxLines:2)
+        text(ctx, connection.shownUppercased, CGRect(x: pad, y: inset+header*0.5, width: w-2*pad, height: header*0.5), size: header*0.26,maxLines:2)
+      }
+      let natural = lines.prefix(3).map { ($0 as NSString).size(withAttributes: [.font: font(row * 0.58)]).width }.max() ?? 1
+      // 20 characters fit on the gamepad's small LCD; 1 % to spare, so an exact fit is not cut by rounding.
+      let size = max(row * 0.26, min(row * 0.58, row * 0.58 * (w - 2 * pad) * 0.99 / max(1, natural)))
+      for (i, line) in lines.prefix(3).enumerated() {
+        text(ctx, line, CGRect(x: pad, y: inset+header+CGFloat(i) * row, width: w - 2 * pad, height: row), size: size)
+      }
+      accessibilityLabel = lines.joined(separator: ", ")
+      return
+    }
+    accessibilityLabel = [player, connection, hint].joined(separator: ", ")
+    if let gauges, !gauges.isEmpty { return drawGauges(ctx, gauges) }
+    let w = bounds.width, h = bounds.height, pad = w * 0.06
+    let name = player.shownUppercased, route = connection.shownUppercased
+    text(ctx, name, CGRect(x: pad, y: h * 0.08, width: w - pad * 2, height: h * 0.34), size: fitted(name, h * 0.2, w - pad * 2), align: .center)
+    text(ctx, route, CGRect(x: pad, y: h * 0.44, width: w - pad * 2, height: h * 0.22), size: fitted(route, h * 0.115, w - pad * 2), align: .center)
+    if !hint.isEmpty {
+      text(ctx, hint.shownUppercased, CGRect(x: pad, y: h * 0.68, width: w - pad * 2, height: h * 0.22), size: h * 0.095, align: .center, color: style.ink.withAlphaComponent(0.7), bold: false)
+    }
+  }
+  private var remoteLines: [String] {
+    let playing = linkStatus.state == .connected || linkStatus.state == .slow
+    // A code never stands in for its words here: a connection or game notice covers these rows
+    // with its full text (refreshNotice), and the motion LCD spells out motion codes.
+    if !playing { return [tr("REMOTE"),player,linkStatus.state == .connecting ? tr("CONNECTING") : tr("NO GAME CONNECTED"),tr("MENU → SCAN QR")] }
+    let route = connection.components(separatedBy:" · ").filter { $0 != "—" }.joined(separator:" · ")
+    return [tr("REMOTE"),player,route.isEmpty ? linkStatus.meaning : route]+Array((gameLines ?? []).prefix(3))
+  }
+  private func drawRemoteStatus(_ ctx: CGContext) {
+    let pad: CGFloat = 12, width = bounds.width-2*pad
+    let lines = remoteLines
+    text(ctx,tr("REMOTE"),CGRect(x:pad,y:10,width:36,height:12),size:10)
+    text(ctx,player.shownUppercased,CGRect(x:pad+122,y:10,width:width-129,height:12),size:10,align:.right)
+    let arrow = centreArrow
+    let word = centre.centred ? tr("CENTERED") : arrow ? (centre.headingOff>0 ? "← " + tr("CENTER?") : tr("CENTER?") + " →") : tr("CENTER")
+    let lamp = CGRect(x:pad+43,y:10,width:75,height:12)
+    if centre.centred && !hidesCentre {
+      // Lit: an inverted plate, the same as on the big LCD below. Unlit it is a ghost segment.
+      let wide = (word as NSString).size(withAttributes:[.font:font(9)]).width
+      ctx.setFillColor(style.ink.cgColor); ctx.fill(CGRect(x:lamp.minX-4,y:lamp.minY-2,width:min(lamp.width,wide)+8,height:16).integral)
+    }
+    if !hidesCentre { text(ctx,word,lamp,size:9,align:.left,color:centre.centred ? style.back : style.ink.withAlphaComponent(arrow ? 1 : 0.18)) }
+    if !centre.centred && !centrePrompt.isEmpty && notice == nil {
+      text(ctx,centrePrompt,CGRect(x:pad,y:78,width:width,height:12),size:10,bold:false)
+    }
+    let rows = Array(lines.dropFirst(2))
+    for (index,line) in rows.enumerated() {
+      let y: CGFloat = index == 0 ? 24 : 38+CGFloat(index-1)*12
+      text(ctx,line.shownUppercased,CGRect(x:pad,y:y,width:width,height:12),size:10,bold:false)
+    }
+  }
+  /// The home's words: the title as large as one line of the glass allows, the detail at 70 % of
+  /// it on up to two lines, an optional footer, all centred; and a steady arrow pointing out of
+  /// the glass at the key to press (the key's own ring is what moves).
+  /// `value` whole when it fits `width`, otherwise the split into two lines whose longer line is shortest.
+  static func evenLines(_ value: String, width: CGFloat, measure: (String) -> CGFloat) -> [String] {
+    let units = ControllerGeometry.wrapUnits(value)
+    guard units.count > 1, measure(value) > width else { return [value] }
+    func join(_ part: ArraySlice<ControllerGeometry.WrapUnit>) -> String {
+      part.enumerated().map { ($0.offset > 0 && !$0.element.glue ? " " : "") + $0.element.text }.joined()
+    }
+    let splits = (1..<units.count).map { [join(units[..<$0]), join(units[$0...])] }
+    return splits.min { max(measure($0[0]), measure($0[1])) < max(measure($1[0]), measure($1[1])) } ?? [value]
+  }
+  private func drawPrompt(_ ctx: CGContext, _ prompt: LCDPrompt) {
+    let w = bounds.width, h = bounds.height
+    let inset: CGFloat = remoteStatus ? 8 : 0, pad = max(6, w * 0.05)
+    let toward = prompt.pointsAtScanKey ? scanKeyDirection?() ?? .none : .none
+    var below: CGFloat?
+    if case .down(let x) = toward { below = x }
+    let arrowRoom: CGFloat = toward == .left ? min(w * 0.13, 30) : 0
+    let arrowH: CGFloat = below == nil ? 0 : max(9, min(h * 0.14, 16))
+    let box = CGRect(x: pad + arrowRoom, y: inset + h * 0.05, width: w - pad * 2 - arrowRoom, height: h - inset * 2 - h * 0.1 - arrowH)
+    let title = prompt.title.shownUppercased, detail = prompt.detail.shownUppercased, footer = prompt.footer.shownUppercased
+    var t = fitted(title, min(30, box.height * 0.36), box.width), detailLines = 0
+    func stack() -> CGFloat {
+      let d = t * 0.7, natural = (detail as NSString).size(withAttributes: [.font: font(d, bold: false)]).width
+      detailLines = detail.isEmpty ? 0 : natural <= box.width ? 1 : 2
+      return t * 1.2 + (detailLines > 0 ? t * 0.3 + CGFloat(detailLines) * d * 1.3 : 0) + (footer.isEmpty ? 0 : t * 0.4 + t * 0.6 * 1.4)
+    }
+    var total = stack()
+    while total > box.height && t > 7 { t -= 0.5; total = stack() }
+    var y = box.minY + (box.height - total) / 2
+    text(ctx, title, CGRect(x: box.minX, y: y, width: box.width, height: t * 1.2), size: t, align: .center)
+    let titleMid = y + t * 0.6
+    y += t * 1.2
+    if detailLines > 0 {
+      let d = t * 0.7, height = CGFloat(detailLines) * d * 1.3
+      y += t * 0.3
+      // Two even lines, not a long one over a short one: ON YOUR GAME / OR COMPUTER.
+      let lines = detailLines == 2 ? Self.evenLines(detail, width: box.width) { ($0 as NSString).size(withAttributes: [.font: self.font(d, bold: false)]).width } : [detail]
+      for (i, line) in lines.enumerated() {
+        text(ctx, line, CGRect(x: box.minX, y: y + CGFloat(i) * d * 1.3, width: box.width, height: d * 1.3), size: d, align: .center, bold: false)
+      }
+      y += height
+    }
+    if !footer.isEmpty {
+      y += t * 0.4
+      ctx.setFillColor(style.ink.withAlphaComponent(0.3).cgColor)
+      ctx.fill(CGRect(x: box.minX + box.width * 0.1, y: y - t * 0.2, width: box.width * 0.8, height: 1))
+      let rect = CGRect(x: box.minX, y: y, width: box.width, height: t * 0.6 * 1.4)
+      if prompt.footerKey, let key = homeKey?() { line(ctx, [.key(key), .words(footer)], rect, size: t * 0.6) }
+      else { text(ctx, footer, rect, size: t * 0.6, align: .center) }
+    }
+    guard toward != .none else { return }
+    let s = max(5, min(arrowRoom > 0 ? arrowRoom * 0.3 : arrowH * 0.45, 9)), path = CGMutablePath()
+    if let x = below {
+      // Under the words, straight above the key, pointing down at it.
+      let c = CGPoint(x: min(w - pad - s, max(pad + s, w * x)), y: box.maxY + arrowH * 0.5)
+      path.addLines(between: [CGPoint(x: c.x, y: c.y + s * 0.75), CGPoint(x: c.x - s, y: c.y - s * 0.5), CGPoint(x: c.x + s, y: c.y - s * 0.5)])
+    } else {
+      let c = CGPoint(x: pad + arrowRoom * 0.4, y: titleMid)
+      path.addLines(between: [CGPoint(x: c.x - s * 0.75, y: c.y), CGPoint(x: c.x + s * 0.5, y: c.y - s), CGPoint(x: c.x + s * 0.5, y: c.y + s)])
+    }
+    path.closeSubpath()
+    ctx.saveGState()
+    if style.glow { ctx.setShadow(offset: .zero, blur: 5, color: style.ink.withAlphaComponent(0.8).cgColor) }
+    ctx.addPath(path); ctx.setFillColor(style.ink.cgColor); ctx.fillPath()
+    ctx.restoreGState()
+  }
+  private func drawMessage(_ ctx: CGContext, _ message: String) {
+    let w = bounds.width, h = bounds.height, pad = w * 0.07
+    let style = NSMutableParagraphStyle()
+    style.alignment = .center
+    style.lineBreakMode = .byWordWrapping
+    var size = h * 0.17
+    var attrs: [NSAttributedString.Key: Any] = [.font: font(size), .foregroundColor: self.style.ink, .paragraphStyle: style]
+    var box = (message as NSString).boundingRect(with: CGSize(width: w - pad * 2, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, attributes: attrs, context: nil)
+    while box.height > h * 0.86 && size > 8 {
+      size -= 1
+      attrs[.font] = font(size)
+      box = (message as NSString).boundingRect(with: CGSize(width: w - pad * 2, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, attributes: attrs, context: nil)
+    }
+    ctx.saveGState()
+    if self.style.glow { ctx.setShadow(offset: .zero, blur: 5, color: self.style.ink.withAlphaComponent(0.8).cgColor) }
+    (message as NSString).draw(in: CGRect(x: pad, y: (h - box.height) / 2, width: w - pad * 2, height: box.height), withAttributes: attrs)
+    ctx.restoreGState()
+  }
+  /// The selected row's help, or how to open a row, naming the key as the console prints it.
+  func menuHelp(_ menu: LCDMenu) -> String {
+    menu.rows[safe:menu.cursor]?.shownHelp ?? tr("Choose a row, then press OK.")
+  }
+  private func drawMenu(_ ctx: CGContext, _ menu: LCDMenu) {
+    let w = bounds.width, h = bounds.height, l = line, pad = max(6,w*0.025)
+    // Seventeen characters across the glass: longer titles shrink or wrap rather than all rows
+    // being small.
+    let size = min(l*0.52,(w-pad*2)/17), footer = h-l*2.1
+    ctx.setFillColor(style.ink.cgColor)
+    ctx.fill(CGRect(x:0,y:0,width:w,height:l))
+    let heading = "\(menu.shownTitle.shownUppercased) \(menu.cursor+1)/\(menu.rows.count)"
+    if MenuBar.showsVersion(menu) {
+      let small = size*0.82, rtl = L10n.isRightToLeft
+      let tagWidth = ceil((MenuBar.versionTag as NSString).size(withAttributes:[.font:font(small,bold:false)]).width)+2
+      let slot = MenuBar.slots(left:pad,right:w-pad,versionWidth:tagWidth,gap:8,rightToLeft:rtl)
+      func across(_ r: ClosedRange<CGFloat>) -> CGRect { CGRect(x:r.lowerBound,y:0,width:r.upperBound-r.lowerBound,height:l) }
+      text(ctx,heading,across(slot.title),size:size,align:rtl ? .right : .left,color:style.back)
+      text(ctx,MenuBar.versionTag,across(slot.version),size:small,align:rtl ? .left : .right,color:style.back,bold:false)
+    } else {
+      text(ctx,heading,CGRect(x:pad,y:0,width:w-pad*2,height:l),size:size,align:.center,color:style.back)
+    }
+    struct Item { let index: Int, y: CGFloat, heading: String? }
+    func place(_ start: Int) -> [Item] {
+      var y = l, section = "", items = [Item]()
+      for index in start..<menu.rows.count {
+        let row = menu.rows[index], heading = row.section.isEmpty || row.section == section ? nil : row.section
+        let extra: CGFloat = heading == nil ? 0 : l*0.5
+        if y+extra+l > footer+0.1 { break }
+        items.append(Item(index:index,y:y,heading:heading))
+        y += extra+l; section = row.section
+      }
+      return items
+    }
+    scroll = max(0,menu.cursor-3)
+    var items = place(scroll)
+    while scroll < menu.cursor && !items.contains(where: { $0.index == menu.cursor }) { scroll += 1; items = place(scroll) }
+    for item in items {
+      let index = item.index, row = menu.rows[index]
+      var y = item.y
+      if let heading = item.heading {
+        let shelf = row.sectionLabel ?? tr(heading)
+        text(ctx,shelf,CGRect(x:pad,y:y,width:w-pad*2,height:l*0.5),size:size*0.72)
+        ctx.setFillColor(style.ink.withAlphaComponent(0.25).cgColor)
+        let x = pad+(L10n.isEnglish ? CGFloat(heading.count)*size*0.7 : (shelf as NSString).size(withAttributes:[.font:font(size*0.72)]).width)+8
+        ctx.fill(CGRect(x:x,y:y+l*0.25,width:max(0,w-pad-x-8),height:1))
+        y += l*0.5
+      }
+      let r = CGRect(x:0,y:y,width:w,height:l), selected = index == menu.cursor, ink = selected ? style.back : style.ink
+      rowRects[index] = r
+      if selected { ctx.setFillColor(style.ink.cgColor); ctx.fill(r.insetBy(dx:2,dy:1).inset(by:UIEdgeInsets(top:0,left:0,bottom:0,right:8))) }
+      let value = row.value?().shownUppercased ?? tr("OPEN")
+      let shown = selected && row.adjustable ? "‹ "+value+" ›" : value
+      let right = w-pad-10, room = right-pad, gap: CGFloat = 8
+      let vw = min(ceil((shown as NSString).size(withAttributes:[.font:font(size*0.92,bold:false)]).width)+2,(room-gap)*0.44)
+      let swatches=row.swatches?() ?? []
+      let title="\(index+1) \(row.shownTitle.shownUppercased)"
+      let titleWidth=swatches.isEmpty ? room-vw-gap : min(room*0.28,ceil((title as NSString).size(withAttributes:[.font:font(size)]).width)+2)
+      text(ctx,title,CGRect(x:pad,y:y,width:titleWidth,height:l),size:size,color:ink)
+      if !swatches.isEmpty {
+        let start=pad+titleWidth+gap, available=max(1,right-vw-gap-start)
+        let step=available/CGFloat(swatches.count), side=min(size,step*0.78)
+        for (i,color) in swatches.enumerated() {let box=CGRect(x:start+CGFloat(i)*step,y:y+(l-side)/2,width:side,height:side)
+          ctx.setFillColor(color.cgColor);ctx.fill(box);ctx.setStrokeColor(ink.cgColor);ctx.stroke(box,width:row.selectedSwatch?()==i ? 2 : 0.5)}
+      }
+      text(ctx,shown,CGRect(x:right-vw,y:y,width:vw,height:l),size:size*0.92,align:.right,color:ink,bold:false)
+    }
+    let track = h-l*3.1
+    ctx.setFillColor(style.ink.withAlphaComponent(0.2).cgColor); ctx.fill(CGRect(x:w-5,y:l,width:3,height:track))
+    ctx.setFillColor(style.ink.cgColor); ctx.fill(CGRect(x:w-5,y:l+track*CGFloat(scroll)/CGFloat(max(1,menu.rows.count)),width:3,height:max(4,track*CGFloat(items.count)/CGFloat(max(1,menu.rows.count)))))
+    ctx.setFillColor(style.ink.withAlphaComponent(0.35).cgColor); ctx.fill(CGRect(x:pad,y:footer,width:w-pad*2,height:1))
+    let help = menuHelp(menu).shownUppercased
+    let area = CGRect(x:pad,y:footer+l*0.15,width:w-pad*2,height:l*1.12)
+    // A long help text gets smaller letters until all of it fits above the key hints; it is never cut off.
+    text(ctx,help,area,size:size*0.78,align:.center,bold:false,maxLines:3)
+    line(ctx,menu.navigationPieces,CGRect(x:pad,y:h-l*0.82,width:w-pad*2,height:l*0.76),size:size*0.82,bold:false)
+  }
+}

@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Puldi ühendamiseks skanni arvuti või mängu ekraanil olev QR-kood.";
+"NSLocalNetworkUsageDescription" = "Ühenda telefon otse samas võrgus oleva mängu või arvuti abirakendusega.";
+"NSMotionUsageDescription" = "Kui lubad liikumistuvastuse, saad mängu juhtida telefoni kallutades ja liigutades.";

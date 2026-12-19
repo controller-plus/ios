@@ -1,0 +1,93 @@
+{
+  "identifier": "230E695F-1A2E-4356-B5EF-0513D0C16BBC",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "59.49",
+      "familyShareable": false,
+      "internalID": "90000004",
+      "localizations": [
+        {
+          "description": "Controller+ Pro lifetime access for local StoreKit testing.",
+          "displayName": "Pro for life",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "pro.controller.plus",
+      "referenceName": "Pro for life",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_askToBuyEnabled": false,
+    "_billingGracePeriodEnabled": false,
+    "_billingIssuesEnabled": false,
+    "_disableDialogs": false,
+    "_failTransactionsEnabled": false,
+    "_locale": "en_US",
+    "_renewalBillingIssuesEnabled": false,
+    "_storefront": "USA",
+    "_timeRate": 0
+  },
+  "subscriptionGroups": [
+    {
+      "id": "90000001",
+      "localizations": [
+        {
+          "description": "Controller+ Pro subscriptions.",
+          "displayName": "Controller+ Pro",
+          "locale": "en_US"
+        }
+      ],
+      "name": "Controller+ Pro",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "2.49",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "90000002",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Controller+ Pro subscription for local StoreKit testing.",
+              "displayName": "Pro Monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "pro.controller.plus.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Pro Monthly",
+          "subscriptionGroupID": "90000001",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "19.49",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "90000003",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Controller+ Pro subscription for local StoreKit testing.",
+              "displayName": "Pro Annual",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "pro.controller.plus.annual",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Pro Annual",
+          "subscriptionGroupID": "90000001",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

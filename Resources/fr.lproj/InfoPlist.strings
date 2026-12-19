@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "La caméra permet de scanner le code QR sur ton ordinateur ou dans ton jeu pour connecter ta manette.";
+"NSLocalNetworkUsageDescription" = "L’accès au réseau local permet de connecter ton téléphone directement à un jeu ou à l’appli pour ordinateur.";
+"NSMotionUsageDescription" = "Quand tu actives les commandes par mouvement, l’appli utilise les mouvements et l’inclinaison du téléphone pour contrôler le jeu.";

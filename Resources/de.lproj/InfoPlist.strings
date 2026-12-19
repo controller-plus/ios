@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Scanne den QR-Code auf deinem Computer oder im Spiel, um deinen Controller zu verbinden.";
+"NSLocalNetworkUsageDescription" = "Verbinde dein Handy direkt mit einem Spiel oder der Desktop-App in deinem Netzwerk.";
+"NSMotionUsageDescription" = "Nutze Neigung und Bewegung zur Spielsteuerung, wenn du sie aktivierst.";

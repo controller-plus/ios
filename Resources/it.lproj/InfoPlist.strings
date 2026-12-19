@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Inquadra il QR sul computer o nel gioco per connettere il controller.";
+"NSLocalNetworkUsageDescription" = "Connetti il telefono direttamente a un gioco o all’app per computer sulla tua rete.";
+"NSMotionUsageDescription" = "Usa l’inclinazione e il movimento come comandi di gioco quando li attivi.";

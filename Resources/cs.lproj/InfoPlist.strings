@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Načti QR kód na počítači nebo ve hře a připoj ovladač.";
+"NSLocalNetworkUsageDescription" = "Připoj telefon přímo ke hře nebo k doprovodné aplikaci na počítači ve své síti.";
+"NSMotionUsageDescription" = "Když zapneš ovládání pohybem, můžeš hrát nakláněním a pohybem telefonu.";

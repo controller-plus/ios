@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Kameran används för att skanna QR-koden på datorn eller i spelet och ansluta din kontroll.";
+"NSLocalNetworkUsageDescription" = "Åtkomst till det lokala nätverket gör att telefonen kan ansluta direkt till ett spel eller datorappen.";
+"NSMotionUsageDescription" = "När du aktiverar rörelsestyrning används telefonens lutning och rörelser för att styra spelet.";

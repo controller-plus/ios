@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Yhdistä ohjain lukemalla QR-koodi tietokoneen tai pelin näytöltä.";
+"NSLocalNetworkUsageDescription" = "Yhdistä puhelin suoraan samassa verkossa olevaan peliin tai tietokoneen kumppanisovellukseen.";
+"NSMotionUsageDescription" = "Voit ohjata peliä kallistamalla ja liikuttamalla puhelinta, kun otat nämä toiminnot käyttöön.";

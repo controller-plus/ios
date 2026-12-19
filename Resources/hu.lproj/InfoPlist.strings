@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Olvasd be a gépen vagy a játékban látható QR-kódot a vezérlő csatlakoztatásához.";
+"NSLocalNetworkUsageDescription" = "A telefonod így közvetlenül csatlakozhat a helyi hálózaton futó játékhoz vagy a gépeden lévő kísérőalkalmazáshoz.";
+"NSMotionUsageDescription" = "Ha engedélyezed, a telefon döntésével és mozgatásával irányíthatod a játékot.";

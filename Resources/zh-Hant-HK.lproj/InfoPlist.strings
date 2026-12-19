@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "使用相機掃描電腦或遊戲畫面上的 QR 碼，以連接手掣。";
+"NSLocalNetworkUsageDescription" = "讓手機直接連接至同一網絡上的遊戲或電腦配套程式。";
+"NSMotionUsageDescription" = "開啟體感操控後，讓你透過傾斜和移動手機來控制遊戲。";

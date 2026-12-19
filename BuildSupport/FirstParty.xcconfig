@@ -1,0 +1,6 @@
+// Official Controller+ builds only (App Store and TestFlight). See docs/usage-data-builds.md.
+// Personal builds leave this file out and record, store and send no usage data.
+//   xcodebuild archive ... -xcconfig BuildSupport/FirstParty.xcconfig
+CONTROLLER_PLUS_USAGE_REPORTING = first-party
+// "/$()/" keeps the two slashes from starting an xcconfig comment.
+CONTROLLER_PLUS_ANALYTICS_URL = https:/$()/controller.plus/api/events

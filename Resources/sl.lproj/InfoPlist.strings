@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Za povezavo krmilnika s kamero preberi kodo QR na računalniku ali v igri.";
+"NSLocalNetworkUsageDescription" = "Poveži telefon neposredno z igro ali spremljevalno aplikacijo na računalniku v svojem omrežju.";
+"NSMotionUsageDescription" = "Če vklopiš zaznavanje nagiba in gibanja telefona, lahko z njima upravljaš igro.";

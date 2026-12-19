@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Kumandanı bağlamak için kamera, bilgisayarındaki veya oyunundaki QR kodunu tarar.";
+"NSLocalNetworkUsageDescription" = "Telefonunun ağındaki bir oyuna veya masaüstü yardımcı uygulamasına doğrudan bağlanması için yerel ağ erişimi gerekir.";
+"NSMotionUsageDescription" = "Hareket kontrollerini açtığında telefonu eğerek ve hareket ettirerek oyunu kontrol edebilirsin.";

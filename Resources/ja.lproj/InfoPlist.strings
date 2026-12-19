@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "コントローラーを接続するため、パソコンやゲームの画面にあるQRコードをカメラで読み取ります。";
+"NSLocalNetworkUsageDescription" = "同じネットワーク上のゲームやパソコン用の連携アプリにスマホを直接接続します。";
+"NSMotionUsageDescription" = "モーション操作をオンにしたときに、スマホの傾きや動きをゲームの操作に使います。";

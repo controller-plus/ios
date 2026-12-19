@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Skeniraj QR kod na računalu ili u igri da povežeš kontroler.";
+"NSLocalNetworkUsageDescription" = "Poveži telefon izravno s igrom ili pratećom aplikacijom na računalu u svojoj mreži.";
+"NSMotionUsageDescription" = "Upravljaj igrom naginjanjem i pokretima telefona kad uključiš te kontrole.";

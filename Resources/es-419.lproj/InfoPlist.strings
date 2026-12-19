@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Escanea el QR de tu computadora o juego para conectar tu control.";
+"NSLocalNetworkUsageDescription" = "Conecta tu teléfono directamente a un juego o a la app de escritorio en tu red.";
+"NSMotionUsageDescription" = "Usa la inclinación y el movimiento como controles del juego cuando los actives.";

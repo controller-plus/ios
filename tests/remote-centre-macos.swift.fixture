@@ -1,0 +1,40 @@
+import Foundation
+@main struct CheckCentre {
+  static func main() throws {
+    let values=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]))) as! [[String:Any]]
+    for row in values {
+      let pose=row["pose"] as! [String:[Double]],options=row["options"] as! [String:Bool],want=row["expected"] as! [String:Any]
+      let result=RemoteCentre.evaluate(pose,centred:options["centred"] ?? false)
+      precondition(result.centred == want["centred"] as! Bool && result.still == want["still"] as! Bool,row["name"] as! String)
+      precondition(abs(result.tiltOff-(want["tiltOff"] as! Double))<1e-6)
+      precondition(abs(result.headingOff-(want["headingOff"] as! Double))<1e-6)
+    }
+    var state=RemoteCentreState()
+    let pose=values.first(where:{$0["name"] as? String == "heading hold"})!["pose"] as! [String:[Double]]
+    for i in 0...300 { precondition(RemoteCentre.ease(&state,pose:pose,t:Double(i*10),enabled:true)==0,"off-centre aiming must stay") }
+    state=RemoteCentreState()
+    var ready=values[0]["pose"] as! [String:[Double]]
+    for i in 0...300 {ready["gyro"]=[0,0,1.5 * .pi/180];precondition(RemoteCentre.ease(&state,pose:ready,t:Double(i*10),enabled:true)==0,"slow turn must stay")}
+    let sequencePath=URL(fileURLWithPath:CommandLine.arguments[1]).deletingLastPathComponent().appendingPathComponent("remote-centre-sequences.json")
+    let sequences=try JSONSerialization.jsonObject(with:Data(contentsOf:sequencePath)) as! [[String:Any]]
+    for row in sequences {
+      var state=RemoteCentreState(),total=0.0
+      for step in row["samples"] as! [[String:Any]] {
+        let correction=RemoteCentre.ease(&state,pose:step["pose"] as! [String:[Double]],t:step["t"] as! Double,enabled:true)
+        precondition(abs(correction-(step["correction"] as! Double))<1e-7,row["name"] as! String)
+        precondition(correction == 0 || state.centred);total+=correction
+      }
+      precondition(abs(total-(row["reference"] as! Double))<1e-7)
+    }
+    var detector=RemoteMotion();detector.autoCentre=true
+    var last:RemoteMotion.Output?
+    for i in 0...220 {
+      let heading=i<30 ? 0.0 : 8.0 * .pi/180
+      let tilt=i<30 ? 60.0 * .pi/180 : .pi/2
+      let pose=RemoteMotion.multiply([0,0,sin(-heading/2),cos(heading/2)],[sin(tilt/2),0,0,cos(tilt/2)])
+      last=detector.sample(t:Double(i*10),orientation:pose,gyro:[0,0,0],accel:[0,0,0])
+    }
+    precondition(abs(last!.centre!.headingOff)<0.1,"full native sensor path eases the heading reference")
+    print("Swift: \(values.count) shared centre vectors; held aim and slow turn passed")
+  }
+}

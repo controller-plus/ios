@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Scan de QR-code op je computer of in je spel om je controller te verbinden.";
+"NSLocalNetworkUsageDescription" = "Verbind je telefoon rechtstreeks met een spel of de bijbehorende desktopapp op je netwerk.";
+"NSMotionUsageDescription" = "Bestuur je spel door je telefoon te kantelen en te bewegen als je deze functies inschakelt.";

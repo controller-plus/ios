@@ -1,0 +1,54 @@
+import XCTest
+import UIKit
+
+final class MixMatchUITests:XCTestCase {
+  @MainActor private func launch(free:Bool=false,reset:Bool=true)->XCUIApplication {
+    continueAfterFailure=false;XCUIDevice.shared.orientation = .landscapeLeft
+    let app=XCUIApplication();app.launchArguments=["--capture","--screen","pad","--initial-mode","gamepad","-controller.layout","classic","-controller-labels","standard","-analytics.enabled","NO","-press.sound","off","-feedback.sound","NO"]
+    if free{app.launchArguments.append("--free")};if reset{app.launchArguments.append("--reset-look")}
+    app.launch();XCTAssertTrue(app.buttons["Controller options"].waitForExistence(timeout:10));return app
+  }
+  @MainActor private func row(_ name:String,_ app:XCUIApplication)->XCUIElement {
+    app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES %@","^[0-9]+[.] "+NSRegularExpression.escapedPattern(for:name)+"(?:,.*)?$")).firstMatch
+  }
+  @MainActor private func select(_ name:String,_ app:XCUIApplication) {
+    for _ in 0..<64 where !row(name,app).exists {app.buttons["dpad.down"].tap()}
+    XCTAssertTrue(row(name,app).exists,name);if !row(name,app).isSelected {row(name,app).tap()}
+  }
+  private func capture(_ name:String) {let shot=XCTAttachment(screenshot:XCUIScreen.main.screenshot());shot.name=name;shot.lifetime = .keepAlways;add(shot)}
+  @MainActor func testAllFourPartRowsShareTheLookSection() {
+    let app=launch();defer{app.terminate()};app.buttons["Controller options"].tap()
+    select("Body",app);app.buttons["dpad.right"].tap();app.buttons["dpad.right"].tap()
+    select("Effect",app)
+    for name in ["Body","Buttons","Screen","Effect"] {XCTAssertTrue(row(name,app).exists,name)}
+    capture("ios-look-rows-all")
+  }
+  @MainActor func testLookRowsPreviewRevertAndMixProPage() {
+    let app=launch(free:true);defer{app.terminate()};app.buttons["Controller options"].tap()
+    select("Body",app);capture("ios-look-rows")
+    app.buttons["dpad.right"].tap()
+    XCTAssertTrue(row("Body",app).label.contains("Brick"),row("Body",app).label);capture("ios-free-preview")
+    let notice=app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@","part of Pro")).firstMatch
+    XCTAssertTrue(notice.waitForExistence(timeout:6));capture("ios-free-pro-message")
+    Thread.sleep(forTimeInterval:4.2)
+    XCTAssertTrue(row("Body",app).label.contains("Classic"))
+    select("Get Pro",app);app.buttons["menu.start"].tap()
+    XCTAssertTrue(app.otherElements["pro-controller"].waitForExistence(timeout:4));capture("ios-mix-pro-page")
+  }
+  @MainActor func testOwnSwatchesSaveAndRecallAfterRelaunch() {
+    let app=launch();app.buttons["Controller options"].tap();select("Body",app)
+    app.buttons["dpad.left"].tap();XCTAssertTrue(row("Colour",app).waitForExistence(timeout:3))
+    select("Colour",app);app.buttons["dpad.right"].tap();capture("ios-own-body-swatches")
+    app.buttons["menu.select"].tap();select("Buttons",app);app.buttons["dpad.left"].tap()
+    XCTAssertTrue(row("Top",app).waitForExistence(timeout:3));select("Top",app);app.buttons["dpad.right"].tap();capture("ios-own-button-colours")
+    app.buttons["menu.select"].tap();select("Save this look",app);app.buttons["menu.start"].tap()
+    XCTAssertTrue(app.buttons["join-clear"].waitForExistence(timeout:3));app.buttons["join-clear"].tap()
+    for ch in "sunset" {app.buttons["join-key-char:"+String(ch)].tap()};app.buttons["join-play"].tap()
+    XCTAssertTrue(app.buttons["Controller options"].waitForExistence(timeout:3));select("Finish",app);app.buttons["menu.start"].tap()
+    XCTAssertTrue(row("sunset",app).waitForExistence(timeout:3));XCTAssertTrue(row("Mix",app).label.contains("Selected"));capture("ios-my-looks")
+    app.terminate();let again=launch(reset:false);defer{again.terminate()};again.buttons["Controller options"].tap();select("Finish",again)
+    XCTAssertTrue(row("Finish",again).label.contains("Mix"));again.buttons["menu.start"].tap();XCTAssertTrue(row("sunset",again).exists)
+    select("Classic",again);again.buttons["menu.start"].tap();select("sunset",again);again.buttons["menu.start"].tap()
+    again.buttons["menu.select"].tap();XCTAssertTrue(row("Finish",again).label.contains("Mix"));capture("ios-saved-mix-recalled")
+  }
+}

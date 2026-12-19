@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Pultu qoşmaq üçün kompüterdəki və ya oyundakı QR kodu kamera ilə oxut.";
+"NSLocalNetworkUsageDescription" = "Telefonunu şəbəkəndəki oyuna və ya kompüter tətbiqinə birbaşa qoş.";
+"NSMotionUsageDescription" = "Hərəkətlə idarəetməni açdıqda telefonu əyərək və hərəkət etdirərək oyunu idarə edə bilərsən.";

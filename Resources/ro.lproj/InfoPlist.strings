@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Scanează codul QR de pe calculator sau din joc pentru a conecta controllerul.";
+"NSLocalNetworkUsageDescription" = "Conectează telefonul direct la un joc sau la aplicația de pe un calculator din rețeaua ta.";
+"NSMotionUsageDescription" = "Folosește înclinarea și mișcarea pentru a controla jocul când activezi aceste opțiuni.";

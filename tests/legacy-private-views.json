@@ -1,0 +1,75 @@
+{
+  "legacy-role": {
+    "kind": "secret-role",
+    "title": "Midnight Table",
+    "phase": "vote",
+    "role": "Vampire",
+    "clue": "Ben is your ally.",
+    "text": "Choose a player.",
+    "choices": [
+      {
+        "id": "p2",
+        "label": "MMMMWWWWMMMMWWWWMMMMWWWW"
+      },
+      {
+        "id": "p3",
+        "label": "Ben"
+      },
+      {
+        "id": "p4",
+        "label": "Cy"
+      }
+    ]
+  },
+  "legacy-artist": {
+    "kind": "drawing",
+    "title": "Ink Heist",
+    "phase": "play",
+    "artist": true,
+    "prompt": "Paper plane"
+  },
+  "legacy-guess": {
+    "kind": "drawing",
+    "title": "Ink Heist",
+    "phase": "play",
+    "artist": false,
+    "text": "Guess the sketch."
+  },
+  "legacy-keypad": {
+    "kind": "keypad",
+    "title": "Signal Vault",
+    "phase": "play",
+    "text": "Open the vault.",
+    "fragment": {
+      "pairs": [
+        {
+          "glyph": "STAR",
+          "digit": 3
+        },
+        {
+          "glyph": "MOON",
+          "digit": 7
+        }
+      ]
+    }
+  },
+  "legacy-sync": {
+    "kind": "keypad",
+    "title": "Signal Vault",
+    "phase": "sync",
+    "text": "Hold the pulse together."
+  },
+  "paused-name": {
+    "kind": "surface",
+    "surface": {
+      "v": 1,
+      "id": "portrait-name",
+      "root": {
+        "type": "lcd",
+        "title": "Signal Vault",
+        "text": "Waiting for\nMMMMWWWWMMMMWWWWMMMMWWWW",
+        "sub": "Keep this phone connected."
+      }
+    }
+  }
+}

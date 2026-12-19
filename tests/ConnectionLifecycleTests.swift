@@ -1,0 +1,195 @@
+import XCTest
+@testable import ControllerPlus
+
+private final class LifecycleSocket: SessionCandidate, @unchecked Sendable {
+  var maximumMessageSize = 0
+  var closeCode = URLSessionWebSocketTask.CloseCode.normalClosure
+  var closed = false
+  var incoming: [String] = []
+  var sent: [URLSessionWebSocketTask.Message] = []
+  var opened: (@Sendable (SessionSocket) -> Void)?
+  func resume() { opened?(self) }
+  func send(_ message: URLSessionWebSocketTask.Message, completionHandler: @escaping @Sendable (Error?) -> Void) {
+    if !closed { sent.append(message) }
+    completionHandler(nil)
+  }
+  func cancel(with code: URLSessionWebSocketTask.CloseCode, reason: Data?) { closed = true; closeCode = code }
+  func receive() async throws -> URLSessionWebSocketTask.Message {
+    while !closed {
+      if !incoming.isEmpty { return .string(incoming.removeFirst()) }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    throw NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+  }
+  var events: [[String: Any]] {
+    sent.compactMap { message in
+      guard case let .string(text) = message else { return nil }
+      return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }.filter { $0["type"] as? String == "event" }
+  }
+}
+
+final class ConnectionLifecycleTests: XCTestCase {
+  @MainActor private final class Fixture {
+    let session = ControllerSession()
+    let computer = RememberedComputer(id: "lifecycle-" + UUID().uuidString, name: "Review", os: "macOS", host: "127.0.0.1", port: 49639,
+      path: "/ws", fingerprint: PinFixtures.leafPin, origin: "http://127.0.0.1:49631", lastUsed: Date(),
+      relayOrigin: "https://controller.plus", relayID: String(repeating: "r", count: 22))
+    let peer = RecordingDrainPeer(route: "lan")
+    var sockets: [LifecycleSocket] = [], candidates: [LifecycleSocket] = []
+  }
+  private let welcome = "{\"v\":1,\"type\":\"welcome\",\"role\":\"player\",\"playerId\":\"p1\",\"wire\":1,\"resume\":\"kept-seat\"}"
+  private let promotedWelcome = "{\"v\":1,\"type\":\"welcome\",\"role\":\"player\",\"playerId\":\"p1\",\"wire\":1,\"resume\":\"direct-seat\",\"handoff\":true,\"handoffDrain\":\"lifecycle-token\",\"peerDrain\":true}"
+  @MainActor private func until(_ condition: () -> Bool) async throws {
+    for _ in 0..<200 { if condition() { return }; try await Task.sleep(for: .milliseconds(5)) }
+    XCTFail("Lifecycle transition did not complete")
+  }
+  @MainActor private func fixture() throws -> Fixture {
+    let f = Fixture(), s = f.session
+    ComputerStore.save(f.computer, secret: String(repeating: "s", count: 43))
+    s.computerID = f.computer.id
+    s.pairing = try Pairing(remembered: f.computer, secret: String(repeating: "s", count: 43)).relayFallback()
+    let welcome = welcome
+    // Both factories intercept before URLSession creates any WebSocket task.
+    s.socketFactory = { _, _ in
+      let socket = LifecycleSocket(); socket.incoming = [welcome]
+      f.sockets.append(socket); return socket
+    }
+    s.candidateFactory = { _, _, opened in
+      let socket = LifecycleSocket(); socket.opened = opened
+      f.sockets.append(socket); f.candidates.append(socket); return socket
+    }
+    addTeardownBlock { @MainActor in s.close(); ComputerStore.remove(f.computer.id) }
+    return f
+  }
+  @MainActor private func start(_ f: Fixture) async throws {
+    let s = f.session
+    s.closed = false; s.open()
+    try await until { s.ready }
+    s.receiveDesktopView(["playerId": "p1"])
+    s.peer = f.peer; s.inputOnPeer = true
+    s.peerDrain.negotiated = true; s.peerDrain.acknowledge(0)
+    s.controls.buttons[0] = 1; s.sendInput(force: true)
+    s.controls.buttons[0] = 0; s.sendInput(force: true)
+  }
+  @MainActor private func probe(_ f: Fixture) throws -> LifecycleSocket {
+    let s = f.session
+    s.directUpgrade.start(address: DirectAddress(host: "127.0.0.1", port: 49639)!, seat: "p1", now: -1000)
+    s.pollDirectUpgrade()
+    return try XCTUnwrap(f.candidates.last)
+  }
+
+  @MainActor func testRepeatedUnknownRefusalIsLoggedOnceAndShownAgainAfterAnotherStatus() async throws {
+    let f=try fixture(), s=f.session
+    try await start(f)
+    let socket=try XCTUnwrap(s.socket as? LifecycleSocket)
+    var shown=[ConnectionIssue](), received=0
+    s.onIssue={ if let issue=$0 { shown.append(issue) } }
+    s.onFrame={ type,_ in if type == "error" { received += 1 } }
+    let refusal="{\"v\":1,\"type\":\"error\",\"code\":\"text_unavailable\",\"message\":\"Typing is unavailable here.\"}"
+    for n in 1...3 {
+      if n == 3 { s.showIssue(.make("D3")) }
+      socket.incoming.append(refusal)
+      try await until { received == n }
+      XCTAssertEqual(s.issue?.text,"Typing is unavailable here.")
+      XCTAssertEqual(s.journal.steps.filter { $0.code == "C1" && $0.text == "Typing is unavailable here." }.count,1)
+      XCTAssertTrue(s.ready);XCTAssertFalse(s.closed)
+    }
+    XCTAssertEqual(shown.map(\.code),["C1","D3","C1"])
+  }
+
+  @MainActor func testWalkWelcomeProbeFailurePromotionReceiptHandoffRetrySuspendResumeAndStop() async throws {
+    let f = try fixture(), s = f.session
+    var states = [s.connectionState]
+    s.closed = false; s.open(); states.append(s.connectionState)
+    try await until { s.ready }; states.append(s.connectionState)
+    s.receiveDesktopView(["playerId": "p1"])
+    s.peer = f.peer; s.inputOnPeer = true; s.peerDrain.negotiated = true; s.peerDrain.acknowledge(0)
+    s.controls.buttons[0] = 1; s.sendInput(force: true)
+    s.controls.buttons[0] = 0; s.sendInput(force: true)
+    let epoch = s.peerDrain.epoch
+    let first = try probe(f); states.append(s.connectionState)
+    s.pollDirectUpgrade(); XCTAssertEqual(f.candidates.count, 1)
+    let failed = try XCTUnwrap(s.directUpgrade.attempt)
+    s.failedDirectUpgrade(failed); states.append(s.connectionState)
+    XCTAssertTrue(first.closed); XCTAssertFalse(f.peer.closed); XCTAssertEqual(s.peerDrain.inputs.count, 2)
+    first.incoming.append(promotedWelcome)
+    s.directUpgrade.networkChanged(now: -1000)
+    let second = try probe(f); states.append(s.connectionState)
+    second.incoming.append(promotedWelcome)
+    try await until { s.connectionState == .draining }; states.append(s.connectionState)
+    XCTAssertFalse(f.peer.closed); XCTAssertEqual(s.peerDrain.epoch, epoch)
+    s.receiveDesktopView(["peerInputAck": ["epoch": epoch, "revision": 1]])
+    XCTAssertEqual(s.peerDrain.inputs.map(\.revision), [2])
+    let old = try XCTUnwrap(f.sockets.first)
+    old.sent.removeAll()
+    s.retryRetiringFence(at: .infinity)
+    XCTAssertEqual(old.events.compactMap { $0["event"] as? String }, ["peer-buttons", "handoff-end"])
+    let changes = (old.events.first?["payload"] as? [String: Any])?["buttons"] as? [[String: Any]]
+    XCTAssertEqual(changes?.compactMap { $0["revision"] as? Int }, [2])
+    second.incoming.append("{\"v\":1,\"type\":\"handoff\"}")
+    try await until { s.connectionState == .ready }; states.append(s.connectionState)
+    XCTAssertTrue(old.closed); XCTAssertTrue(f.peer.closed); XCTAssertTrue(s.peerDrain.inputs.isEmpty)
+    let afterAck = s.peerDrain.epoch
+    s.closeRetiringRelay(); XCTAssertEqual(s.peerDrain.epoch, afterAck, "Duplicate handoff is inert")
+    let departed = s.generation
+    s.controls.buttons[0] = 1; s.sendInput(force: true)
+    s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), closeCode: 0, current: departed)
+    states.append(s.connectionState)
+    XCTAssertTrue(second.closed); XCTAssertTrue(s.controls.buttons.allSatisfy { $0 == 0 })
+    s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), closeCode: 4003, current: departed)
+    XCTAssertEqual(s.connectionState, .retrying)
+    s.suspend(); states.append(s.connectionState); XCTAssertNil(s.retryTask)
+    s.resumeConnection(); states.append(s.connectionState)
+    try await until { s.ready }; states.append(s.connectionState)
+    s.receiveDesktopView(["peerInputAck": ["epoch": epoch, "revision": 2]])
+    XCTAssertFalse(s.peerDrain.activated); XCTAssertEqual(s.peerDrain.revision, 0)
+    s.close(); states.append(s.connectionState)
+    XCTAssertTrue(f.sockets.allSatisfy(\.closed))
+    let counts = f.sockets.map { $0.sent.count }
+    try await Task.sleep(for: .milliseconds(500)); s.sendInput(force: true)
+    XCTAssertEqual(f.sockets.map { $0.sent.count }, counts)
+    XCTAssertEqual(states, [.stopped, .connecting, .ready, .probing, .ready, .probing, .draining, .ready, .retrying, .suspended, .connecting, .ready, .stopped])
+  }
+
+  @MainActor func testTerminalEventsDisposeReadyProbingAndDrainingConnections() async throws {
+    let terminalErrors = ["invalid_resume", "unauthorized", "room_expired", "kicked", "moved", "room_full", "pairing_revoked", "secure_phone_required", "app_update_required"]
+    for state in [ControllerSession.ConnectionState.ready, .probing, .draining] {
+      for event in ["4001", "4003", "1009", "TLS", "identity"] + terminalErrors {
+        if event == "identity", state == .draining { continue } // Direct sockets have no relay identity challenge.
+        let f = try fixture(), s = f.session
+        try await start(f)
+        if state != .ready {
+          let candidate = try probe(f)
+          if state == .draining { candidate.incoming.append(promotedWelcome); try await until { s.connectionState == .draining } }
+        }
+        XCTAssertEqual(s.connectionState, state)
+        s.controls.buttons[0] = 1; s.sendInput(force: true)
+        let current = s.generation
+        if let code = Int(event) {
+          s.directUpgrade.stop() // An authoritative owner removal cancels takeover evidence.
+          s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), closeCode: code, current: current)
+        } else if event == "TLS" {
+          s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed), closeCode: 0, current: current)
+          if let attempt = s.directUpgrade.attempt { s.failedDirectUpgrade(attempt) }
+        } else if event == "identity" {
+          s.answerChallenge(["nonce": String(repeating: "n", count: 22), "proof": "wrong"])
+        } else {
+          let active = try XCTUnwrap(s.socket as? LifecycleSocket)
+          active.incoming.append("{\"v\":1,\"type\":\"error\",\"code\":\"\(event)\"}")
+          try await until { s.closed }
+        }
+        XCTAssertEqual(s.connectionState, .stopped, "\(state) / \(event)")
+        XCTAssertTrue(f.peer.closed); XCTAssertTrue(f.sockets.allSatisfy(\.closed))
+        XCTAssertTrue(s.peerDrain.inputs.isEmpty); XCTAssertNil(s.peerDrain.last)
+        XCTAssertTrue(s.controls.buttons.allSatisfy { $0 == 0 }); XCTAssertFalse(s.wire)
+        XCTAssertNil(s.retryTask)
+        let counts = f.sockets.map { $0.sent.count }, peerCount = f.peer.sentInput.count + f.peer.sentReliable.count
+        s.sendInput(force: true)
+        XCTAssertEqual(f.sockets.map { $0.sent.count }, counts)
+        XCTAssertEqual(f.peer.sentInput.count + f.peer.sentReliable.count, peerCount)
+        s.close()
+      }
+    }
+  }
+}
