@@ -44,9 +44,82 @@ extension L10n {
   static var writingDirection: NSWritingDirection { isRightToLeft ? .rightToLeft : .natural }
 }
 
+extension L10n {
+  /// English names shown in capitals untranslated: the finishes and effects the app names in
+  /// English everywhere, and the names this language's translations keep (Windows, Wi-Fi). Only
+  /// those whose capitals differ from English ones (in Turkish, the names with an i).
+  /// Kept per language, as the app's language can change while it runs (`L10n.choose`).
+  static var englishNames: [String] {
+    let catalog = current
+    guard catalog.tag != "en" else { return [] }
+    namesLock.lock(); defer { namesLock.unlock() }
+    if let names = namesByTag[catalog.tag] { return names }
+    let names = Set(catalog.keptNames).union(PadTheme.all.map(\.name)).union(ControllerLook.effectIDs.map(\.capitalized))
+      .filter { $0.uppercased(with: catalog.locale) != $0.uppercased() }.sorted()
+    namesByTag[catalog.tag] = names
+    return names
+  }
+  private static let namesLock = NSLock()
+  private static var namesByTag: [String: [String]] = [:]
+  /// Whether the language writes the capital of i as İ (Turkish, Azerbaijani). Silkscreen draws
+  /// small letters as capitals with a dotless i, which is right for English and for text a game
+  /// or computer sends; the app's own words get the dot (capitals, or the font's Turkish forms).
+  static var dotsSmallI: Bool { let catalog = current; return catalog.tag != "en" && "i".uppercased(with: catalog.locale) == "İ" }
+  /// Asks the font for the language's own letter forms ('locl'): Turkish Silkscreen then dots
+  /// its small i.
+  static let languageKey = NSAttributedString.Key(kCTLanguageAttributeName as String)
+  /// A pixel-face page: the app's own words, `own`, in the language's letter forms except the
+  /// English names and addresses in them, then `english` (a support log, report diagnostics) as
+  /// written. The string itself is unchanged, so what is copied or mailed is what was written.
+  static func pixelPage(_ own: String, english: String = "", attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+    pixelPage([(own, true), (english, false)], attributes: attributes)
+  }
+  /// The same for a page that alternates the app's words with English as written (a label, then
+  /// a diagnostic value).
+  static func pixelPage(_ parts: [(text: String, own: Bool)], attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+    let page = NSMutableAttributedString(string: parts.map(\.text).joined(), attributes: attributes)
+    guard dotsSmallI, pixelFaceFits else { return page }
+    var at = 0
+    for part in parts {
+      if part.own {
+        for run in ownLetterRuns(part.text, names: englishNames) {
+          let r = NSRange(run, in: part.text)
+          page.addAttribute(languageKey, value: tag, range: NSRange(location: at + r.location, length: r.length))
+        }
+      }
+      at += (part.text as NSString).length
+    }
+    return page
+  }
+  /// A computer's, game's or other player's name alone in capitals, by the name rule
+  /// (`Catalog.nameIsTheLanguages`): in Turkish "Mini PC" reads MINI PC, and "Kaan adlı kişinin
+  /// MacBook Pro'su" KAAN ADLI KİŞİNİN MACBOOK PRO'SU.
+  static func nameCapitals(_ name: String) -> String { current.nameCapitals(name, keeping: englishNames) }
+  /// `text` in parts for a page, with each of `names` in it by the name rule (`Catalog.parts`).
+  static func parts(_ text: String, own: Bool, names: [String]) -> [Part] { current.parts(text, own: own, names: names) }
+  /// A name on a game surface, which paints in English capitals (`Catalog.surfaceName`).
+  static func surfaceName(_ name: String) -> String { current.surfaceName(name, keeping: englishNames) }
+  /// The player's own name as a part of a page: the phone's language (`Catalog.playerPart`).
+  static func playerPart(_ name: String) -> Part { current.playerPart(name) }
+  /// The player's own name alone in capitals: "Elif" reads ELİF in Turkish (`Catalog.playerPart`).
+  static func playerCapitals(_ name: String) -> String { current.playerCapitals(name, keeping: englishNames) }
+  /// Typed text in the app language's capitals: şiir reads ŞİİR in Turkish (`Catalog.typedCapitals`).
+  static func typedCapitals(_ text: String) -> String { current.typedCapitals(text) }
+}
+
 extension String {
-  /// Capitals for display, by the app language's rules (Turkish i → İ); English as before.
-  var shownUppercased: String { L10n.isEnglish ? uppercased() : uppercased(with: L10n.locale) }
+  /// Capitals for display, by the app language's rules (Turkish i → İ), with English names and
+  /// web addresses in English capitals (CLASSIC, WINDOWS'TA); English as before.
+  var shownUppercased: String { L10n.isEnglish ? uppercased() : L10n.capitals(self, locale: L10n.locale, keeping: L10n.englishNames) }
+  /// The same for the app's line with names in it (a computer's, a game's, another player's):
+  /// each name by the name rule, so Turkish "Forgot {0}" with Mini PC reads UNUTULDU: MINI PC.
+  func shownUppercased(naming names: [String]) -> String {
+    names.isEmpty || L10n.isEnglish ? shownUppercased : L10n.current.ownCapitals(self, naming: names, keeping: L10n.englishNames)
+  }
+  /// The app's own sentences for pixel type. In Turkish and Azerbaijani they reach Silkscreen in
+  /// capitals, where İ and I are told apart and English names keep English capitals; elsewhere
+  /// unchanged. Never for text a game or computer sends: that keeps English capitals.
+  var pixelShown: String { L10n.dotsSmallI && L10n.pixelFaceFits ? shownUppercased : self }
   /// Words for a screen reader from capitals on the glass ("SCAN QR" → "Scan Qr" in English as
   /// before; the app language's rules otherwise).
   var spokenCapitalized: String { L10n.isEnglish ? capitalized : capitalized(with: L10n.locale) }

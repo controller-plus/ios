@@ -41,6 +41,11 @@ enum MenuBar {
     /// computer is sent them. The glass shows them in the app's language (`shownTitle`), unless
     /// a label is given: a name or a message with values, already in the reader's language.
     var label: String? = nil
+    /// The names in `label` (a computer's), drawn in capitals by the name rule
+    /// (`L10n.Catalog.nameIsTheLanguages`): MINI PC, never MİNİ PC.
+    var names: [String] = []
+    /// The value is the player's own name: the phone's language (`L10n.playerCapitals`), ELİF.
+    var valueIsPlayerName = false
     var helpLabel: String? = nil
     var sectionLabel: String? = nil
     var shownTitle: String { label ?? tr(title) }
@@ -73,6 +78,8 @@ enum MenuBar {
   var title: String
   /// The title as shown when it is a name (a computer's), not this app's words.
   var label: String?
+  /// The names in `label`, drawn in capitals by the name rule.
+  var names: [String] = []
   var shownTitle: String { label ?? tr(title) }
   var rows: [Row]
   /// Told the row whenever the highlight lands on another one, however it got there (the
@@ -149,10 +156,13 @@ struct LCDPrompt: Equatable {
   var footerKey = false
   /// Whether an arrow points out of the glass at SCAN QR (the controller says where it is).
   var pointsAtScanKey = false
+  /// The names in the words (a waiting game's title, the last computer in the footer), drawn in
+  /// capitals by the name rule.
+  var names: [String] = []
   /// Tapping the words does what the key does.
   var action: (() -> Void)? = nil
   static func == (a: LCDPrompt, b: LCDPrompt) -> Bool {
-    a.title == b.title && a.detail == b.detail && a.footer == b.footer && a.footerKey == b.footerKey && a.pointsAtScanKey == b.pointsAtScanKey
+    a.title == b.title && a.detail == b.detail && a.footer == b.footer && a.footerKey == b.footerKey && a.pointsAtScanKey == b.pointsAtScanKey && a.names == b.names
   }
 }
 
@@ -169,11 +179,24 @@ final class LCDScreen: UIView {
   /// Remote sends the same readout to its second LCD, leaving its game readout intact.
   var onNotice: ((LCDNotice?) -> Void)? { didSet { refreshNotice() } }
   let noticeView = LCDNoticeView()
+  /// Drawn larger on a bigger screen (the scanner's strip on a tablet): the notice on it scales its
+  /// margins and type by this factor. 1 on phones.
+  var scale: CGFloat {
+    get { noticeView.scale }
+    set { guard newValue != noticeView.scale else { return }; noticeView.scale = newValue; setNeedsDisplay() }
+  }
   var player = tr("PLAYER") { didSet { if oldValue != player { setNeedsDisplay() } } }
+  /// The player line is a name from elsewhere (a game's label for this player) or the app's
+  /// English Player: capitals by the name rule (`L10n.Catalog.nameIsTheLanguages`). Otherwise it
+  /// is the app's words or the player's own name, in the app language's capitals (ELİF).
+  var playerIsName = false { didSet { if oldValue != playerIsName { setNeedsDisplay() } } }
+  private var shownPlayer: String { L10n.current.playerLine(player, isName: playerIsName, keeping: L10n.englishNames) }
   var connection = "" { didSet { if oldValue != connection { setNeedsDisplay() } } }
   var diagnosticCode: String? { didSet { if oldValue != diagnosticCode { setNeedsDisplay() } } }
   var onStatus: (() -> Void)?
   var hint = "" { didSet { if oldValue != hint { setNeedsDisplay() } } }
+  /// The hint is the computer's or game's own words: English capitals, as sent.
+  var hintFromGame = false { didSet { if oldValue != hintFromGame { setNeedsDisplay() } } }
   var menu: LCDMenu? { didSet { scroll = 0; setNeedsDisplay() } }
   /// The home's big words (no menu, message or practice game is on the glass then).
   var prompt: LCDPrompt? { didSet { if oldValue != prompt { setNeedsDisplay() } } }
@@ -245,9 +268,11 @@ final class LCDScreen: UIView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Shows a message for a moment, over whatever the screen was showing.
-  func say(_ text: String, seconds: Double = 2.6) {
-    message = text.shownUppercased
+  /// Shows a message for a moment, over whatever the screen was showing. A game's or computer's
+  /// own words (`fromGame`) keep English capitals; the app's take its language's, and the
+  /// `names` in them (a computer's: "Forgot {0}") the name rule's.
+  func say(_ text: String, seconds: Double = 2.6, fromGame: Bool = false, names: [String] = []) {
+    message = fromGame ? text.uppercased() : text.shownUppercased(naming: names)
     messageToken += 1
     let token = messageToken
     flash()
@@ -420,7 +445,8 @@ final class LCDScreen: UIView {
     }
     if !remoteStatus {
       ctx.setFillColor(style.ink.withAlphaComponent(style.glow ? 0.05 : 0.07).cgColor)
-      for y in stride(from: CGFloat(0), to: h, by: 2) { ctx.fill(CGRect(x: 0, y: y, width: w, height: 0.5)) }
+      let s = noticeView.scale
+      for y in stride(from: CGFloat(0), to: h, by: 2 * s) { ctx.fill(CGRect(x: 0, y: y, width: w, height: 0.5 * s)) }
       // Glass reflection.
       Paint.linear(ctx, CGPath(rect: bounds, transform: nil), [UIColor.white.withAlphaComponent(0.10), UIColor.white.withAlphaComponent(0), UIColor.white.withAlphaComponent(0.04)], from: .zero, to: CGPoint(x: w, y: h), locations: [0, 0.45, 1])
     }
@@ -603,7 +629,7 @@ final class LCDScreen: UIView {
     let headerRows = connection.isEmpty ? 1 : 2
     let rows = headerRows + signed.count + (plain.isEmpty ? 0 : 1)
     let rowH = h / CGFloat(rows), label = max(7,rowH * 0.42)
-    text(ctx, player.shownUppercased, CGRect(x: pad, y: 0, width: w * 0.49, height: rowH), size: label * 1.1,maxLines:2)
+    text(ctx, shownPlayer, CGRect(x: pad, y: 0, width: w * 0.49, height: rowH), size: label * 1.1,maxLines:2)
     if !gaugeTag.isEmpty {
       text(ctx, gaugeTag.shownUppercased, CGRect(x: w * 0.55, y: 0, width: w * 0.45 - pad, height: rowH), size: label, align: .right, color: style.ink.withAlphaComponent(0.75), bold: false)
     }
@@ -650,7 +676,7 @@ final class LCDScreen: UIView {
       let height = max(1,bounds.height-2*inset), header = keepsConnectionHeader ? height*0.5 : 0
       let row = (height-header) / 3, pad = w * 0.05
       if keepsConnectionHeader {
-        text(ctx, player.shownUppercased, CGRect(x: pad, y: inset, width: w-2*pad, height: header*0.5), size: header*0.26,maxLines:2)
+        text(ctx, shownPlayer, CGRect(x: pad, y: inset, width: w-2*pad, height: header*0.5), size: header*0.26,maxLines:2)
         text(ctx, connection.shownUppercased, CGRect(x: pad, y: inset+header*0.5, width: w-2*pad, height: header*0.5), size: header*0.26,maxLines:2)
       }
       let natural = lines.prefix(3).map { ($0 as NSString).size(withAttributes: [.font: font(row * 0.58)]).width }.max() ?? 1
@@ -665,11 +691,11 @@ final class LCDScreen: UIView {
     accessibilityLabel = [player, connection, hint].joined(separator: ", ")
     if let gauges, !gauges.isEmpty { return drawGauges(ctx, gauges) }
     let w = bounds.width, h = bounds.height, pad = w * 0.06
-    let name = player.shownUppercased, route = connection.shownUppercased
+    let name = shownPlayer, route = connection.shownUppercased
     text(ctx, name, CGRect(x: pad, y: h * 0.08, width: w - pad * 2, height: h * 0.34), size: fitted(name, h * 0.2, w - pad * 2), align: .center)
     text(ctx, route, CGRect(x: pad, y: h * 0.44, width: w - pad * 2, height: h * 0.22), size: fitted(route, h * 0.115, w - pad * 2), align: .center)
     if !hint.isEmpty {
-      text(ctx, hint.shownUppercased, CGRect(x: pad, y: h * 0.68, width: w - pad * 2, height: h * 0.22), size: h * 0.095, align: .center, color: style.ink.withAlphaComponent(0.7), bold: false)
+      text(ctx, hintFromGame ? hint.uppercased() : hint.shownUppercased, CGRect(x: pad, y: h * 0.68, width: w - pad * 2, height: h * 0.22), size: h * 0.095, align: .center, color: style.ink.withAlphaComponent(0.7), bold: false)
     }
   }
   private var remoteLines: [String] {
@@ -683,11 +709,15 @@ final class LCDScreen: UIView {
   private func drawRemoteStatus(_ ctx: CGContext) {
     let pad: CGFloat = 12, width = bounds.width-2*pad
     let lines = remoteLines
-    text(ctx,tr("REMOTE"),CGRect(x:pad,y:10,width:36,height:12),size:10)
-    text(ctx,player.shownUppercased,CGRect(x:pad+122,y:10,width:width-129,height:12),size:10,align:.right)
+    // The mode's word sets its own slot (REMOTE fits 36 points, EL KUMANDASI needs twice that);
+    // the CENTER lamp and the player follow it.
+    let mode = tr("REMOTE"), modeWidth = min(width*0.4,max(36,ceil((mode as NSString).size(withAttributes:[.font:font(10)]).width)))
+    let lampX = pad+modeWidth+7
+    text(ctx,mode,CGRect(x:pad,y:10,width:modeWidth,height:12),size:10)
+    text(ctx,shownPlayer,CGRect(x:lampX+79,y:10,width:width-(lampX-pad)-86,height:12),size:10,align:.right)
     let arrow = centreArrow
     let word = centre.centred ? tr("CENTERED") : arrow ? (centre.headingOff>0 ? "← " + tr("CENTER?") : tr("CENTER?") + " →") : tr("CENTER")
-    let lamp = CGRect(x:pad+43,y:10,width:75,height:12)
+    let lamp = CGRect(x:lampX,y:10,width:75,height:12)
     if centre.centred && !hidesCentre {
       // Lit: an inverted plate, the same as on the big LCD below. Unlit it is a ghost segment.
       let wide = (word as NSString).size(withAttributes:[.font:font(9)]).width
@@ -698,9 +728,11 @@ final class LCDScreen: UIView {
       text(ctx,centrePrompt,CGRect(x:pad,y:78,width:width,height:12),size:10,bold:false)
     }
     let rows = Array(lines.dropFirst(2))
+    // While playing, the rows after the route are the game's own lines: English capitals.
+    let playing = linkStatus.state == .connected || linkStatus.state == .slow
     for (index,line) in rows.enumerated() {
       let y: CGFloat = index == 0 ? 24 : 38+CGFloat(index-1)*12
-      text(ctx,line.shownUppercased,CGRect(x:pad,y:y,width:width,height:12),size:10,bold:false)
+      text(ctx,playing && index > 0 ? line.uppercased() : line.shownUppercased,CGRect(x:pad,y:y,width:width,height:12),size:10,bold:false)
     }
   }
   /// The home's words: the title as large as one line of the glass allows, the detail at 70 % of
@@ -725,7 +757,7 @@ final class LCDScreen: UIView {
     let arrowRoom: CGFloat = toward == .left ? min(w * 0.13, 30) : 0
     let arrowH: CGFloat = below == nil ? 0 : max(9, min(h * 0.14, 16))
     let box = CGRect(x: pad + arrowRoom, y: inset + h * 0.05, width: w - pad * 2 - arrowRoom, height: h - inset * 2 - h * 0.1 - arrowH)
-    let title = prompt.title.shownUppercased, detail = prompt.detail.shownUppercased, footer = prompt.footer.shownUppercased
+    let title = prompt.title.shownUppercased(naming: prompt.names), detail = prompt.detail.shownUppercased(naming: prompt.names), footer = prompt.footer.shownUppercased(naming: prompt.names)
     var t = fitted(title, min(30, box.height * 0.36), box.width), detailLines = 0
     func stack() -> CGFloat {
       let d = t * 0.7, natural = (detail as NSString).size(withAttributes: [.font: font(d, bold: false)]).width
@@ -801,7 +833,7 @@ final class LCDScreen: UIView {
     let size = min(l*0.52,(w-pad*2)/17), footer = h-l*2.1
     ctx.setFillColor(style.ink.cgColor)
     ctx.fill(CGRect(x:0,y:0,width:w,height:l))
-    let heading = "\(menu.shownTitle.shownUppercased) \(menu.cursor+1)/\(menu.rows.count)"
+    let heading = "\(menu.shownTitle.shownUppercased(naming: menu.names)) \(menu.cursor+1)/\(menu.rows.count)"
     if MenuBar.showsVersion(menu) {
       let small = size*0.82, rtl = L10n.isRightToLeft
       let tagWidth = ceil((MenuBar.versionTag as NSString).size(withAttributes:[.font:font(small,bold:false)]).width)+2
@@ -841,12 +873,12 @@ final class LCDScreen: UIView {
       let r = CGRect(x:0,y:y,width:w,height:l), selected = index == menu.cursor, ink = selected ? style.back : style.ink
       rowRects[index] = r
       if selected { ctx.setFillColor(style.ink.cgColor); ctx.fill(r.insetBy(dx:2,dy:1).inset(by:UIEdgeInsets(top:0,left:0,bottom:0,right:8))) }
-      let value = row.value?().shownUppercased ?? tr("OPEN")
+      let value = (row.value?()).map { row.valueIsPlayerName ? L10n.playerCapitals($0) : $0.shownUppercased } ?? tr("OPEN")
       let shown = selected && row.adjustable ? "‹ "+value+" ›" : value
       let right = w-pad-10, room = right-pad, gap: CGFloat = 8
       let vw = min(ceil((shown as NSString).size(withAttributes:[.font:font(size*0.92,bold:false)]).width)+2,(room-gap)*0.44)
       let swatches=row.swatches?() ?? []
-      let title="\(index+1) \(row.shownTitle.shownUppercased)"
+      let title="\(index+1) \(row.shownTitle.shownUppercased(naming: row.names))"
       let titleWidth=swatches.isEmpty ? room-vw-gap : min(room*0.28,ceil((title as NSString).size(withAttributes:[.font:font(size)]).width)+2)
       text(ctx,title,CGRect(x:pad,y:y,width:titleWidth,height:l),size:size,color:ink)
       if !swatches.isEmpty {

@@ -9,8 +9,10 @@ enum LegacyDesktopSurface {
       ? ["type":"keyboard","charset":"text","maxLength":64,"submit":["event":"desktop-text","label":L10n.whole(tr("SEND"),units:SurfaceModel.submitLabelUnits)]]
       : ["type":"trackpad","event":"desktop-pointer","clickEvent":"desktop-click","scrollEvent":"desktop-scroll"]
     return ["v":1,"id":"local/legacy-desktop/"+(allowed ? "text" : "pointer"),"root":["type":"column","children":[
-      ["type":"lcd","size":100,"title":SurfaceModel.string(view["title"] ?? tr("COMPUTER CONTROLS"),80),"entry":typing,
-       "text":typing ? "" : tr("TRACKPAD READY"),"sub":typing ? tr("Type here. SEND sends text. TRACK returns to the trackpad.") : tr("Slide to move. Tap to click. Hold to drag. Two fingers scroll. TYPE opens the keyboard.")],
+      // The computer's own title is a name: capitals by the name rule.
+      ["type":"lcd","size":100,"title":(view["title"] as? String).map { L10n.current.surfaceName(SurfaceModel.string($0,80), keeping: L10n.englishNames) } ?? SurfaceModel.string(view["title"] ?? tr("COMPUTER CONTROLS"),80),"entry":typing,
+       "text":typing ? "" : L10n.current.surfaceCapitals(tr("TRACKPAD READY")),
+       "sub":L10n.current.surfaceCapitals(typing ? tr("Type here. SEND sends text. TRACK returns to the trackpad.") : tr("Slide to move. Tap to click. Hold to drag. Two fingers scroll. TYPE opens the keyboard."))],
       controls,
       ["type":"keys","size":100,"shape":"tile","keys":[
         ["id":"desktop-type","label":typing ? tr("TRACK") : tr("TYPE"),"event":"desktop-typing","disabled":!allowed],

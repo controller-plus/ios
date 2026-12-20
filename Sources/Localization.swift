@@ -29,6 +29,12 @@ enum L10n {
     "zh-Hant", "zh-Hant-HK",
   ]
   static let rightToLeft: Set<String> = ["ar", "fa", "he", "ur"]
+  /// A piece of a line or page: the app's own words, `own` (in the language's capitals and letter
+  /// forms), or English as written (in English ones).
+  typealias Part = (text: String, own: Bool)
+  /// The letters of the name rule (`Catalog.nameIsTheLanguages`), by language: the letters of the
+  /// language that English lacks.
+  static let nameLetters: [String: Set<Character>] = ["tr": Set("ıİğĞşŞ"), "az": Set("ıİğĞşŞəƏ")]
 
   /// A BCP 47 or Apple locale identifier taken apart: "zh-Hant-HK", "es_419", "pt-BR@rg=ptzzzz".
   struct Parts: Equatable {
@@ -152,14 +158,22 @@ enum L10n {
     /// Keys case-folded, for source text shown in capitals whose catalog entry was written in
     /// sentence case (or the other way round).
     private let folded: [String: String]
+    /// The English names this language's translations keep as written (Windows, Wi-Fi,
+    /// PlayStation), where its capitals differ from English ones: they stay in English capitals.
+    let keptNames: [String]
+    /// The letters a name needs to take this language's capitals (`nameIsTheLanguages`); nil in
+    /// the languages that do not check names.
+    private let nameRuleLetters: Set<Character>?
     init(tag: String, table: [String: String]) {
       self.tag = tag
       self.table = table
       isRightToLeft = L10n.rightToLeft.contains(Parts(tag).language)
+      nameRuleLetters = L10n.nameLetters[Parts(tag).language]
       locale = Locale(identifier: tag)
       var folded: [String: String] = [:]
       for (key, value) in table where !value.isEmpty { folded[key.lowercased()] = folded[key.lowercased()] ?? value }
       self.folded = folded
+      keptNames = L10n.namesKept(in: table, locale: locale)
     }
     /// A flat JSON object of strings; anything else in it is ignored.
     static func table(_ data: Data) -> [String: String]? {
@@ -176,13 +190,122 @@ enum L10n {
       // Capitals in the source ("SCAN QR") may have been catalogued in another case; the
       // translation is then shown in the same capitals, in the language's own case rules.
       if let other = folded[english.lowercased()] {
-        return Self.isAllCaps(english) ? other.uppercased(with: locale) : other
+        return Self.isAllCaps(english) ? L10n.capitals(other, locale: locale, keeping: keptNames) : other
       }
       return english
+    }
+    /// `english` in this language and in its capitals (Turkish için → İÇİN), English names kept
+    /// English: for the app's own words where everything is drawn in capitals.
+    func capitals(_ english: String) -> String {
+      tag == "en" ? english.uppercased() : L10n.capitals(text(english), locale: locale, keeping: keptNames)
     }
     static func isAllCaps(_ s: String) -> Bool {
       s.contains { $0.isLetter } && s == s.uppercased() && s != s.lowercased()
     }
+    /// The app's own words on a game surface (the trackpad's LCD, an older game's ink keys), given
+    /// translated: `surfaceCapitals(tr("Blue"))`. The surface paints every text in capitals by
+    /// English rules, which is right for a game's words and wrong for this language's (Turkish
+    /// için would read ICIN), so they arrive in this language's capitals. A game's value in a
+    /// template goes in already in capitals (`tr("Draw: {0}", word.uppercased())`) and stays in
+    /// English ones. English is left as written: the painter makes the same capitals, and
+    /// VoiceOver reads it as text.
+    func surfaceCapitals(_ translated: String) -> String {
+      tag == "en" ? translated : L10n.capitals(translated, locale: locale, keeping: keptNames)
+    }
+    /// The app's own words in this language's capitals, with the English names in them (`kept`,
+    /// else the catalog's) and web or mail addresses in English ones, and each of `names` (a
+    /// computer's, a game's or another player's name put in the line) by the name rule: Turkish
+    /// "Unutuldu: Mini PC" reads UNUTULDU: MINI PC. English as before.
+    func ownCapitals(_ text: String, naming names: [String] = [], keeping kept: [String]? = nil) -> String {
+      if nameRuleLetters != nil, !names.isEmpty { return capitals(of: parts(text, own: true, names: names), keeping: kept) }
+      return tag == "en" ? text.uppercased() : L10n.capitals(text, locale: locale, keeping: kept ?? keptNames)
+    }
+
+    /// The name rule, the same as the Android app's (`L10n.nameIsTheLanguages` there). A name
+    /// that comes from elsewhere (a computer's, a game's, another player's name sent by a game)
+    /// takes this language's capitals only when it holds a letter of the language that English
+    /// lacks, and English capitals otherwise. On a Turkish phone "Kaan adlı kişinin MacBook Pro'su"
+    /// reads KAAN ADLI KİŞİNİN MACBOOK PRO'SU, and "Mini PC" and "Gaming Rig" stay MINI PC and
+    /// GAMING RIG, never MİNİ PC. The letters (`L10n.nameLetters`): Turkish ı İ ğ Ğ ş Ş;
+    /// Azerbaijani those and ə Ə. Only the languages whose capitals differ from English ones check;
+    /// every other language capitalizes a name as it does its own words.
+    ///
+    /// The rule holds wherever the name is drawn: alone (`nameCapitals`), inside the app's own
+    /// line (`ownCapitals(_:naming:)`: CONNECTING TO {0}, Forgot {0}), and on a page that marks
+    /// English parts (`parts`), where a name with such a letter is marked as the language's and
+    /// one without as English. The player's own name is not such a name: it is the person's own
+    /// words and follows the phone's language.
+    func nameIsTheLanguages(_ name: String) -> Bool {
+      guard let letters = nameRuleLetters else { return true }
+      return name.contains(where: letters.contains)
+    }
+    /// A name alone in capitals, by the name rule (`nameIsTheLanguages`).
+    func nameCapitals(_ name: String, keeping kept: [String]? = nil) -> String {
+      nameIsTheLanguages(name) ? ownCapitals(name, keeping: kept) : name.uppercased()
+    }
+    /// A name as a part of a line or page, by the name rule (`nameIsTheLanguages`).
+    func namePart(_ name: String) -> L10n.Part { (name, nameIsTheLanguages(name)) }
+    /// A name on a game surface, which paints every text in capitals by English rules: a name the
+    /// rule gives this language's capitals arrives in them (KAAN ADLI KİŞİNİN MACBOOK PRO'SU), any
+    /// other as written, for the painter's English capitals (MINI PC) and for VoiceOver.
+    func surfaceName(_ name: String, keeping kept: [String]? = nil) -> String {
+      nameRuleLetters != nil && nameIsTheLanguages(name) ? ownCapitals(name, keeping: kept) : name
+    }
+    /// `text` in parts: each of `names` in it, as a whole word, by the name rule, and the rest the
+    /// app's own words (`own`) or English as written (a support log, report diagnostics). In a
+    /// language that does not check names, one part.
+    func parts(_ text: String, own: Bool, names: [String]) -> [L10n.Part] {
+      guard let letters = nameRuleLetters else { return [(text, own)] }
+      // Only a name the rule draws otherwise than the words around it needs a part of its own;
+      // the longest first, so a name inside a longer one never splits it.
+      let split = Set(names.filter { !$0.isEmpty && $0.contains(where: letters.contains) != own }).sorted { $0.count > $1.count }
+      var out: [L10n.Part] = [], at = text.startIndex
+      while !split.isEmpty, at < text.endIndex {
+        var next: Range<String.Index>?
+        for name in split {
+          var from = at
+          while from < text.endIndex, let found = text.range(of: name, range: from..<text.endIndex) {
+            if L10n.isWholeWord(found, in: text) {
+              if next == nil || found.lowerBound < next!.lowerBound { next = found }
+              break
+            }
+            from = text.index(after: found.lowerBound)
+          }
+        }
+        guard let found = next else { break }
+        if at < found.lowerBound { out.append((String(text[at..<found.lowerBound]), own)) }
+        out.append((String(text[found]), !own))
+        at = found.upperBound
+      }
+      if at < text.endIndex || out.isEmpty { out.append((String(text[at...]), own)) }
+      return out
+    }
+    /// `parts` in capitals: the app's own words (and the names the rule gives this language) in
+    /// this language's, the rest in English ones.
+    func capitals(of parts: [L10n.Part], keeping kept: [String]? = nil) -> String {
+      parts.map { $0.own ? ownCapitals($0.text, keeping: kept) : $0.text.uppercased() }.joined()
+    }
+    /// The player's own name (Settings, Name) as a part. It is the person's own words, typed on
+    /// this phone in their language, so it follows the phone's language wherever the app shows it
+    /// (the name editor, the Remote's player line, Welcome back, the Name row), with the catalog's
+    /// English names in it kept English as in the app's words: common Turkish names have only the
+    /// dotted i (Emir, Elif, Ali, Deniz), and "Elif" reads ELİF, never ELIF; "Elif'in iPhone'u"
+    /// reads ELİF'İN IPHONE'U. Player, the English name the app gives a player who gives none
+    /// (`PlayerName.clean`, the name editor's SKIP), is not their words and keeps English capitals,
+    /// as the Android app's nicknames do. A game's label for the player is a name from elsewhere:
+    /// the name rule (`nameIsTheLanguages`).
+    func playerPart(_ name: String) -> L10n.Part { (name, name != "Player") }
+    /// The player's own name alone in capitals (`playerPart`).
+    func playerCapitals(_ name: String, keeping kept: [String]? = nil) -> String { capitals(of: [playerPart(name)], keeping: kept) }
+    /// The player line in capitals: a name from elsewhere (`isName`: a game's label for the
+    /// player, or the app's English Player) by the name rule, else the app's words or the player's
+    /// own name in this language's capitals.
+    func playerLine(_ player: String, isName: Bool, keeping kept: [String]? = nil) -> String {
+      isName ? nameCapitals(player, keeping: kept) : ownCapitals(player, keeping: kept)
+    }
+    /// Text the person typed, in this language's capitals where a surface draws it in capitals:
+    /// they type in their own language, so a Turkish phone shows şiir as ŞİİR. English as before.
+    func typedCapitals(_ text: String) -> String { tag == "en" ? text.uppercased() : text.uppercased(with: locale) }
 
     /// `template` translated with its placeholders filled. A translation that drops, adds or
     /// misnumbers a placeholder is not used.
@@ -243,6 +366,95 @@ enum L10n {
     }
     return out
   }
+  /// `text` in capitals by the language's rules (Turkish i → İ), except English names in it and
+  /// web or mail addresses, which keep English capitals: "Classic" → CLASSIC and "Windows'ta" →
+  /// WINDOWS'TA in Turkish, never CLASSİC or WİNDOWS'TA. A name counts only as a whole word.
+  static func capitals(_ text: String, locale: Locale, keeping names: [String]) -> String {
+    let shown = text.uppercased(with: locale)
+    guard shown != text.uppercased() else { return shown }
+    let kept = englishParts(of: text, names: names)
+    guard !kept.isEmpty else { return shown }
+    var out = "", at = text.startIndex
+    for r in kept {
+      out += text[at..<r.lowerBound].uppercased(with: locale) + text[r].uppercased()
+      at = r.upperBound
+    }
+    return out + text[at...].uppercased(with: locale)
+  }
+  /// The parts of a translated text that stay English as written, in order and not overlapping:
+  /// the names (whole words only) and web or mail addresses.
+  static func englishParts(of text: String, names: [String]) -> [Range<String.Index>] {
+    var kept: [Range<String.Index>] = []
+    for name in names where !name.isEmpty {
+      var from = text.startIndex
+      while from < text.endIndex, let found = text.range(of: name, range: from..<text.endIndex) {
+        if isWholeWord(found, in: text) { kept.append(found) }
+        from = found.upperBound
+      }
+    }
+    if text.contains(".") || text.contains("@") {
+      for match in address.matches(in: text, range: NSRange(text.startIndex..., in: text)) { if let r = Range(match.range, in: text) { kept.append(r) } }
+    }
+    var merged: [Range<String.Index>] = []
+    for r in kept.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      if let last = merged.last, r.lowerBound <= last.upperBound {
+        merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
+      } else { merged.append(r) }
+    }
+    return merged
+  }
+  /// Whether `range` of `text` is a whole word there: no letter or digit right before or after it.
+  static func isWholeWord(_ range: Range<String.Index>, in text: String) -> Bool {
+    let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
+    let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
+    return !(before?.isLetter ?? false) && !(before?.isNumber ?? false) && !(after?.isLetter ?? false) && !(after?.isNumber ?? false)
+  }
+  /// Where a page in the pixel face draws the language's own letter forms (the Turkish i keeps
+  /// its dot): the app's words, `own`, minus the English names and addresses in them. The text
+  /// after `own` (a support log, report diagnostics) stays English as written.
+  static func ownLetterRuns(_ own: String, names: [String]) -> [Range<String.Index>] {
+    var runs: [Range<String.Index>] = [], at = own.startIndex
+    for r in englishParts(of: own, names: names) {
+      if at < r.lowerBound { runs.append(at..<r.lowerBound) }
+      at = r.upperBound
+    }
+    if at < own.endIndex { runs.append(at..<own.endIndex) }
+    return runs
+  }
+  /// A whole percentage as the language writes it, with Western digits like every number in the
+  /// app: 40% in English, %40 in Turkish, 40 % in French.
+  static func percent(_ value: Int, tag: String = L10n.tag) -> String {
+    let format = NumberFormatter()
+    format.numberStyle = .percent
+    format.maximumFractionDigits = 0
+    format.locale = Locale(identifier: tag + "@numbers=latn")
+    return format.string(from: NSNumber(value: Double(value) / 100)) ?? "\(value)%"
+  }
+  /// A mail address, or a web address such as controller.plus/privacy.
+  private static let address = try! NSRegularExpression(pattern:
+    #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|(?:https?://)?(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[A-Za-z0-9._~/?#=&%-]*)?"#)
+  /// Words a translation keeps exactly as its English source writes them and that start with or
+  /// hold a capital (names: Windows, Wi-Fi, iPhone), when the language's capitals of them differ
+  /// from English ones. Empty for every other language.
+  static func namesKept(in table: [String: String], locale: Locale) -> [String] {
+    guard "i".uppercased(with: locale) != "I" else { return [] }
+    func words(_ s: String) -> Set<String> {
+      var found = Set<String>(), word = ""
+      let characters = Array(s)
+      for (i, c) in characters.enumerated() {
+        let joins = (c == "-" || c == ".") && !word.isEmpty && i + 1 < characters.count && characters[i + 1].isLetter
+        if c.isLetter || c.isNumber || joins { word.append(c) } else { if !word.isEmpty { found.insert(word) }; word = "" }
+      }
+      if !word.isEmpty { found.insert(word) }
+      return found
+    }
+    var names = Set<String>()
+    for (english, value) in table where !value.isEmpty {
+      for word in words(value).intersection(words(english))
+      where word.contains(where: \.isUppercase) && word.uppercased(with: locale) != word.uppercased() { names.insert(word) }
+    }
+    return names.sorted()
+  }
   /// How a value is written into a message: numbers with Western digits, as in English.
   static func describe(_ value: Any) -> String {
     switch value {
@@ -252,6 +464,21 @@ enum L10n {
     case let d as Double: return d.rounded() == d && abs(d) < 1e15 ? String(Int(d)) : String(d)
     default: return String(describing: value)
     }
+  }
+}
+
+extension String {
+  /// Each paragraph's last two words held together with a no-break space, so a box that wraps never
+  /// ends on one word (the scanner's NO COMPUTER YET? box ended with LINUX. by itself). A paragraph
+  /// of two words, or a last pair too long for a narrow LCD line, is left free.
+  var keepingLastWordsTogether: String {
+    split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+      guard let gap = line.lastIndex(of: " "), line.index(after: gap) < line.endIndex,
+        let first = line[..<gap].lastIndex(of: " ").map({ line.index(after: $0) }), first < gap,
+        line.distance(from: first, to: line.endIndex) <= 18
+      else { return String(line) }
+      return line[..<gap] + "\u{A0}" + line[line.index(after: gap)...]
+    }.joined(separator: "\n")
   }
 }
 

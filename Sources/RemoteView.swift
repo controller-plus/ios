@@ -785,11 +785,15 @@ final class RemoteView: UIView, ControlSurface {
   }
   func gesture(_ event: RemoteMotion.Event) {
     let strength = Int(((event.payload["power"] as? Double ?? 0)*100).rounded())
-    flash.text = (event.name == "swing" ? tr("SWING") : tr("FLICK")) + "\n\(strength)%"
+    flash.text = (event.name == "swing" ? tr("SWING") : tr("FLICK")) + "\n" + L10n.percent(strength)
     flash.layer.removeAllAnimations(); flash.alpha = 1
     if UIAccessibility.isReduceMotionEnabled {
       DispatchQueue.main.asyncAfter(deadline: .now()+0.45) { [weak self] in self?.flash.alpha = 0 }
-    } else { UIView.animate(withDuration: 0.35, delay: 0.2, options: .beginFromCurrentState) { self.flash.alpha = 0 } }
+    } else {
+      // From the alpha just set, not from the screen's current state: that is still the hidden
+      // flash (alpha 1 is not on screen yet), so a fade from it never showed the flash at all.
+      UIView.animate(withDuration: 0.35, delay: 0.2, options: []) { self.flash.alpha = 0 }
+    }
   }
   private func updatePointer() {
     motionGlass.pointer = pointer

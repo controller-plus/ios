@@ -976,11 +976,11 @@ enum Paint {
   /// `fit` (design units) narrows a translated word that is wider than its place; English is never changed.
   static func glyphs(_ text: String, font: UIFont, center: CGPoint, tracking: CGFloat = 0, fit: CGFloat = 0) -> CGPath {
     let path = outline(text, font: font, tracking: tracking)
-    let box = path.boundingBoxOfPath
-    var move = CGAffineTransform(translationX: center.x - box.midX, y: center.y - box.midY)
+    let box = path.boundingBoxOfPath, midY = letterMidY(text, font: font, tracking: tracking, ink: box)
+    var move = CGAffineTransform(translationX: center.x - box.midX, y: center.y - midY)
     if fit > 0, box.width > fit, !L10n.isEnglish {
       let k = fit / box.width
-      move = CGAffineTransform(translationX: -box.midX, y: -box.midY).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
+      move = CGAffineTransform(translationX: -box.midX, y: -midY).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
     }
     return path.copy(using: &move) ?? path
   }
@@ -991,8 +991,17 @@ enum Paint {
     let path = outline(text, font: font)
     guard !path.isEmpty else { return path }
     let box = path.boundingBoxOfPath, k = inkScale(box.size, inside: inside)
-    var move = CGAffineTransform(translationX: -box.midX, y: -box.midY).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
+    var move = CGAffineTransform(translationX: -box.midX, y: -letterMidY(text, font: font, ink: box)).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
     return path.copy(using: &move) ?? path
+  }
+  /// Where `text`'s ink is centred up and down: the middle of its letters without their accents, so
+  /// a Ş's cedilla or an İ's dot hangs outside the centring like a descender instead of lifting or
+  /// dropping the word (PAYLAŞ sat high on SHARE). `ink` is the text's own ink box, set the same way.
+  static func letterMidY(_ text: String, font: UIFont, tracking: CGFloat = 0, ink: CGRect) -> CGFloat {
+    let letters = text.folding(options: .diacriticInsensitive, locale: nil).precomposedStringWithCanonicalMapping
+    guard letters != text, !letters.isEmpty else { return ink.midY }
+    let base = outline(letters, font: font, tracking: tracking)
+    return base.isEmpty ? ink.midY : base.boundingBoxOfPath.midY
   }
   /// The even scale (at most 1) that brings an ink box of `size` inside `inside` on both axes.
   static func inkScale(_ size: CGSize, inside: CGSize) -> CGFloat {

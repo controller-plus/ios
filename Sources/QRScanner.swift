@@ -56,7 +56,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     reportKey.isHidden = onReport == nil
     issue.isHidden = true
     desktopLine.style = LCDScreen.Style(back: Theme.lcd, ink: Theme.lcdText, glow: true)
-    desktopLine.text = DesktopLink.scannerLine.shownUppercased; desktopLine.textSize = 11; desktopLine.fitsText = true
+    desktopLine.text = DesktopLink.scannerLine.shownUppercased.keepingLastWordsTogether; desktopLine.textSize = 11; desktopLine.fitsText = true
     desktopLine.isAccessibilityElement = true; desktopLine.accessibilityLabel = DesktopLink.scannerLine
     for (key, id, label) in [(websiteKey, "scanner-website-app", tr("Website and app")), (shareKey, "scanner-share-link", tr("Share the app link"))] {
       key.title.font = Theme.pixel(10, bold: true); key.titleInset = 5; key.fitsTitleInk = true
@@ -95,69 +95,61 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     let session = camera
     queue.async { if !session.isRunning { session.startRunning() } }
   }
-  private var window: CGRect {
-    let b = view.bounds, safe = view.safeAreaInsets
-    let side = min(b.height - safe.top - safe.bottom - 170, b.width * 0.5, 320)
-    return CGRect(x: b.midX - side / 2, y: (b.height - side) / 2, width: side, height: side)
+  /// Where every part goes on this screen: the phone's layout, scaled up on a bigger screen.
+  private var layout: ScannerLayout {
+    let safe = view.safeAreaInsets
+    return ScannerLayout(size: view.bounds.size, safe: .init(top: safe.top, left: safe.left, bottom: safe.bottom, right: safe.right),
+                         desktop: showsDesktopApp, settingsShown: !settingsKey.isHidden)
+  }
+  /// The factor the parts are drawn at; they are built at 1, the phone's.
+  private var drawnScale: CGFloat = 1
+  /// A bigger screen draws every part `k` times larger: type, corners, key travel, lines and glow.
+  private func rescale(_ k: CGFloat) {
+    drawnScale = k
+    brackets.lineWidth = 5 * k; brackets.shadowRadius = 8 * k
+    screen.scale = k; issue.scale = k
+    desktopLine.scale = k; desktopLine.textSize = 11 * k
+    close.scale = k; close.travel = 3 * k
+    for key in [codeKey, settingsKey, reportKey] {
+      key.scale = k; key.travel = 3 * k; key.titleInset = 10 * k; key.title.font = Theme.pixel(15 * k, bold: true)
+    }
+    for key in [websiteKey, shareKey] {
+      key.scale = k; key.travel = 3 * k
+      key.title.font = Theme.pixel(10 * k, bold: true); key.titleInset = 5 * k; key.fitsTitleInk = true
+    }
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
-    let b = view.bounds, safe = view.safeAreaInsets, win = window
+    let b = view.bounds, l = layout, k = l.scale, win = l.window
+    if k != drawnScale { rescale(k) }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     preview?.frame = b
     shade.frame = b
     let hole = UIBezierPath(rect: b)
-    hole.append(UIBezierPath(roundedRect: win, cornerRadius: 26))
+    hole.append(UIBezierPath(roundedRect: win, cornerRadius: 26 * k))
     shade.path = hole.cgPath
     let corner = win.width * 0.18, path = UIBezierPath()
     for (p, dx, dy) in [(CGPoint(x: win.minX, y: win.minY), 1.0, 1.0), (CGPoint(x: win.maxX, y: win.minY), -1.0, 1.0),
                         (CGPoint(x: win.minX, y: win.maxY), 1.0, -1.0), (CGPoint(x: win.maxX, y: win.maxY), -1.0, -1.0)] {
       path.move(to: CGPoint(x: p.x, y: p.y + dy * corner))
-      path.addLine(to: CGPoint(x: p.x, y: p.y + dy * 12))
-      path.addQuadCurve(to: CGPoint(x: p.x + dx * 12, y: p.y), controlPoint: p)
+      path.addLine(to: CGPoint(x: p.x, y: p.y + dy * 12 * k))
+      path.addQuadCurve(to: CGPoint(x: p.x + dx * 12 * k, y: p.y), controlPoint: p)
       path.addLine(to: CGPoint(x: p.x + dx * corner, y: p.y))
     }
     brackets.bounds = win
     brackets.position = CGPoint(x: win.midX, y: win.midY)
     brackets.path = path.cgPath
-    sweep.frame = CGRect(x: win.minX + 14, y: win.minY + 10, width: win.width - 28, height: 3)
+    sweep.frame = CGRect(x: win.minX + 14 * k, y: win.minY + 10 * k, width: win.width - 28 * k, height: 3 * k)
     CATransaction.commit()
-    issue.frame = CGRect(x:b.midX-min(480,b.width-80)/2,y:win.midY-(settingsKey.isHidden ? 30 : 58),width:min(480,b.width-80),height:60)
-    let top = max(safe.top, 12) + 4
-    let screenWidth = min(480, b.width - safe.left - safe.right - 100)
-    screen.frame = CGRect(x: b.midX - screenWidth / 2 + 22, y: top, width: screenWidth, height: 58)
-    close.frame = CGRect(x: max(safe.left, 16) + 4, y: top - 4, width: 54, height: 46)
-    let bottom = b.height - max(safe.bottom,12) - 48
-    let keyWidth = min(300,(b.width-safe.left-safe.right-44)/2)
-    codeKey.frame = CGRect(x:b.midX-keyWidth-6,y:bottom,width:keyWidth,height:44)
-    reportKey.frame = CGRect(x:b.midX+6,y:bottom,width:keyWidth,height:44)
-    let settingsWidth = min(200,win.width-28)
-    settingsKey.frame = CGRect(x:win.midX-settingsWidth/2,y:win.midY+14,width:settingsWidth,height:44)
-    // Landscape: a module beside the camera window; upright: under it, above the bottom keys.
-    // The keys: WEBSITE / APP, with the smaller SHARE right beside it.
-    func keys(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat) {
-      let share = min(96,width*0.34)
-      websiteKey.frame = CGRect(x:x,y:y,width:width-share-8,height:48)
-      shareKey.frame = CGRect(x:x+width-share,y:y,width:share,height:48)
-    }
-    if b.width > b.height {
-      let left = win.maxX+24, width = min(300,b.width-max(safe.right,16)-16-left)
-      desktopLine.frame = CGRect(x:left,y:win.midY-62,width:width,height:68)
-      keys(left,win.midY+14,width)
-      // A camera notice keeps to the left of the module.
-      if showsDesktopApp {
-        let start = max(safe.left,16)+16
-        issue.frame = CGRect(x:start,y:issue.frame.minY,width:min(480,left-12-start),height:issue.frame.height)
-      }
-    } else {
-      let width = min(360,b.width-max(safe.left,16)-max(safe.right,16)), top = win.maxY+(bottom-win.maxY-130)/2
-      desktopLine.frame = CGRect(x:b.midX-width/2,y:top,width:width,height:68)
-      keys(b.midX-width/2,top+78,width)
-    }
-    animate()
+    // Landscape: the NO COMPUTER YET? module beside the camera window; upright: under it, above
+    // the bottom keys. Its keys: WEBSITE / APP, with the smaller SHARE right beside it.
+    issue.frame = l.issue; screen.frame = l.screen; close.frame = l.close
+    codeKey.frame = l.code; reportKey.frame = l.report; settingsKey.frame = l.settings
+    desktopLine.frame = l.desktopLine; websiteKey.frame = l.website; shareKey.frame = l.share
+    animate(win, k)
   }
-  private func animate() {
+  private func animate(_ win: CGRect, _ k: CGFloat) {
     brackets.removeAllAnimations()
     sweep.removeAllAnimations()
     guard !scanned, !UIAccessibility.isReduceMotionEnabled else { return }
@@ -169,10 +161,9 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     breathe.repeatCount = .infinity
     breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     brackets.add(breathe, forKey: "breathe")
-    let win = window
     let run = CABasicAnimation(keyPath: "position.y")
-    run.fromValue = win.minY + 12
-    run.toValue = win.maxY - 12
+    run.fromValue = win.minY + 12 * k
+    run.toValue = win.maxY - 12 * k
     run.duration = 1.8
     run.autoreverses = true
     run.repeatCount = .infinity
@@ -233,10 +224,10 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
       let session = camera
       queue.async { session.stopRunning() }
       Theme.success()
-      let url = URLComponents(string:code)
-      let fields = URLComponents(string:"?"+(url?.fragment ?? ""))?.queryItems ?? []
-      let name = fields.first { ["name","title"].contains($0.name) }?.value
-      screen.say(String((name ?? URL(string:pairing.origin)?.host ?? tr("CODE FOUND")).prefix(64)), seconds: .infinity)
+      // The game's or computer's own name, else the computer's address (from `local` on a /j
+      // link), by the name rule (L10n.Catalog.nameIsTheLanguages).
+      let found = (JoinLink.name(in: code, limit: 64) ?? URL(string:pairing.origin)?.host).map { String($0.prefix(64)) }
+      screen.say(found ?? tr("CODE FOUND"), seconds: .infinity, names: found.map { [$0] } ?? [])
       screen.flash()
       sweep.isHidden = true
       brackets.removeAllAnimations()

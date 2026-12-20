@@ -370,4 +370,22 @@ final class RemoteV4Tests: XCTestCase {
     try JSONSerialization.data(withJSONObject:manifest,options:[.prettyPrinted,.sortedKeys]).write(to:directory.appendingPathComponent("manifest.json"))
     XCTAssertEqual(manifest.count,96)
   }
+  @MainActor func testASwingOrFlickFlashIsOnScreenBeforeItFades() throws {
+    // A window in the app's scene: one without a scene is never drawn, so its layers have no presentation.
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene:scene); window.frame = CGRect(x:0,y:0,width:932,height:430)
+    defer { window.isHidden = true }
+    let remote = RemoteView(frame:window.bounds); window.addSubview(remote); window.isHidden = false
+    remote.layoutIfNeeded()
+    let flash = try XCTUnwrap(remote.motionGlass.subviews.compactMap { $0 as? UILabel }.first)
+    XCTAssertEqual(flash.layer.presentation()?.opacity ?? 0,0,accuracy:0.01)
+    remote.gesture(RemoteMotion.Event(name:"swing",payload:["power":0.4]))
+    XCTAssertEqual(flash.text,"SWING\n40%")
+    CATransaction.flush()
+    RunLoop.main.run(until:Date().addingTimeInterval(0.08))
+    // It holds for 0.2 s, then fades; the fade used to start from the hidden state.
+    XCTAssertGreaterThan(flash.layer.presentation()?.opacity ?? 0,0.9)
+    RunLoop.main.run(until:Date().addingTimeInterval(0.7))
+    XCTAssertLessThan(flash.layer.presentation()?.opacity ?? 1,0.05)
+  }
 }

@@ -173,9 +173,11 @@ final class FlightView: DrawnSurface, ControlSurface {
           ctx.setFillColor(theme.print.withAlphaComponent(k % 5 == 0 ? 0.9 : 0.5).cgColor)
           ctx.fill(CGRect(x: track.maxX + 34, y: y - 1, width: k % 5 == 0 ? 18 : 10, height: 2))
         }
-        Kit.word(ctx, tr("AB"), center: CGPoint(x: track.maxX + 80, y: track.minY + 12), size: 14, color: .hex("#ff7a1c"), light: false, tracking: 0.8, fit: 48)
-        Kit.word(ctx, tr("MIL"), center: CGPoint(x: track.maxX + 84, y: track.maxY - track.height * 0.8), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 0.8, fit: 56)
-        Kit.word(ctx, tr("IDLE"), center: CGPoint(x: track.maxX + 88, y: track.maxY), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 0.8, fit: 64)
+        // The detents are printed like a real throttle quadrant's, in English in every language (as on Android): IDLE, MIL and AB have no
+        // everyday translations, and one translated mark beside two English ones read as a mistake.
+        Kit.word(ctx, "AB", center: CGPoint(x: track.maxX + 80, y: track.minY + 12), size: 14, color: .hex("#ff7a1c"), light: false, tracking: 0.8, fit: 48)
+        Kit.word(ctx, "MIL", center: CGPoint(x: track.maxX + 84, y: track.maxY - track.height * 0.8), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 0.8, fit: 56)
+        Kit.word(ctx, "IDLE", center: CGPoint(x: track.maxX + 88, y: track.maxY), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 0.8, fit: 64)
         Kit.word(ctx, tr("THROTTLE"), center: CGPoint(x: track.midX, y: track.maxY + 38), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 1.2, fit: 150)
       } else {
         // A guard collar around FIRE and a dish under B X Y.
@@ -533,7 +535,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     applyAttitude()
     let q = { (v: Double) in (v * 20).rounded() / 20 }
     screen.gauges = [LCDScreen.Gauge(label: tr("ROLL"), value: q(roll), signed: true), LCDScreen.Gauge(label: tr("PTCH"), value: q(-pitch), signed: true), LCDScreen.Gauge(label: tr("THR"), value: q(throttle))]
-    screen.gaugeTag = throttle >= 0.9 ? tr("AB") : (MotionSettings.tiltFlight && held == nil ? tr("TILT") : tr("DRAG"))
+    screen.gaugeTag = throttle >= 0.9 ? "AB" : (MotionSettings.tiltFlight && held == nil ? tr("TILT") : tr("DRAG"))
     lamps.setNeedsDisplay()
     emit()
   }

@@ -173,8 +173,12 @@ final class ControllerPad: UIView {
   private var languagePart: PartLayer?, languageDown = false
   private var websitePart: PartLayer?, sharePart: PartLayer?, websiteDown = false, shareDown = false
   var player = "PLAYER" { didSet { screen.player = player; mirror?.screen.player = player } }
+  /// `player` is a name from elsewhere (the game's label for this player): capitals by the name rule.
+  var playerIsName = false { didSet { screen.playerIsName = playerIsName; mirror?.screen.playerIsName = playerIsName } }
   var connectionText = "Not connected · —" { didSet { screen.connection = connectionText; mirror?.screen.connection = connectionText } }
   var hint = "READY" { didSet { screen.hint = hint; mirror?.screen.hint = hint } }
+  /// The hint came from the computer or game (its own words, English capitals).
+  var hintFromGame = false { didSet { screen.hintFromGame = hintFromGame; mirror?.screen.hintFromGame = hintFromGame } }
   var linkStatus = ControllerLinkStatus() {
     didSet {
       guard oldValue != linkStatus else { return }
@@ -201,8 +205,10 @@ final class ControllerPad: UIView {
       m.attract = attract
       m.linkStatus = linkStatus
       m.screen.player = player
+      m.screen.playerIsName = playerIsName
       m.screen.connection = connectionText
       m.screen.hint = hint
+      m.screen.hintFromGame = hintFromGame
       m.screen.notice = screen.notice
     }
   }

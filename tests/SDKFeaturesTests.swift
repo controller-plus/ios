@@ -246,4 +246,15 @@ final class SDKFeaturesTests: XCTestCase {
     XCTAssertFalse(elements.contains { $0.accessibilityIdentifier == "menu.select" || $0.accessibilityIdentifier == "stick.right" })
     XCTAssertTrue(elements.first { $0.accessibilityIdentifier == "dpad.right" }?.accessibilityLabel?.contains("Move around the arena") == true)
   }
+
+  /// Ink Heist's drawing screen: a strip LCD with a timer and a meter in its side column. The meter's label and cells sit
+  /// under the timer's bar (gy + gh / 2) and stay on the glass, at every strip height up to the large LCD.
+  func testStripLCDMeterRowSitsUnderTheTimerBar() {
+    for gh in stride(from: CGFloat(40), through: 170, by: 2) {
+      let gy: CGFloat = 22, pad = max(8, gh * 0.12), small = min(12, gh * 0.15), barBottom = gy + gh * 0.5 + max(3, min(6, gh * 0.06))
+      let base = SurfacePaint.meterBaseline(gy: gy, gh: gh, pad: pad, stacked: false, side: 180, timer: true, statsTop: 0, timerBlock: 0, small: small)
+      XCTAssertGreaterThanOrEqual(base - small * 0.9, barBottom, "glass \(gh): the meter row stays under the timer's bar")
+      XCTAssertLessThanOrEqual(base, gy + gh, "glass \(gh): the meter row stays on the glass")
+    }
+  }
 }

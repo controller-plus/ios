@@ -41,17 +41,52 @@ import UIKit
     window.rootViewController = controller
     window.makeKeyAndVisible()
     self.window = window
-    if let url = options.userActivities.first?.webpageURL { controller.join(url.absoluteString) }
+    // Opened by a link while the app was not running.
+    if !open(options.userActivities), let url = options.urlContexts.first?.url,
+      let link = JoinLink.invitation(url.absoluteString), let incoming = URL(string: link) {
+      controller.openLink(incoming)
+    }
+    #if DEBUG
+    openLinkForUITests()
+    #endif
   }
   func sceneWillEnterForeground(_ scene: UIScene) { RelayDirectory.shared.refreshIfStale() }
-  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-    if let url = userActivity.webpageURL {
-      (window?.rootViewController as? GameViewController)?.join(url.absoluteString)
-    }
+  /// Opened by a link while the app was running or in the background.
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) { open([userActivity]) }
+  /// A link the phone hands to the app. The camera scanned a computer or game code,
+  /// or someone tapped a shared link. It joins exactly as a code scanned in the app does.
+  /// Anything else the system hands over is ignored.
+  @discardableResult func open(_ activities: Set<NSUserActivity>) -> Bool {
+    guard let url = activities.first(where: { $0.activityType == NSUserActivityTypeBrowsingWeb && $0.webpageURL != nil })?.webpageURL,
+      let controller = window?.rootViewController as? GameViewController
+    else { return false }
+    guard let link = JoinLink.invitation(url.absoluteString), let incoming = URL(string: link) else { return false }
+    controller.openLink(incoming)
+    return true
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
-    if let url = contexts.first?.url {
-      (window?.rootViewController as? GameViewController)?.join(url.absoluteString)
+    if let url = contexts.first?.url, let link = JoinLink.invitation(url.absoluteString), let incoming = URL(string: link) {
+      (window?.rootViewController as? GameViewController)?.openLink(incoming)
     }
   }
+  #if DEBUG
+  /// UI tests: --open-link <url> hands the link over the way the system hands over a universal
+  /// link: at launch, or with --open-link-delay <seconds> while the app is open.
+  private func openLinkForUITests() {
+    let args = ProcessInfo.processInfo.arguments
+    guard let i = args.firstIndex(of: "--open-link"), args.indices.contains(i + 1), let url = URL(string: args[i + 1]),
+      ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    else { return }
+    let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    activity.webpageURL = url
+    guard let d = args.firstIndex(of: "--open-link-delay"), args.indices.contains(d + 1), let seconds = Double(args[d + 1]) else {
+      open([activity])
+      return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      guard let self, let scene = window?.windowScene else { return }
+      self.scene(scene, continue: activity)
+    }
+  }
+  #endif
 }

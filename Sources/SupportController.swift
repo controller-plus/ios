@@ -89,12 +89,33 @@ import UniformTypeIdentifiers
     } else if page == .details {
       document.code = (notice ?? report.issue)?.code
       document.heading = notice == nil ? tr("CONNECTION") : tr("UPDATE")
-      // The labels in the app's language; the values and steps are diagnostics, kept in English.
-      document.text = ((notice ?? report.issue)?.shownDiagnosticExplanation ?? tr("No current error.")) + "\n\n\(report.target)\n" + tr("Route: {0}", report.route) + "\n" + tr("Player: {0}", report.player) + "\n" + tr("Network: {0}", report.network) + "\n\n" + tr("LAST {0} STEPS", report.journal.steps.count) + "\n" + tr("Local time. Kept until the app closes.") + "\n\n" + (report.journal.text.isEmpty ? tr("No steps yet.") : report.journal.text)
-      if let notice { document.text = notice.shownExplanation }
+      // The labels in the app's language; the values and steps are diagnostics, kept in English
+      // (and in English letter forms: no Turkish İ in them).
+      func labelled(_ template: String, _ value: String) -> [(text: String, own: Bool)] {
+        let line = tr(template, value)
+        guard !value.isEmpty, let at = line.range(of: value, options: .backwards) else { return [(line, true)] }
+        return [(String(line[..<at.lowerBound]), true), (value, false), (String(line[at.upperBound...]), true)]
+      }
+      let issue = notice ?? report.issue
+      // A computer's or game's name in them is marked by the name rule (the language's letter
+      // forms only for a name with a letter English lacks).
+      let names = ComputerStore.all().map(\.name) + [report.target]
+      var parts: [L10n.Part] = L10n.parts(issue?.shownDiagnosticExplanation ?? tr("No current error."), own: issue?.fromHost != true, names: issue?.names ?? [])
+      parts += [("\n\n", true)] + L10n.parts(report.target, own: false, names: [report.target]) + [("\n", true)]
+      parts += labelled("Route: {0}", report.route) + [("\n", true)] + labelled("Player: {0}", report.player) + [("\n", true)] + labelled("Network: {0}", report.network)
+      parts += [("\n\n" + tr("LAST {0} STEPS", report.journal.steps.count) + "\n" + tr("Local time. Kept until the app closes.") + "\n\n", true)]
+      parts += report.journal.text.isEmpty ? [(tr("No steps yet."), true)] : L10n.parts(report.journal.text, own: false, names: names)
+      document.show(parts)
+      if let notice { document.show(L10n.parts(notice.shownExplanation, own: !notice.fromHost, names: notice.names)) }
     } else {
       document.heading = tr("REPORT · PHOTO OFF")
-      document.text = report.body
+      // The questions are the app's words; the diagnostics under the marker stay English.
+      let body = report.body
+      if let marker = body.range(of: ProblemReport.detailsMarker) {
+        // The details stay English, with a computer's or game's name in them by the name rule.
+        let names = ComputerStore.all().map(\.name) + [report.target]
+        document.show([(String(body[..<marker.lowerBound]), true)] + L10n.parts(String(body[marker.lowerBound...]), own: false, names: names))
+      } else { document.text = body }
       // Without a mail account the page still names the address: COPY, then paste it there.
       header.text = SupportEmail.canSendMail() ? tr("To: {0}", ProblemReport.recipient) : tr("Paste into an email to {0}.", ProblemReport.recipient)
     }
@@ -214,10 +235,18 @@ import UniformTypeIdentifiers
     if range.length > 0 || prefix != typingState.value { typingState = KeyboardState(text:prefix,shift:typingState.shift) }
     if key.kind == "enter" { typingState.commit(); typingState.text += "\n" }
     else { typingState = SurfaceKeyboard.shared.apply(typingState,key,maxLength:20000) }
+    // Only what the key changed is replaced (a selection always is), so the text around it keeps
+    // its letter forms (the report's English details and the names in them); what was typed is in
+    // the app's language.
+    let typed = typingState.value as NSString
+    let kept = SurfaceKeyboard.keptPrefix(prefix, typingState.value)
+    let start = editor.position(from:editor.beginningOfDocument,offset:kept)!
     let end = editor.position(from:editor.beginningOfDocument,offset:NSMaxRange(range))!
-    let replace = editor.textRange(from:editor.beginningOfDocument,to:end)!
-    editor.replace(replace,withText:typingState.value)
-    editor.selectedRange = NSRange(location:(typingState.value as NSString).length,length:0)
+    editor.replace(editor.textRange(from:start,to:end)!,withText:typed.substring(from:kept))
+    if L10n.dotsSmallI, L10n.pixelFaceFits, typed.length > kept {
+      editor.textStorage.addAttribute(L10n.languageKey,value:L10n.tag,range:NSRange(location:kept,length:typed.length-kept))
+    }
+    editor.selectedRange = NSRange(location:typed.length,length:0)
     editor.scrollRangeToVisible(editor.selectedRange)
     keyboard.shift = typingState.shift; document.updatePosition()
   }
@@ -400,7 +429,9 @@ final class ReportKeyboard: UIView {
   var onKey: ((BoardKey) -> Void)?
   var identifierPrefix = "report-key-" { didSet { rebuild() } }
   var shift = false { didSet { if shift != oldValue { rebuild() } } }
-  private var page = "letters", language = SurfaceKeyboard.shared.layoutFor(Locale.preferredLanguages.first)
+  private var page = "letters"
+  /// The layout shown: the phone's first language's, until the language key changes it.
+  var language = SurfaceKeyboard.shared.layoutFor(Locale.preferredLanguages.first) { didSet { if language != oldValue { rebuild() } } }
   private var keys: [(BoardKey,KeyButton)] = []
   private var node: SurfaceNode { var n = SurfaceNode(type:"keyboard"); n.charset = "text"; return n }
   override init(frame: CGRect) { super.init(frame:frame); rebuild() }
@@ -412,6 +443,10 @@ final class ReportKeyboard: UIView {
       let title = ["space":tr("SPACE"),"enter":tr("RETURN"),"page":page == "letters" ? "?123" : "ABC","language":language.uppercased(),"delete":"⌫","shift":"⇧"][k.kind] ?? k.text
       let b = KeyButton(title,style:k.kind == "enter" ? .magenta : .dark) { [weak self] in self?.press(k) }
       b.title.font = Theme.pixel(11); b.titleInset = 2
+      // A layout's letters in that layout's language: the Turkish layout's i keeps its dot (the
+      // pixel face's Turkish form) beside its ı, and the English layout's i never takes one on a
+      // Turkish phone. The keyboard's own words (SPACE, RETURN) keep the app's language.
+      if k.kind == "char" { Self.markLetters(b.title,language:language) }
       b.accessibilityIdentifier = identifierPrefix+k.id
       addSubview(b); keys.append((k,b))
       if !k.alt.isEmpty {
@@ -419,6 +454,14 @@ final class ReportKeyboard: UIView {
       }
     }
     setNeedsLayout()
+  }
+  /// Marks a letter key's printed letters with the layout's language, for the font's own letter
+  /// forms ('locl'): the Turkish layout's i is drawn dotted in the pixel face. The key's font,
+  /// ink and alignment stay as they were.
+  static func markLetters(_ label: UILabel, language: String) {
+    let font = label.font, ink = label.textColor, alignment = label.textAlignment
+    label.attributedText = NSAttributedString(string:label.text ?? "",attributes:[L10n.languageKey:language])
+    label.font = font; label.textColor = ink; label.textAlignment = alignment
   }
   @objc private func alternate(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began, let key = keys.first(where: { $0.1 === gesture.view })?.0, let alternate = key.alt.first else { return }
@@ -429,7 +472,7 @@ final class ReportKeyboard: UIView {
     if key.kind == "page" { page = page == "letters" ? "symbols" : "letters"; rebuild() }
     else if key.kind == "language" {
       let languages = SurfaceKeyboard.shared.languages(node,player:Locale.preferredLanguages.first ?? "en")
-      language = languages[((languages.firstIndex(of:language) ?? 0)+1)%languages.count]; rebuild()
+      language = languages[((languages.firstIndex(of:language) ?? 0)+1)%languages.count]
     } else { onKey?(key) }
   }
   override func layoutSubviews() {

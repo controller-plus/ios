@@ -154,6 +154,37 @@ final class KeyboardTests: XCTestCase {
     XCTAssertEqual(keyboard.apply(active,BoardKey(kind:"char",text:cp(0x314f)),maxLength:1),active)
     for kind in ["enter","page","language"] { let committed = keyboard.apply(active,BoardKey(kind:kind)); XCTAssertNil(committed.hangul); XCTAssertEqual(committed.text,cp(0xb2ed)) }
   }
+  func testAnEditorReplacesOnlyWhatAKeyChanged() {
+    // The report and name editors replace only what a key changed, so the text around it keeps its
+    // letter forms (English details, a name in them), and never half a character.
+    XCTAssertEqual(SurfaceKeyboard.keptPrefix("Hello","Hellos"),5)
+    XCTAssertEqual(SurfaceKeyboard.keptPrefix("Hello","Hell"),4)
+    XCTAssertEqual(SurfaceKeyboard.keptPrefix("ab"+cp(0x1f600),"ab"+cp(0x1f609)),2)
+    XCTAssertEqual(SurfaceKeyboard.keptPrefix("x"+cp(0x1f600),"x"+cp(0x1f600)+"y"),3)
+    XCTAssertEqual(SurfaceKeyboard.keptPrefix("","a"),0)
+    // A Hangul block a key changes is replaced whole.
+    XCTAssertEqual(SurfaceKeyboard.keptPrefix("a"+type(cp(0x3137,0x314f,0x3139)).value,"a"+type(cp(0x3137,0x314f,0x3139,0x3131)).value),1)
+  }
+  @MainActor func testEachLayoutPrintsItsLettersInItsLanguage() throws {
+    // A layout's letters take that layout's letter forms: the Turkish layout's i is dotted beside
+    // its ı in the pixel face, and the English layout's i never is, whatever the phone's language.
+    let board = ReportKeyboard(frame:CGRect(x:0,y:0,width:400,height:200))
+    func key(_ title: String) throws -> KeyButton { try XCTUnwrap(board.subviews.compactMap { $0 as? KeyButton }.first { $0.title.text == title }, title) }
+    func language(_ letter: String) throws -> String? { try key(letter).title.attributedText?.attribute(L10n.languageKey,at:0,effectiveRange:nil) as? String }
+    board.language = "en"; XCTAssertEqual(try language("i"),"en")
+    let ink = try key("i").title.textColor
+    board.language = "tr"; XCTAssertEqual(try language("i"),"tr"); XCTAssertEqual(try language(cp(0x131)),"tr")
+    // The key keeps its type, ink and centring.
+    XCTAssertEqual(try key("i").title.textAlignment,.center); XCTAssertEqual(try key("i").title.textColor,ink)
+    XCTAssertEqual(try key("i").title.font,Theme.pixel(11))
+    // The keyboard's own words keep the app's language.
+    XCTAssertNil(try key(tr("SPACE")).title.attributedText?.attribute(L10n.languageKey,at:0,effectiveRange:nil))
+    // A game's keyboard prints a layout's letters in that layout's capitals: İ and I, never two I keys.
+    XCTAssertEqual(GameSurfaceView.printedLetters(BoardKey(kind:"char",text:"i"),"i",language:"tr"),cp(0x130))
+    XCTAssertEqual(GameSurfaceView.printedLetters(BoardKey(kind:"char",text:cp(0x131)),cp(0x131),language:"tr"),"I")
+    XCTAssertEqual(GameSurfaceView.printedLetters(BoardKey(kind:"char",text:"i"),"i",language:"en"),"I")
+    XCTAssertEqual(GameSurfaceView.printedLetters(BoardKey(kind:"enter"),"SEND",language:"tr"),"SEND")
+  }
   func testShiftTurkishAndKana() {
     var state = keyboard.apply(KeyboardState(),BoardKey(kind:"shift"))
     state = keyboard.apply(state,BoardKey(kind:"char",text:"i",alt:[cp(0x130)])); XCTAssertEqual(state.value,cp(0x130)); XCTAssertFalse(state.shift)

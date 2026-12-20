@@ -9,9 +9,24 @@ final class InsetLCD: UIView {
   var code: String? { didSet { codeLabel.text = code; setNeedsLayout() } }
   var text: String {
     get { editor.text ?? "" }
-    set { guard editor.text != newValue else { return }; editor.text = newValue; editor.contentOffset = .zero; setNeedsLayout() }
+    set { show(newValue) }
+  }
+  private var shownParts: [String] = []
+  /// The app's own words, then English as written (a support log, report diagnostics): only the
+  /// app's words take the language's letter forms, so a Turkish page dots its i and the log does not.
+  func show(_ own: String, english: String = "") { show([(own, true), (english, false)]) }
+  func show(_ parts: [(text: String, own: Bool)]) {
+    let whole = parts.map(\.text).joined(), kinds = parts.map { ($0.own ? "+" : "-") + String($0.text.utf16.count) }
+    guard editor.text != whole || shownParts != kinds else { return }
+    shownParts = kinds
+    editor.attributedText = L10n.pixelPage(parts, attributes: [.font: Theme.pixel(textSize), .foregroundColor: style.ink])
+    if L10n.dotsSmallI { editor.typingAttributes[L10n.languageKey] = L10n.tag }
+    editor.contentOffset = .zero; setNeedsLayout()
   }
   var textSize: CGFloat = 12 { didSet { updateStyle() } }
+  /// Drawn larger on a bigger screen (the scanner on a tablet): its rim, glass, margins, small type
+  /// and scan lines grow by this factor with its frame. The owner scales `textSize` to match. 1 on phones.
+  var scale: CGFloat = 1 { didSet { guard oldValue != scale else { return }; applyScale(); updateStyle() } }
   var fitsText = false
   var showsPosition = false { didSet { setNeedsLayout() } }
   var style = LCDScreen.Style(back: .hex("#a9b88d"), ink: .hex("#1f3020"), glow: false) { didSet { updateStyle() } }
@@ -44,6 +59,14 @@ final class InsetLCD: UIView {
     updateStyle()
   }
   required init?(coder: NSCoder) { fatalError() }
+  private func applyScale() {
+    let s = scale
+    layer.cornerRadius = 17 * s; rim.cornerRadius = 17 * s
+    layer.shadowRadius = 4 * s; layer.shadowOffset = CGSize(width: 0, height: 3 * s)
+    glass.layer.cornerRadius = 9 * s; scanlines.lineWidth = s
+    headingLabel.font = Theme.pixel(10 * s, bold: true); codeLabel.font = Theme.pixel(9 * s, bold: true); positionLabel.font = Theme.pixel(8 * s)
+    codeLabel.layer.cornerRadius = 2 * s
+  }
   private func updateStyle() {
     glass.backgroundColor = style.back
     headingLabel.textColor = style.ink; positionLabel.textColor = style.ink.withAlphaComponent(0.7)
@@ -56,22 +79,23 @@ final class InsetLCD: UIView {
     super.layoutSubviews()
     CATransaction.begin(); CATransaction.setDisableActions(true)
     rim.frame = bounds
-    glass.frame = bounds.insetBy(dx: 7,dy: 7)
-    let pad: CGFloat = 9, head: CGFloat = heading.isEmpty && code == nil ? 0 : 18
-    let badgeWidth = code.map { ceil(($0 as NSString).size(withAttributes:[.font:Theme.pixel(9,bold:true)]).width)+8 } ?? 0
+    let s = scale
+    glass.frame = bounds.insetBy(dx: 7 * s,dy: 7 * s)
+    let pad: CGFloat = 9 * s, head: CGFloat = heading.isEmpty && code == nil ? 0 : 18 * s
+    let badgeWidth = code.map { ceil(($0 as NSString).size(withAttributes:[.font:Theme.pixel(9 * s,bold:true)]).width)+8 * s } ?? 0
     codeLabel.isHidden = code == nil
-    codeLabel.frame = CGRect(x:pad,y:8,width:badgeWidth,height:14)
-    let titleX = pad+(code == nil ? 0 : badgeWidth+7)
-    headingLabel.frame = CGRect(x:titleX,y:6,width:glass.bounds.width-titleX-pad,height:head)
+    codeLabel.frame = CGRect(x:pad,y:8 * s,width:badgeWidth,height:14 * s)
+    let titleX = pad+(code == nil ? 0 : badgeWidth+7 * s)
+    headingLabel.frame = CGRect(x:titleX,y:6 * s,width:glass.bounds.width-titleX-pad,height:head)
     positionLabel.isHidden = !showsPosition
-    positionLabel.frame = CGRect(x:pad,y:glass.bounds.height-16,width:glass.bounds.width-pad*2,height:12)
-    editor.frame = CGRect(x:pad,y:6+head,width:max(1,glass.bounds.width-pad*2),height:max(1,glass.bounds.height-12-head-(showsPosition ? 16 : 0)))
+    positionLabel.frame = CGRect(x:pad,y:glass.bounds.height-16 * s,width:glass.bounds.width-pad*2,height:12 * s)
+    editor.frame = CGRect(x:pad,y:6 * s+head,width:max(1,glass.bounds.width-pad*2),height:max(1,glass.bounds.height-12 * s-head-(showsPosition ? 16 * s : 0)))
     if fitsText {
       var size = textSize
-      while size > 8 {
+      while size > 8 * s {
         editor.font = Theme.pixel(size)
         let box = (text as NSString).boundingRect(with:CGSize(width:editor.bounds.width,height:.greatestFiniteMagnitude),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:Theme.pixel(size)],context:nil)
-        if box.height <= editor.bounds.height { break }; size -= 0.5
+        if box.height <= editor.bounds.height { break }; size -= 0.5 * s
       }
       editor.font = Theme.pixel(size)
     }
@@ -79,7 +103,7 @@ final class InsetLCD: UIView {
     editor.layoutManager.ensureLayout(for:editor.textContainer)
     editor.contentSize = CGSize(width:editor.bounds.width,height:ceil(editor.sizeThatFits(CGSize(width:editor.bounds.width,height:.greatestFiniteMagnitude)).height))
     let path = UIBezierPath()
-    for y in stride(from:CGFloat(0),to:glass.bounds.height,by:3) {
+    for y in stride(from:CGFloat(0),to:glass.bounds.height,by:3 * s) {
       path.move(to:CGPoint(x:0,y:y)); path.addLine(to:CGPoint(x:glass.bounds.width,y:y))
     }
     scanlines.frame = glass.bounds; scanlines.path = path.cgPath

@@ -295,13 +295,34 @@ final class ControllerLookPolishTests: XCTestCase {
     done.sendActions(for:.touchUpInside); panel.paste(itemProviders:[NSItemProvider(object:"LATE" as NSString)])
     try? await Task.sleep(for:.milliseconds(30)); XCTAssertEqual(editor.text,"before PASTED after")
   }
+  @MainActor func testAReportKeyReplacesOnlyWhatItChanged() throws {
+    // A key changes only what it types, so the rest of the report keeps its marks (the English
+    // letter forms of a name or the details); the editor once rewrote all text before the cursor.
+    let panel = SupportController(page:.report,report:ProblemReport(app:"Controller+",version:"1",build:"1",os:"iOS",device:"Phone",network:"Wi-Fi",target:"Computer",hostVersion:"1",route:"Direct",player:"1",mode:"Remote",issue:nil,journal:ConnectionJournal())); panel.loadViewIfNeeded()
+    let edit = try XCTUnwrap(descendants(panel.view).compactMap { $0 as? KeyButton }.first { $0.accessibilityIdentifier == "report-edit" })
+    edit.sendActions(for:.touchUpInside)
+    let editor = try XCTUnwrap(descendants(panel.view).compactMap { $0 as? LCDDocument }.first { $0.accessibilityIdentifier == "report-body" })
+    let keys = try XCTUnwrap(descendants(panel.view).compactMap { $0 as? ReportKeyboard }.first)
+    editor.text = "Mini PC said hi"
+    let marked = NSMutableAttributedString(attributedString:editor.attributedText)
+    marked.addAttribute(.underlineStyle,value:NSUnderlineStyle.single.rawValue,range:NSRange(location:0,length:7))
+    editor.attributedText = marked
+    func underlined(_ at: Int) -> Bool { (editor.attributedText.attribute(.underlineStyle,at:at,effectiveRange:nil) as? Int ?? 0) != 0 }
+    editor.selectedRange = NSRange(location:15,length:0); keys.onKey?(BoardKey(kind:"char",text:"s"))
+    XCTAssertEqual(editor.text,"Mini PC said his"); XCTAssertTrue(underlined(0)); XCTAssertTrue(underlined(6)); XCTAssertFalse(underlined(15))
+    keys.onKey?(BoardKey(kind:"delete"))
+    XCTAssertEqual(editor.text,"Mini PC said hi"); XCTAssertTrue(underlined(0)); XCTAssertTrue(underlined(6))
+    // A selection is replaced whole.
+    editor.selectedRange = NSRange(location:13,length:2); keys.onKey?(BoardKey(kind:"char",text:"o"))
+    XCTAssertEqual(editor.text,"Mini PC said o"); XCTAssertTrue(underlined(0)); XCTAssertTrue(underlined(6))
+  }
   @MainActor func testTransientNoticeWaitsUntilEveryPageHasBeenShown() async throws {
     let saved = ControllerMode.saved; ControllerMode.saved = .remote
     let controller = GameViewController(), window = UIWindow(frame:CGRect(x:0,y:0,width:402,height:874))
     window.rootViewController = controller; window.makeKeyAndVisible()
     defer { window.isHidden = true; window.rootViewController = nil; controller.session.close(); ControllerMode.saved = saved }
     let text = String(repeating:"Keep this phone connected while the next player chooses. ",count:8)
-    controller.session.onNotice?(text); controller.view.layoutIfNeeded()
+    controller.session.onNotice?(text, []); controller.view.layoutIfNeeded()
     let reader = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? LCDNoticeView }.first { $0.notice?.text == text && !$0.isHidden })
     reader.layoutIfNeeded(); XCTAssertGreaterThan(reader.pages.count,2)
     try await Task.sleep(for:.milliseconds(3650))
@@ -338,6 +359,35 @@ final class ControllerLookPolishTests: XCTestCase {
       XCTAssertFalse((reader.body.text ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
       XCTAssertLessThanOrEqual(reader.body.sizeThatFits(reader.body.bounds.size).height,reader.body.bounds.height+0.5)
       reader.advance(); reader.layoutIfNeeded()
+    }
+  }
+  @MainActor func testALongerTranslationTurnsThePageAtALineEndAndNeverLeavesAWordAlone() {
+    // G2 in Turkish, on the LCDs of the flight stick, the wheel and the gamepad: it used to put
+    // its last word, BAS., on a page of its own.
+    let text = "Oyun yan\u{131}t vermiyor.\nGeri d\u{F6}nmesi bekleniyor.\nOdadan \u{E7}\u{131}kmak i\u{E7}in BA\u{11E}LANTIYI KES\u{2019}e bas."
+    for size in [CGSize(width:240,height:60),CGSize(width:247,height:63),CGSize(width:230,height:70),CGSize(width:205,height:120)] {
+      let view = LCDNoticeView(frame:CGRect(origin:.zero,size:size)); view.notice = LCDNotice(text:text,code:"G2"); view.layoutIfNeeded()
+      XCTAssertEqual(view.pages.joined(),view.notice?.shownText,"\(size)")
+      for page in view.pages {
+        XCTAssertGreaterThan(page.split(whereSeparator:\.isWhitespace).count,1,"\(size): \(view.pages)")
+      }
+      if view.pages.count > 1 { XCTAssertTrue(view.pages[0].hasSuffix("\n"),"\(size): \(view.pages)") }
+    }
+  }
+  @MainActor func testTheScannersBoxNeverEndsWithAWordAlone() {
+    // The scanner's NO COMPUTER YET? box, at the widths it takes beside or under the camera window:
+    // its last line used to be LINUX. alone.
+    let line = "No computer yet? Get the free app for Mac, Windows and Linux.".uppercased().keepingLastWordsTogether
+    for width in [300, 286, 272, 260, 240, 360] as [CGFloat] {
+      let lcd = InsetLCD(frame:CGRect(x:0,y:0,width:width,height:68))
+      lcd.text = line; lcd.textSize = 11; lcd.fitsText = true; lcd.layoutIfNeeded()
+      let layout = lcd.editor.layoutManager, text = lcd.editor.text as NSString
+      var lines: [String] = []
+      layout.enumerateLineFragments(forGlyphRange:layout.glyphRange(for:lcd.editor.textContainer)) { _, _, _, glyphs, _ in
+        lines.append(text.substring(with:layout.characterRange(forGlyphRange:glyphs,actualGlyphRange:nil)))
+      }
+      XCTAssertGreaterThan(lines.count,1,"\(width)")
+      XCTAssertGreaterThan(lines.last?.split(whereSeparator:\.isWhitespace).count ?? 0,1,"\(width): \(lines)")
     }
   }
 }

@@ -168,7 +168,7 @@ import UIKit
       pad.connectionText = text + (session.issue.map { " · " + $0.code } ?? "")
       status.text = session.issue?.shownSummary ?? text
     }
-    session.onStatus = { [weak self] text, english in self?.status.text = text; if self?.bay.active == true, self?.settingsMenu == nil { self?.bay.say(text) }; if english.contains("Reconnecting") || english.contains("L3") { self?.feedbackPlayer.stop() } }
+    session.onStatus = { [weak self] text, english in self?.status.text = text; if self?.bay.active == true, self?.settingsMenu == nil { self?.bay.say(text, names: self?.session.issue.flatMap { $0.shownSummary == text ? $0.names : nil } ?? []) }; if english.contains("Reconnecting") || english.contains("L3") { self?.feedbackPlayer.stop() } }
     feedbackPlayer.result = { [weak self] result in self?.session.event("feedback-result", result) }
     session.onLinkStatus = { [weak self] status in
       guard let self else { return }
@@ -196,12 +196,12 @@ import UIKit
     }
     session.onPlayer = { [weak self] id in
       guard let self else { return }
-      pad.player = GamepadInstruments.playerLabel(in: latestView) ?? Self.playerName(id)
+      showPlayer(GamepadInstruments.playerLabel(in: latestView), Self.playerName(id))
       updateRemoteTitle()
     }
     session.onFrame = { [weak self] type, frame in self?.frame(type, frame) }
     session.onWelcomeBack = { [weak self] in self?.showWelcomeBack($0) }
-    session.onNotice = { [weak self] in self?.showNotice($0) }
+    session.onNotice = { [weak self] text, names in self?.showNotice(text, names: names) }
     session.onHostPresence = { [weak self] present in
       guard let self else { return }
       pad.disconnects = present == false
@@ -309,13 +309,13 @@ import UIKit
     case "scanner": scan()
     case "options": options()
     case "code": bay.setMode(.code)
-    case "waiting": currentKind = "waiting"; pad.attract = true; showController(bay: .waiting("Bumper Circuit"))
-    case "gamepad": pad.player = "PLAYER 1"; pad.connectionText = "SAME WI-FI · 3 MS"; showPad()
+    case "waiting": currentKind = "waiting"; pad.attract = true; showController(bay: .waiting("Bumper Circuit", isName: true))
+    case "gamepad": showPlayer(nil, "PLAYER 1"); pad.connectionText = "SAME WI-FI · 3 MS"; showPad()
     case "computers": showComputers()
     case "pro": showPro()
     case "reconnect": if let last = ComputerStore.all().first { connect(last) }
     case "guide": showGuide()
-    case "pad": ControllerMode.saved = .gamepad; pad.player = "PLAYER 1"; pad.connectionText = "SAME WI-FI · 3 MS"; showPad()
+    case "pad": ControllerMode.saved = .gamepad; showPlayer(nil, "PLAYER 1"); pad.connectionText = "SAME WI-FI · 3 MS"; showPad()
     case "wheel": ControllerMode.saved = .wheel; showPad()
     case "flight": ControllerMode.saved = .flight; showPad()
     #if DEBUG
@@ -356,13 +356,13 @@ import UIKit
       let sample = args[i + 1]
       let state: ControllerLinkStatus.State = sample == "off" ? .off : sample == "connecting" ? .connecting : sample == "lost" ? .lost : sample == "slow" ? .slow : .connected
       let ms: Double? = ["fast": 6, "70ms": 70, "mobile": 140, "mobile-fast": 30, "slow": 300][sample]
-      pad.player = "KAAN"
+      showPlayer(nil, "KAAN")
       pad.hint = ""
       pad.connectionText = ["off": "NOT CONNECTED", "connecting": "CONNECTING…", "lost": "CONNECTED ELSEWHERE", "slow": "CONNECTION SLOW", "70ms": "DIRECT · 70 MS", "mobile": "VIA SERVER · 140 MS", "mobile-fast": "SAME WI-FI · 30 MS"][sample] ?? "SAME WI-FI · 6 MS"
       pad.linkStatus = ControllerLinkStatus(state: state, roundTrip: ms, cellular: sample.hasPrefix("mobile"))
     }
     if args.contains("--worst-lcd") {
-      pad.player = String(repeating:"W",count:24)
+      showPlayer(nil, String(repeating:"W",count:24))
       pad.connectionText = "Developer server · Mobile data · 9999 ms"
       pad.hint = "A long game name and network name remain complete"
       pad.instruments = GamepadInstruments(["kind":"gamepad","instruments":["lcd":[String(repeating:"W",count:20),"LONG GAME NAME 12345","SCORE 9999 LAP 9999"]]])
@@ -503,6 +503,8 @@ import UIKit
     f.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 10))
     f.leftViewMode = .always
     f.attributedPlaceholder = NSAttributedString(string: placeholder.shownUppercased, attributes: [.foregroundColor: Theme.lcdDim])
+    // Typed in the app's language: a Turkish i keeps its dot in the pixel face.
+    if L10n.dotsSmallI { f.defaultTextAttributes[L10n.languageKey] = L10n.tag }
     f.heightAnchor.constraint(equalToConstant: 48).isActive = true
     f.autocorrectionType = .no
     f.autocapitalizationType = .none
@@ -513,7 +515,7 @@ import UIKit
     removeGameSurface()
     currentKind = "entry"
     nameField.text = PlayerName.clean(UserDefaults.standard.string(forKey:"player-name") ?? "Player")
-    pad.player = "CONTROLLER+"
+    showPlayer(nil, "CONTROLLER+")
     pad.connectionText = tr("READY TO PAIR")
     pad.linkStatus = ControllerLinkStatus()
     refreshBayComputers()
@@ -668,7 +670,7 @@ import UIKit
       ControllerMode.saved = m
       pad.completeControls = complete
       pad.skinName = skin
-      pad.player = "PLAYER 1"
+      showPlayer(nil, "PLAYER 1")
       pad.connectionText = "DIRECT · 4 MS"
       pad.linkStatus = ControllerLinkStatus(state: .connected, roundTrip: 4)
       showPad()
@@ -859,7 +861,7 @@ import UIKit
     let list = ComputerStore.all()
     var rows = list.map { computer in
       var row = LCDMenu.Row(title: computer.name, value: { Self.lastPlayed(computer.lastUsed) }, adjustable: false) { [weak self] _ in self?.computerMenu(computer) }
-      row.label = computer.name
+      row.label = computer.name; row.names = [computer.name]
       return row
     }
     rows.append(LCDMenu.Row(title: "Scan a new one", tone: .primary) { [weak self] _ in self?.closeSettings(); self?.scan() })
@@ -868,17 +870,17 @@ import UIKit
   }
   private func computerMenu(_ computer: RememberedComputer) {
     let menu = LCDMenu(title: computer.name, rows: [
-      LCDMenu.Row(title: "Play", tone: .primary) { [weak self] _ in self?.closeSettings(); self?.connect(computer) },
+      LCDMenu.Row(title: "PLAY", tone: .primary) { [weak self] _ in self?.closeSettings(); self?.connect(computer) },
       LCDMenu.Row(title: "Forget", tone: .danger) { [weak self] _ in
         self?.session.unpair(computer.id)
         ComputerStore.remove(computer.id)
         self?.refreshBayComputers()
-        self?.lcd.say(tr("Forgot {0}", computer.name))
+        self?.lcd.say(tr("Forgot {0}", computer.name), names: [computer.name])
         self?.showComputers()
       },
       LCDMenu.Row(title: "Back") { [weak self] _ in self?.showComputers() },
     ], footer: computer.os.uppercased()) { [weak self] in self?.showComputers() }
-    menu.label = computer.name
+    menu.label = computer.name; menu.names = [computer.name]
     openMenu(menu)
   }
   private static func lastPlayed(_ date: Date) -> String {
@@ -989,7 +991,7 @@ import UIKit
       gameModes = GameModeSelection(); endGameMode()
       resetFeedbackWarnings()
       currentKey = ""
-      if bay.active { bay.say(tr("CONNECTING TO {0}", computer.name), seconds: 3) }
+      if bay.active { bay.say(tr("CONNECTING TO {0}", computer.name), seconds: 3, names: [computer.name]) }
     } catch {
       session.showIssue(.make("S3"))
       Theme.warning()
@@ -1067,6 +1069,39 @@ import UIKit
     Analytics.shared.milestone(.scanned)
     join(link, method: "code")
   }
+  /// A link the phone handed to this app: its camera scanned a computer's controller.plus code, or
+  /// someone tapped a shared one. It goes where a code scanned in the app goes, and what is open
+  /// closes first, as it does before the app's own scanner: menus, the guide, practice, panels. A
+  /// link that is not a join link leaves everything as it is and says so (S2).
+  func openLink(_ url: URL) {
+    let link = url.absoluteString
+    guard (try? Pairing(link)) != nil else {
+      session.showIssue(.make("S2"))
+      Theme.warning()
+      return
+    }
+    // A panel still opening or closing: try again once it has settled.
+    if let presented = presentedViewController, presented.isBeingPresented || presented.isBeingDismissed {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.openLink(url) }
+      return
+    }
+    closeSettings()
+    view.subviews.compactMap { $0 as? AppGuide }.forEach { $0.dismissGuide() }
+    if practice != nil { stopPractice() }
+    // This link replaces a join still waiting for the first name, which must not come back
+    // when the name panel closes.
+    pendingNameJoin = nil
+    let go = { [weak self] in
+      guard let self else { return }
+      session.neutral()
+      pad.reset()
+      // Usage data: a scan like the app's own scanner's, marked as arriving by link.
+      JoinLink.track("qr_scan", ["via": "link"])
+      Analytics.shared.milestone(.scanned)
+      join(link, method: "link")
+    }
+    if presentedViewController != nil { dismiss(animated: false) { go() } } else { go() }
+  }
   func join(_ raw: String, method: String = "link") {
     do { _ = try Pairing(raw) } catch {
       session.showIssue(.make("S2"))
@@ -1097,7 +1132,7 @@ import UIKit
   private func showPad() {
     currentKind = "gamepad"
     pad.attract = false
-    pad.player = GamepadInstruments.playerLabel(in: latestView) ?? (session.displayPlayerID.isEmpty ? tr("CLASSIC") : Self.playerName(session.displayPlayerID))
+    showPlayer(GamepadInstruments.playerLabel(in: latestView), session.displayPlayerID.isEmpty ? tr("CLASSIC") : Self.playerName(session.displayPlayerID))
     showController(bay: nil)
     updateRemoteTitle()
   }
@@ -1280,7 +1315,8 @@ import UIKit
     let shownGame = f["game"] is String ? game : tr("This game")
     let shownRequest = minimum == "a newer version" ? tr("{0} needs a newer Controller+ app.", shownGame) : tr("{0} needs Controller+ {1} or newer.", shownGame, minimum)
     panel.notice = ConnectionIssue(code:"V1",text:request+" This phone has \(AppVersion.current).",action:"Get the latest app, then join again.",
-      shownText:shownRequest+" "+tr("This phone has {0}.", AppVersion.current),shownAction:tr("Get the latest app, then join again."))
+      shownText:shownRequest+" "+tr("This phone has {0}.", AppVersion.current),shownAction:tr("Get the latest app, then join again."),
+      names:f["game"] is String ? [game] : [])
     panel.onReport = { [weak self] in self?.showReport() }
     panel.modalPresentationStyle = .fullScreen
     updatePanel = panel
@@ -1304,9 +1340,9 @@ import UIKit
       session.submitEntitlement(Purchases.shared.proof)
       reportMotionState()
       reportControlMode(force:true)
-      pad.player = session.displayPlayerID.isEmpty ? tr("PLAYER") : Self.playerName(session.displayPlayerID)
+      showPlayer(nil, session.displayPlayerID.isEmpty ? tr("PLAYER") : Self.playerName(session.displayPlayerID))
       updateRemoteTitle()
-      if bay.active { bay.connected(pad.player) }
+      if bay.active { bay.connected(pad.player, isName: pad.playerIsName) }
       if currentKind == "entry" { showPad() }
       return
     }
@@ -1370,7 +1406,7 @@ import UIKit
     let partsBefore = effectiveParts()
     latestView = v
     if currentKind == "gamepad" {
-      pad.player = GamepadInstruments.playerLabel(in: v) ?? (session.displayPlayerID.isEmpty ? tr("CLASSIC") : Self.playerName(session.displayPlayerID))
+      showPlayer(GamepadInstruments.playerLabel(in: v), session.displayPlayerID.isEmpty ? tr("CLASSIC") : Self.playerName(session.displayPlayerID))
       updateRemoteTitle()
     }
     defer { reportControlMode(); announceMode(v) }
@@ -1447,14 +1483,14 @@ import UIKit
       // Readouts resend the whole view up to 20 times a second: set the hint only when it changes
       // (or the gamepad is new), so local messages on the LCD are not overwritten.
       let hint = v["hint"] as? String ?? tr("READY")
-      if newPad || hint != lastViewHint { pad.hint = hint; lastViewHint = hint }
+      if newPad || hint != lastViewHint { pad.hintFromGame = v["hint"] is String; pad.hint = hint; lastViewHint = hint }
       return
     }
     if kind == "waiting" {
       currentKind = kind
       pad.attract = true
-      showController(bay: .waiting(v["title"] as? String ?? tr("Your game")))
-      if let text = v["text"] as? String, !text.isEmpty { bay.say(text, seconds: 4) }
+      showController(bay: .waiting(v["title"] as? String ?? tr("Your game"), isName: v["title"] is String))
+      if let text = v["text"] as? String, !text.isEmpty { bay.say(text, seconds: 4, fromGame: true) }
     }
   }
   private func announceMode(_ v: [String:Any]) {
@@ -1462,16 +1498,24 @@ import UIKit
     guard kind != "waiting" else { return }
     let id = (v["surface"] as? [String:Any])?["id"] as? String ?? ""
     let label: String
+    // The game's own name for its mode or screen is the game's words: English capitals, as its
+    // LCD lines are (a Turkish phone shows MINI GOLF, never MİNİ GOLF), as on Android. A key
+    // profile's name is a name from elsewhere: capitals by the name rule. The app's words take
+    // its language's.
+    var name: String?, fromGame = false
     if id == "desktop/trackpad" { label = tr("Trackpad") }
     else if id == "desktop/keyboard" { label = tr("Keyboard") }
     else if id.hasPrefix("deck/") { label = tr("Button deck") }
     else if ["gamepad","remote"].contains(kind) {
       let profile = v["profileName"] as? String ?? ((v["captions"] as? [String:Any]) != nil ? (v["hint"] as? String).flatMap { $0.hasSuffix(" preset active.") ? String($0.dropLast(15)) : nil } : nil)
-      label = v["modeName"] as? String ?? profile.map { tr("Keys and mouse · {0}", $0) } ?? (ControllerMode.saved == .gamepad ? tr("Game controller") : tr(ControllerMode.saved.title))
-    } else { label = v["title"] as? String ?? id.split(separator:"/").first.map(String.init) ?? tr("Game screen") }
+      if let mode = v["modeName"] as? String { label = mode; fromGame = true }
+      else { name = profile; label = profile.map { tr("Keys and mouse · {0}", $0) } ?? (ControllerMode.saved == .gamepad ? tr("Game controller") : tr(ControllerMode.saved.title)) }
+    } else if let title = v["title"] as? String ?? id.split(separator:"/").first.map(String.init) {
+      label = title; fromGame = true
+    } else { label = tr("Game screen") }
     guard !label.isEmpty, label != announcedMode else { return }
     announcedMode = label
-    showNotice(label,seconds:2.6,identifier:"controller-mode")
+    showNotice(label,seconds:2.6,identifier:"controller-mode",names:name.map { [$0] } ?? [],fromGame:fromGame)
   }
   private static let lookRows = [
     ("look-body","Body","The shell's colour and material. Choose Own colour to use a swatch. Mixing parts needs Pro."),
@@ -1688,16 +1732,15 @@ import UIKit
     menu.cursor = joining ? 0 : menu.rows.firstIndex { $0.title == "Shape" } ?? 0
     openMenu(menu)
   }
+  /// The computer's or game's own name this phone is connected to, if it has one.
+  private var connectedOwnName: String? {
+    if let id = session.computerID, let c = ComputerStore.all().first(where: { $0.id == id }) { return c.name }
+    return (latestView["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+  }
   /// What this phone is connected to, for the Disconnect row.
-  private var connectedName: String {
-    if let id = session.computerID, let c = ComputerStore.all().first(where: { $0.id == id }) { return c.name }
-    return (latestView["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Game"
-  }
+  private var connectedName: String { connectedOwnName ?? "Game" }
   /// The same name on the glass: a computer's or game's own name, else "Game" in the app's language.
-  private var shownConnectedName: String {
-    if let id = session.computerID, let c = ComputerStore.all().first(where: { $0.id == id }) { return c.name }
-    return (latestView["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tr("Game")
-  }
+  private var shownConnectedName: String { connectedOwnName ?? tr("Game") }
   /// The LCD and remote reports are made from these same choices and setters.
   func controllerSettings(proAvailable: Bool? = nil) -> [ControllerSetting] {
     let pro = { proAvailable ?? Purchases.shared.available }
@@ -1839,7 +1882,7 @@ import UIKit
         write: { MotionSettings.wheelRange = Double($0)! }))
       rows.append(smoothing)
       rows.append(choice("dead-zone", "Dead zone", "Ignores tiny turns near straight ahead.",
-        [["0", "Off"], ["0.02", "2%"], ["0.05", "5%"], ["0.08", "8%"]],
+        [["0", "Off"]] + [2, 5, 8].map { ["0.0\($0)", L10n.percent($0)] },
         read: { MotionSettings.deadzone == 0 ? "0" : String(MotionSettings.deadzone) }, write: { MotionSettings.deadzone = Double($0)! }))
     case .flight:
       rows.append(choice("flying", "Flying", "Fly by tilting the phone, or by dragging the instrument.", [["tilt", "Tilt"], ["drag", "Drag"]],
@@ -2006,7 +2049,7 @@ import UIKit
         self?.closeSettings()
         self?.leave()
       }
-      disconnect.label = tr("Disconnect from {0}", shownConnectedName)
+      disconnect.label = tr("Disconnect from {0}", shownConnectedName); disconnect.names = connectedOwnName.map { [$0] } ?? []
       top.append(disconnect)
     }
     top.append(LCDMenu.Row(title: "Scan QR code", tone: .primary, help: "Join a game or computer by scanning the QR code on its screen.") { [weak self] _ in
@@ -2036,10 +2079,13 @@ import UIKit
       if setting.id == "part-left" || setting.id == "part-right" { return sideRows(setting) }
       return [menuRow(setting)]
     }
-    rows.append(LCDMenu.Row(title: "Name", value: { UserDefaults.standard.string(forKey: "player-name") ?? tr("Player") }, help: "Shown to the game and the other players.", adjustable: false) { [weak self] _ in
+    var nameRow = LCDMenu.Row(title: "Name", value: { UserDefaults.standard.string(forKey: "player-name") ?? tr("Player") }, help: "Shown to the game and the other players.", adjustable: false) { [weak self] _ in
       guard let self else { return }
       askName(from: self) { [weak self] in self?.lcd.setNeedsDisplay() }
-    })
+    }
+    // The player's own name, in the phone's language (ELİF, never ELIF).
+    nameRow.valueIsPlayerName = true
+    rows.append(nameRow)
     if Orientation.largeScreen(traitCollection) {
       rows.append(LCDMenu.Row(title: "Orientation", value: { Orientation.followsDevice ? tr("Device") : tr("Landscape") }, help: "Always landscape, or follow how you hold the device.") { [weak self] _ in
         Orientation.followsDevice.toggle()
@@ -2050,7 +2096,7 @@ import UIKit
       rows.append(LCDMenu.Row(title: "Mouse & keys", help: "Ask the computer to let this phone use its mouse and keyboard.") { [weak self] _ in
         guard let self else { return }
         session.event("desktop-mode", ["enabled": true])
-        pad.hint = tr("Approve on your computer")
+        pad.hintFromGame = false; pad.hint = tr("Approve on your computer")
         lcd.say(tr("Approve this phone on your computer"), seconds: 4)
       })
 
@@ -2286,7 +2332,7 @@ import UIKit
         guard let self else { return }
         session.event("desktop-mode", ["enabled": true])
         status.text = tr("Approve this phone on your computer.")
-        pad.hint = tr("APPROVE ON YOUR COMPUTER")
+        pad.hintFromGame = false; pad.hint = tr("APPROVE ON YOUR COMPUTER")
       },
       OptionsPanel.Action(title: tr("DETAILS"), style: .plastic) { [weak self] in self?.showConnectionDetails() },
       OptionsPanel.Action(title: tr("REPORT"), style: .plastic) { [weak self] in self?.showReport() },
@@ -2319,7 +2365,8 @@ import UIKit
     return (textField.text ?? "").replacingCharacters(in:r,with:string).utf16.count <= 24
   }
   private func showWelcomeBack(_ name: String) {
-    showNotice(tr("Welcome back, {0}", name), identifier:"welcome-back")
+    // The player's own name, in the phone's language; the app's English Player keeps English capitals.
+    showNotice(tr("Welcome back, {0}", name), identifier:"welcome-back", names: L10n.playerPart(name).own ? [] : [name])
   }
   private func resetFeedbackWarnings() { feedbackGame = ""; warnedFeedback.removeAll() }
   private func warnForFeedback(_ channels: [String]) {
@@ -2333,9 +2380,12 @@ import UIKit
     let settings = missing.map { $0 == "rumble" ? tr("GAME RUMBLE") : tr("GAME SOUNDS") }.joined(separator:" / ")
     showNotice((lines+[tr("MENU > {0} TO TURN ON", settings)]).joined(separator:"\n"),identifier:"game-feedback-off")
   }
-  private func showNotice(_ text: String, seconds: Double = 3.5, identifier: String = "controller-notice") {
+  /// `names` are the names in the app's words (other players', a game's): capitals by the name rule.
+  /// `fromGame`: the words are a computer's or game's own (shown as sent, in English capitals).
+  private func showNotice(_ text: String, seconds: Double = 3.5, identifier: String = "controller-notice", names: [String] = [], fromGame: Bool = false) {
     welcomeTimer?.invalidate()
-    temporaryNotice = LCDNotice(text:text,identifier:identifier)
+    var notice = LCDNotice(text:text,identifier:identifier,names:names); notice.fromGame = fromGame
+    temporaryNotice = notice
     temporaryNoticeDeadline = CACurrentMediaTime()+seconds
     refreshLCDNotice()
     UIAccessibility.post(notification:.announcement,argument:text)
@@ -2611,10 +2661,20 @@ import UIKit
   private func updateIdleTimer() {
     UIApplication.shared.isIdleTimerDisabled = playing || practice != nil
   }
+  /// The pad's player line: the game's label for this player (a name from elsewhere: capitals by
+  /// the name rule), else the app's `words`.
+  private func showPlayer(_ label: String?, _ words: @autoclosure () -> String) {
+    pad.playerIsName = label != nil
+    pad.player = label ?? words()
+  }
   private func updateRemoteTitle() {
     guard let remote = surface as? RemoteView else { return }
     let player = session.displayPlayerID.isEmpty ? "" : " · " + session.displayPlayerID.uppercased()
-    remote.screen.player = GamepadInstruments.playerLabel(in: latestView) ?? (PlayerName.clean(nameField.text ?? tr("Player")) + player)
+    let label = GamepadInstruments.playerLabel(in: latestView), name = PlayerName.clean(nameField.text ?? tr("Player"))
+    // The game's label for the player is a name from elsewhere (the name rule), and so is the
+    // app's English Player; the player's own name is their own words, in the app's language.
+    remote.screen.playerIsName = label != nil || !L10n.playerPart(name).own
+    remote.screen.player = label ?? (name + player)
   }
   private func updateIssue(_ issue: ConnectionIssue?) {
     if let issue, !issue.code.hasPrefix("M") {

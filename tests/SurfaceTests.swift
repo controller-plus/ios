@@ -3,6 +3,14 @@ import XCTest
 @testable import ControllerPlus
 
 final class SurfaceTests: XCTestCase {
+  func testSecretCoverDefaultTakesTheLanguagesCapitalsAndAGamesOwnCoverIsKept() {
+    let turkish = L10n.Catalog(tag: "tr", table: ["Hold to see": "Görmek için basılı tut", "Out of ink": "Mürekkep bitti"])
+    XCTAssertEqual(SurfaceModel.cover(nil, words: turkish), "GÖRMEK İÇİN BASILI TUT")
+    XCTAssertEqual(SurfaceModel.cover("", words: turkish), "GÖRMEK İÇİN BASILI TUT")
+    XCTAssertEqual(SurfaceModel.cover("Tap to view", words: turkish), "Tap to view")
+    XCTAssertEqual(SurfaceModel.cover(nil, words: L10n.Catalog(tag: "en", table: [:])), "HOLD TO SEE")
+    XCTAssertEqual(turkish.capitals("Out of ink"), "MÜREKKEP BİTTİ")
+  }
   private func demos() throws -> [String: [String: Any]] {
     let url = try XCTUnwrap(Bundle.main.url(forResource:"surface-demos",withExtension:"json"))
     return try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:url)) as? [String:[String:Any]])

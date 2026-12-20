@@ -7,14 +7,23 @@ struct LCDNotice: Equatable {
   var identifier = "controller-notice"
   /// The words the Remote shows instead, when its keys differ (see `ConnectionIssue.lcdText(remote:)`).
   var remoteText: String? = nil
-  init(text: String, code: String? = nil, identifier: String = "controller-notice") {
-    self.text = text; self.code = code; self.identifier = identifier
+  /// A computer's or game's own words: shown as sent, in English capitals (no Turkish İ).
+  var fromGame = false
+  /// The names in the app's words (a computer's, a game's, another player's): in capitals by the
+  /// name rule (`L10n.Catalog.nameIsTheLanguages`).
+  var names: [String] = []
+  init(text: String, code: String? = nil, identifier: String = "controller-notice", names: [String] = []) {
+    self.text = text; self.code = code; self.identifier = identifier; self.names = names
   }
   init(_ issue: ConnectionIssue) {
-    self.init(text: issue.lcdText, code: issue.code,identifier:"connection-status")
+    self.init(text: issue.lcdText, code: issue.code,identifier:"connection-status",names:issue.names)
     let remote = issue.lcdText(remote: true)
     remoteText = remote == text ? nil : remote
+    fromGame = issue.fromHost
   }
+  /// The words in capitals as the glass shows them: the app's in its language's capitals (a name
+  /// in them by the name rule), a computer's or game's in English ones.
+  var shownText: String { fromGame ? text.uppercased() : text.shownUppercased(naming: names) }
   /// The motion LCD spells out motion codes on the Remote; they never take its status glass.
   var isMotion: Bool { code?.hasPrefix("M") == true }
 }
@@ -34,6 +43,9 @@ final class LCDNoticeView: UIControl {
   /// The smallest type a notice may take to be read on one page before it pages (the Remote's
   /// wide, short glass fits a full room or a silent game whole); nil pages at the usual size.
   var smallestWholeSize: CGFloat? { didSet { if oldValue != smallestWholeSize { setNeedsLayout() } } }
+  /// Drawn larger on a bigger screen (the scanner on a tablet): its margins, its type's limits and
+  /// its small labels grow by this factor with its frame. 1 on phones.
+  var scale: CGFloat = 1 { didSet { if oldValue != scale { setNeedsLayout() } } }
   var onDetails: (() -> Void)?
   var onReadThrough: (() -> Void)?
   /// Shared with the browser renderer's LCD_PAGE_MS.
@@ -89,26 +101,43 @@ final class LCDNoticeView: UIControl {
       }
       if count < characters.count, !characters[count].isWhitespace, !characters[count-1].isWhitespace,
         let boundary = characters.prefix(count).lastIndex(where:{ $0.isWhitespace }), boundary > 0 { count = boundary+1 }
+      // More follows: the page ends with a line or a sentence of the notice when one ends in its
+      // second half, so the next page starts a sentence; and it never leaves the last word alone
+      // on a page of its own (a longer translation's "BAS." for 2.5 seconds): that word takes the
+      // one before it along.
+      if count < characters.count {
+        let half = count/2
+        if let end = (half..<count).last(where: { i in
+          characters[i] == "\n" || characters[i].isWhitespace && i > 0 && ".!?…".contains(characters[i-1]) }) {
+          count = end+1
+        } else if String(characters[count...]).split(whereSeparator: \.isWhitespace).count == 1,
+          let last = characters.prefix(count).lastIndex(where: { !$0.isWhitespace }), last > max(1,half),
+          let space = (max(1,half)..<last).last(where: { characters[$0].isWhitespace }) {
+          count = space+1
+        }
+      }
       result.append(String(characters.prefix(count))); remaining = remaining.dropFirst(count)
     }
     return result.isEmpty ? [""] : result
   }
   override func layoutSubviews() {
     super.layoutSubviews()
-    let compact = bounds.height < 34
-    let inset = max(5,min(10,bounds.width*0.04)), header: CGFloat = compact ? 0 : 14
-    let area = bounds.insetBy(dx:inset,dy:compact ? 2 : 5)
-    let font = Theme.pixel(8,bold:true)
+    let s = scale
+    let compact = bounds.height < 34 * s
+    let inset = max(5 * s,min(10 * s,bounds.width*0.04)), header: CGFloat = compact ? 0 : 14 * s
+    let area = bounds.insetBy(dx:inset,dy:(compact ? 2 : 5) * s)
+    let font = Theme.pixel(8 * s,bold:true)
     let code = notice?.code ?? ""
-    let codeWidth = code.isEmpty ? 0 : ceil((code as NSString).size(withAttributes:[.font:font]).width)+6
+    let codeWidth = code.isEmpty ? 0 : ceil((code as NSString).size(withAttributes:[.font:font]).width)+6 * s
     badge.font = font; badge.text = code; badge.isHidden = code.isEmpty || compact
-    badge.frame = CGRect(x:area.minX,y:area.minY,width:codeWidth,height:11)
-    navigation.font = Theme.pixel(7)
+    badge.frame = CGRect(x:area.minX,y:area.minY,width:codeWidth,height:11 * s)
+    badge.layer.cornerRadius = 2 * s
+    navigation.font = Theme.pixel(7 * s)
     navigation.isHidden = compact
-    navigation.frame = CGRect(x:area.minX+codeWidth+4,y:area.minY,width:max(1,area.width-codeWidth-4),height:11)
+    navigation.frame = CGRect(x:area.minX+codeWidth+4 * s,y:area.minY,width:max(1,area.width-codeWidth-4 * s),height:11 * s)
     body.frame = CGRect(x:area.minX,y:area.minY+header,width:area.width,height:max(1,area.height-header))
-    let text = notice?.text.shownUppercased ?? ""
-    var size = min(14,max(8,body.bounds.height*0.24))
+    let text = notice?.shownText ?? ""
+    var size = min(14 * s,max(8 * s,body.bounds.height*0.24))
     var next = paginate(text,size:size,box:body.bounds.size)
     if let smallest = smallestWholeSize, next.count > 1 {
       var smaller = size-0.5

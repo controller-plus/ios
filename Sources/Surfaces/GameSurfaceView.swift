@@ -256,6 +256,13 @@ final class GameSurfaceView: UIView {
     if language == nil { language = keyboard.languages(part.node,player:playerLanguage).first ?? "en" }
     return keyboard.keys(part.node,rect:part.rect,language:language ?? "en",player:playerLanguage,page:page,shift:text.shift)
   }
+  /// What a letter key prints: the painter draws key words in English capitals, so a layout's
+  /// letters arrive in that layout's capitals first. The Turkish layout's i and ı then print as İ
+  /// and I, never as two I keys; the English layout's i prints I on a Turkish phone too. Screen
+  /// readers keep the key's own letter (`boardLook`).
+  static func printedLetters(_ key: BoardKey, _ label: String, language: String?) -> String {
+    key.kind == "char" ? key.text.uppercased(with:Locale(identifier:language ?? "en")) : label
+  }
   private func boardLook(_ k: BoardKey, _ n: SurfaceNode) -> SurfaceKey {
     var look = SurfaceKey(id:k.id,disabled:!n.enabled)
     switch k.kind {
@@ -316,18 +323,19 @@ final class GameSurfaceView: UIView {
       case "keys":
         for (key,rect) in SurfaceModel.keyGrid(n,r) { var look = key; look.disabled = connectionSuspended || key.disabled || key.send.map { toggles[$0] == nil } == true; paintKey(ctx,look,rect,n.shape,pointers.values.contains { $0.id == part.path + "/" + key.id },key.toggle.map { toggles[$0] == key.id } ?? key.selected) }
       case "keyboard":
-        for (key,rect) in boardKeys(part) where key.kind != "gap" { var look = boardLook(key,n); look.disabled = look.disabled || connectionSuspended; paintKey(ctx,look,rect,"square",pointers.values.contains { $0.id == part.path + "/" + key.id }) }
+        for (key,rect) in boardKeys(part) where key.kind != "gap" { var look = boardLook(key,n); look.disabled = look.disabled || connectionSuspended; look.label = Self.printedLetters(key,look.label,language:language); paintKey(ctx,look,rect,"square",pointers.values.contains { $0.id == part.path + "/" + key.id }) }
       case "trackpad":
         SurfacePaint.trackpadTouches(ctx,r,trackpad.fingers.values.map(\.at),dragging:trackpad.dragging)
       case "canvas":
         SurfacePaint.strokes(ctx,r,strokes + (drawing.map { [$0] } ?? []))
-        if !n.enabled { SurfacePaint.paperNote(ctx,r,"") } else if let ink = n.ink, ink.value <= 0 { SurfacePaint.paperNote(ctx,r,tr("Out of ink")) }
+        if !n.enabled { SurfacePaint.paperNote(ctx,r,"") } else if let ink = n.ink, ink.value <= 0 { SurfacePaint.paperNote(ctx,r,L10n.current.capitals("Out of ink")) }
       default: break
       }
     }
     for (key,rect) in alternateKeys {
       SurfacePaint.fill(ctx,SurfacePaint.rr(rect,6),theme.bodyTop.withAlphaComponent(1))
-      paintKey(ctx,boardLook(key,accent!.source.node),rect,"square",accent?.selected == key.text)
+      var look = boardLook(key,accent!.source.node); look.label = Self.printedLetters(key,look.label,language:language)
+      paintKey(ctx,look,rect,"square",accent?.selected == key.text)
     }
   }
   private func redraw() {

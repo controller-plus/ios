@@ -7,7 +7,8 @@ import UIKit
 /// glass as that key, and MENU opens everything else (Kaan, 18 Dec 2026: the five-row list in
 /// small type was too hard to read, and scanning has to be impossible to miss).
 @MainActor final class PairingBay {
-  enum Mode: Equatable { case pair, code, waiting(String) }
+  /// `waiting` shows the game's own title (`isName`: in capitals by the name rule) or the app's words.
+  enum Mode: Equatable { case pair, code, waiting(String, isName: Bool = false) }
   var onScan: (() -> Void)?
   var onEnterCode: (() -> Void)?
   var onLeave: (() -> Void)?
@@ -62,17 +63,20 @@ import UIKit
     switch mode {
     case .pair, .code:
       next = LCDPrompt(title: tr("Scan QR code"), detail: tr("on your game or computer"),
-        footer: lastComputer.map { tr("play on {0}", $0) } ?? "", footerKey: lastComputer != nil, pointsAtScanKey: true) { [weak self] in self?.onScan?() }
-    case .waiting(let game):
+        footer: lastComputer.map { tr("play on {0}", $0) } ?? "", footerKey: lastComputer != nil, pointsAtScanKey: true,
+        names: lastComputer.map { [$0] } ?? []) { [weak self] in self?.onScan?() }
+    case .waiting(let game, let isName):
       // As before, the one thing to do here is leave: a tap on the glass does it.
-      next = LCDPrompt(title: game, detail: tr("Waiting for the game"), footer: tr("Tap here to leave")) { [weak self] in self?.onLeave?() }
+      next = LCDPrompt(title: game, detail: tr("Waiting for the game"), footer: tr("Tap here to leave"), names: isName ? [game] : []) { [weak self] in self?.onLeave?() }
     }
     shown = next
     screen?.prompt = next
   }
-  func say(_ text: String, seconds: Double = 2.6) { screen?.say(text, seconds: seconds) }
-  func connected(_ player: String) {
-    screen?.say(tr("{0} · connected", player), seconds: 1.8)
+  /// `names` are the names in the app's words ("CONNECTING TO {0}"): capitals by the name rule.
+  func say(_ text: String, seconds: Double = 2.6, fromGame: Bool = false, names: [String] = []) { screen?.say(text, seconds: seconds, fromGame: fromGame, names: names) }
+  /// `player` is the pad's player line; `isName` when it is the game's label for the player.
+  func connected(_ player: String, isName: Bool = false) {
+    screen?.say(tr("{0} · connected", player), seconds: 1.8, names: isName ? [player] : [])
     Theme.success()
   }
 }

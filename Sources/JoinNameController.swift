@@ -57,7 +57,8 @@ import UIKit
   }
   private func refresh() {
     play.isEnabled = !namingLook || !LookStore.clean(entry.value).isEmpty
-    nameLCD.text = entry.value.isEmpty ? "_" : entry.value
+    // The player's own name in the phone's language: a Turkish page dots its i (ELİF).
+    if entry.value.isEmpty { nameLCD.text = "_" } else { nameLCD.show([L10n.playerPart(entry.value)]) }
     keyboard.shift = entry.shift
   }
   override func viewDidLayoutSubviews() {

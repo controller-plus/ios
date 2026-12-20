@@ -321,18 +321,21 @@ final class RemoteMotionGlass: UIView {
     accessibilityLabel = gun ? tr("Aim at the TV: a person aiming the phone at the target, held up like a gun") : tr("Aim at the TV: a person aiming the phone at the target, from the hip")
   }
   private func label(_ text: String, at rect: CGRect, size: CGFloat, bold: Bool = false, color: UIColor? = nil, align: NSTextAlignment = .left) {
-    var font = Theme.pixel(size,bold:bold), width = (text as NSString).size(withAttributes:[.font:font]).width
+    // The glass speaks only the app's own words: its language's capitals (a Turkish İ).
+    let shown = text.pixelShown as NSString
+    var font = Theme.pixel(size,bold:bold), width = shown.size(withAttributes:[.font:font]).width
     // A translation longer than its place shrinks (to 60 %) rather than run over the glass.
     if !L10n.isEnglish, width > rect.width, rect.width > 0 {
-      font = Theme.pixel(max(size*0.6,size*rect.width/width),bold:bold); width = (text as NSString).size(withAttributes:[.font:font]).width
+      font = Theme.pixel(max(size*0.6,size*rect.width/width),bold:bold); width = shown.size(withAttributes:[.font:font]).width
     }
     let x = align == .center ? rect.midX-width/2 : align == .right ? rect.maxX-width : rect.minX
-    (text as NSString).draw(at:CGPoint(x:x,y:rect.midY-font.lineHeight/2),withAttributes:[.font:font,.foregroundColor:color ?? ink])
+    shown.draw(at:CGPoint(x:x,y:rect.midY-font.lineHeight/2),withAttributes:[.font:font,.foregroundColor:color ?? ink])
     paintedLines.append(InkLine(text:text,rect:rect,size:size,alignment:align))
   }
   /// An inverted plate, the LCD's own way of saying "this is on" (the same as a chosen menu row).
   private(set) var paintedTag: CGRect?
   private func tag(_ text: String, centredIn rect: CGRect, size: CGFloat, context: CGContext) {
+    let text = text.pixelShown
     let font = Theme.pixel(size,bold:true), width = (text as NSString).size(withAttributes:[.font:font]).width
     let plate = CGRect(x:rect.midX-width/2-9,y:rect.midY-9,width:width+18,height:18).integral
     context.setFillColor(ink.cgColor); context.fill(plate)

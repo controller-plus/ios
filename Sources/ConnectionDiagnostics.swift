@@ -12,6 +12,9 @@ struct ConnectionIssue: Equatable {
   /// own words always are).
   var shownText: String? = nil
   var shownAction: String? = nil
+  /// The names in the shown words (the computer's, a game's): drawn by the name rule
+  /// (`L10n.Catalog.nameIsTheLanguages`) where the words are in capitals or on a page.
+  var names: [String] = []
   var summary: String { "\(code) · \(text)" }
   var explanation: String { summary + (action.isEmpty ? "" : "\n\n" + action) }
   /// What the screen says: the words in the app's language.
@@ -158,9 +161,11 @@ struct ConnectionIssue: Equatable {
       "M5": (w("Motion is off."), a("Switch to Remote to enable motion, or use {0} and the optional stick.")),
     ]
     let entry = entries[code] ?? (w("The connection needs attention."), w("Open Connection details, or report the code below."))
+    // The computer's own name, where the words hold it, follows the name rule where it is drawn.
+    let named = !you && !computer.isEmpty && (entry.0.1.contains(computer) || entry.1.1.contains(computer))
     return ConnectionIssue(code: code, text: entry.0.0, action: entry.1.0,
       level: ["J1", "J6", "L4", "N6", "N7", "R1", "R2", "D2", "D5", "D6"].contains(code) ? "info" : "warning",
-      shownText: entry.0.1, shownAction: entry.1.1)
+      shownText: entry.0.1, shownAction: entry.1.1, names: named ? [computer] : [])
   }
   /// The connection step as shown: "trying controller.plus" in the app's language.
   static func shownStep(_ step: String) -> String {
@@ -183,7 +188,7 @@ struct ConnectionIssue: Equatable {
     // name their own setting.
     if kind == "system", os != "macOS" {
       return ConnectionIssue(code: code, text: issue.text, action: "On the computer, allow Controller+ to press keys, then reopen it.", level: issue.level,
-        shownText: issue.shownText, shownAction: tr("On the computer, allow Controller+ to press keys, then reopen it."))
+        shownText: issue.shownText, shownAction: tr("On the computer, allow Controller+ to press keys, then reopen it."), names: issue.names)
     }
     return issue
   }
@@ -249,6 +254,8 @@ struct ConnectionJournal {
 
 struct ProblemReport {
   static let recipient = "hello@controller.plus"
+  /// The line above the diagnostics, which stay English for support.
+  static let detailsMarker = "--- Connection details (you can edit or delete these) ---"
   let app: String, version: String, build: String, os: String, device: String, network: String
   let target: String, hostVersion: String, route: String, player: String, mode: String
   let issue: ConnectionIssue?
@@ -283,8 +290,8 @@ struct ProblemReport {
 
     Last connection steps (local time):
     \(journal.steps.isEmpty ? "No steps recorded." : journal.reportText)
-    """.components(separatedBy: "--- Connection details (you can edit or delete these) ---").enumerated().map { index, part in
-      index == 0 ? part : "--- Connection details (you can edit or delete these) ---" + DiagnosticPrivacy.clean(part)
+    """.components(separatedBy: Self.detailsMarker).enumerated().map { index, part in
+      index == 0 ? part : Self.detailsMarker + DiagnosticPrivacy.clean(part)
     }.joined()
   }
 }

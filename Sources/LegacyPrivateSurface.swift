@@ -5,7 +5,8 @@ import CryptoKit
 enum LegacyPrivateSurface {
   static func make(_ view: [String: Any], shared: [String: Any] = [:], selectedDial: Int = 0) -> [String: Any]? {
     guard let kind = view["kind"] as? String, ["secret-role","drawing","keypad"].contains(kind) else { return nil }
-    let title = SurfaceModel.string(view["title"] ?? "Controller+",80)
+    // The game's own title is a name: capitals by the name rule.
+    let title = (view["title"] as? String).map { L10n.current.surfaceName(SurfaceModel.string($0,80), keeping: L10n.englishNames) } ?? SurfaceModel.string(view["title"] ?? "Controller+",80)
     let phase = view["phase"] as? String ?? "", submitted = view["submitted"] as? Bool == true
     var stable = view
     for field in ["feedback","ink","dials"] { stable.removeValue(forKey:field) }
@@ -22,24 +23,24 @@ enum LegacyPrivateSurface {
     switch kind {
     case "secret-role":
       var secret = lcd(SurfaceModel.string(view["role"]),sub:SurfaceModel.string(view["clue"],256))
-      secret["secret"] = true; secret["cover"] = tr("Hold to view")
+      secret["secret"] = true; secret["cover"] = L10n.current.capitals("Hold to view")
       parts.append(secret)
       parts.append(lcd(SurfaceModel.string(view["text"],512)))
       let choices = (view["choices"] as? [[String: Any]] ?? []).prefix(24).enumerated().map { index, choice -> [String: Any] in
-        ["id":"choice-\(index)","label":choice["label"].map { SurfaceModel.string($0,96) } ?? tr("Choose"),
+        ["id":"choice-\(index)","label":choice["label"].map { SurfaceModel.string($0,96) } ?? L10n.current.surfaceCapitals(tr("Choose")),
          "event":SurfaceModel.string(choice["event"] ?? "choose",32),"payload":["target":choice["id"] ?? ""],"disabled":submitted]
       }
       if !choices.isEmpty { parts.append(keys(choices)) }
     case "drawing":
       let artist = view["artist"] as? Bool == true, playing = phase == "play"
       let feedback = SurfaceModel.string(view["feedback"],256)
-      let text = artist ? tr("Draw: {0}", SurfaceModel.string(view["prompt"])) : view["text"].map { SurfaceModel.string($0,512) } ?? tr("Guess the sketch.")
+      let text = artist ? L10n.current.surfaceCapitals(tr("Draw: {0}", SurfaceModel.string(view["prompt"]).uppercased())) : view["text"].map { SurfaceModel.string($0,512) } ?? L10n.current.surfaceCapitals(tr("Guess the sketch."))
       parts.append(lcd(text,sub:feedback,entry:!artist && playing && !submitted))
       let paper: [String: Any] = ["type":"canvas","event":"stroke","enabled":artist && playing,"clearEvent":"clear"]
       if artist && playing {
         let colors = ["#292d37","#e7604e","#eebc42","#4c9a75","#417ac5","#9867b5"]
         let tools = colors.enumerated().map { index, color -> [String: Any] in
-          ["id":"ink-\(index)","label":[tr("Ink"),tr("Red"),tr("Gold"),tr("Green"),tr("Blue"),tr("Purple")][index],
+          ["id":"ink-\(index)","label":[tr("Ink"),tr("Red"),tr("Gold"),tr("Green"),tr("Blue"),tr("Purple")].map(L10n.current.surfaceCapitals)[index],
            "tool":"color","value":color,"color":color,"fill":true,"toggle":"ink","selected":index == 0]
         } + [["id":"clear","label":tr("CLEAR"),"tool":"clear","icon":"clear"]]
         var tray = keys(tools); tray["size"] = 144

@@ -198,6 +198,17 @@ final class SurfaceKeyboard {
     for columns in stride(from:widest-1,through:1,by:-1) where !spot.clear { let next = place(columns); if next.clear { spot = next } }
     return choices.enumerated().map { i,text in (BoardKey(kind:"char",text:text),CGRect(x:spot.x+CGFloat(i%spot.columns)*(size+gap),y:spot.y+CGFloat(i/spot.columns)*(size+gap),width:size,height:size)) }
   }
+  /// How much of `old` (in UTF-16 units) `new` keeps at its start, in whole characters: an editor
+  /// replaces only what a key changed, never half a character (an emoji, a Hangul block), so the
+  /// text around it keeps its letter forms.
+  static func keptPrefix(_ old: String, _ new: String) -> Int {
+    var kept = 0
+    for (a, b) in zip(old, new) {
+      guard a.utf16.elementsEqual(b.utf16) else { break }
+      kept += a.utf16.count
+    }
+    return kept
+  }
   static func edit(before: String, after: String) -> [String:Any] {
     let a = Array(before), b = Array(after); var index = 0
     while index < a.count && index < b.count && a[index] == b[index] { index += 1 }

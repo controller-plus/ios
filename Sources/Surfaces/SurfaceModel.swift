@@ -74,6 +74,11 @@ enum SurfaceModel {
       n.doubleValue.rounded() == n.doubleValue, abs(n.doubleValue) < Double(Int.max) else { return nil }
     return n.intValue
   }
+  /// A secret's cover: a game's own words exactly as it sent them, else the app's "Hold to see"
+  /// in the app language's capitals (Turkish GÖRMEK İÇİN BASILI TUT, never IÇIN), as drawn.
+  static func cover(_ given: Any?, words: L10n.Catalog = L10n.current) -> String {
+    truth(given) ? string(given, 80) : words.capitals("Hold to see")
+  }
   static func truth(_ value: Any?) -> Bool {
     guard let value, !(value is NSNull) else { return false }
     if let n = value as? NSNumber { return n.doubleValue != 0 && !n.doubleValue.isNaN }
@@ -117,7 +122,7 @@ enum SurfaceModel {
         }
         n.entry = truth(d["entry"])
         n.secret = truth(d["secret"])
-        if n.secret { n.cover = truth(d["cover"]) ? string(d["cover"], 80) : tr("Hold to see") }
+        if n.secret { n.cover = cover(d["cover"]) }
         if let pages = d["pages"] as? [String: Any] { n.pageIndex = Int(number(pages["index"],0,63,0).rounded()); n.pageCount = Int(number(pages["count"],1,64,1).rounded()) }
         if tones.contains(string(d["tone"])) { n.tone = string(d["tone"]) }
       case "keys":

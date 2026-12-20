@@ -94,7 +94,15 @@ struct Pairing {
       self.computerRelay = (o, id)
     }
   }
-  init(_ raw: String) throws {
+  /// A join link in either form (JoinLink): a controller.plus /j link is read as the local link it
+  /// stands for, so it gets that link's checks, trust and fallbacks, never more.
+  init(_ link: String) throws {
+    guard let local = JoinLink.localForm(link) else { throw PairError.invalid }
+    try self.init(originLink: local)
+  }
+  /// A link whose own origin is where to connect: a computer's local link, or a game's link. Apps
+  /// before the /j link (1.13 and older) read every link this way.
+  init(originLink raw: String) throws {
     guard let url = URLComponents(string: raw), let scheme = url.scheme, ["http", "https"].contains(scheme),
       let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, raw.count < 4096,
       url.port.map({ (1...65535).contains($0) }) ?? true
@@ -229,7 +237,9 @@ extension PeerLink: SessionPeer {}
   static let supportedFeatures = ["input-time", "surface-patch", "motion-state", "view-result", "relay-drain", "peer-drain", "surface-quick", "surface-keyboard-live", "surface-icons-2"]
   private(set) var features = Set<String>()
   var onWelcomeBack: ((String) -> Void)?
-  var onNotice: ((String) -> Void)?
+  /// A notice in the app's words, with the names in it (other players', sent by the game) for the
+  /// name rule where it is drawn in capitals.
+  var onNotice: ((_ text: String, _ names: [String]) -> Void)?
   var onHostPresence: ((Bool?) -> Void)?
   private(set) var hostPresent: Bool?
   private var roomPlayers: [String: (name: String, connected: Bool)]?
@@ -1049,10 +1059,10 @@ extension PeerLink: SessionPeer {}
       next[id] = (PlayerName.clean(player["name"] as? String ?? "Player"),player["connected"] as? Bool != false)
     }
     if let previous = roomPlayers, hostPresent != false {
-      var changes = [String]()
-      for id in next.keys.sorted() { if let player = next[id], player.connected, previous[id]?.connected != true { changes.append(tr("{0} joined.", player.name)) } }
-      for id in previous.keys.sorted() { if let player = previous[id], player.connected, next[id]?.connected != true { changes.append(tr("{0} left.", player.name)) } }
-      if !changes.isEmpty { onNotice?(changes.joined(separator:"\n")) }
+      var changes = [String](), names = [String]()
+      for id in next.keys.sorted() { if let player = next[id], player.connected, previous[id]?.connected != true { changes.append(tr("{0} joined.", player.name)); names.append(player.name) } }
+      for id in previous.keys.sorted() { if let player = previous[id], player.connected, next[id]?.connected != true { changes.append(tr("{0} left.", player.name)); names.append(player.name) } }
+      if !changes.isEmpty { onNotice?(changes.joined(separator:"\n"), names) }
     }
     roomPlayers = next
   }

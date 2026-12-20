@@ -15,10 +15,13 @@ enum Theme {
   static let blue = UIColor.hex("#2458c4")
 
   /// Silkscreen (OFL) when bundled and it has the language's letters, else a monospaced system
-  /// font of the same size (its fallback covers every script).
+  /// font of the same size (its fallback covers every script). Its small i takes a dot only in
+  /// languages whose capital of i is İ.
   static func pixel(_ size: CGFloat, bold: Bool = false) -> UIFont {
-    (L10n.pixelFaceFits ? UIFont(name: bold ? "Silkscreen-Bold" : "Silkscreen-Regular", size: size) : nil)
-      ?? .monospacedSystemFont(ofSize: size, weight: bold ? .heavy : .semibold)
+    guard L10n.pixelFaceFits, let face = UIFont(name: bold ? "Silkscreen-Bold" : "Silkscreen-Regular", size: size) else {
+      return .monospacedSystemFont(ofSize: size, weight: bold ? .heavy : .semibold)
+    }
+    return face
   }
   /// SF Rounded for readable text.
   static func rounded(_ size: CGFloat, _ weight: UIFont.Weight = .semibold) -> UIFont {
@@ -89,6 +92,10 @@ final class KeyButton: UIControl {
   private let style: Style
   private var handler: () -> Void
   var travel: CGFloat = 3 { didSet { setNeedsLayout() } }
+  /// Drawn larger on a bigger screen (the scanner on a tablet): its corners, shine, shadow and
+  /// icon grow by this factor with its frame. The owner scales its type, `travel` and
+  /// `titleInset` to match. 1 on phones.
+  var scale: CGFloat = 1 { didSet { guard oldValue != scale else { return }; layer.shadowRadius = 6 * scale; inkFitted = nil; setNeedsLayout() } }
   /// A live indicator is independent of a momentary press.
   var latched = false { didSet { updateColors(); if remoteFace { setNeedsLayout() } } }
   /// The Remote's way out of a room whose game is gone: the key is red while it reads DISCONNECT.
@@ -205,37 +212,37 @@ final class KeyButton: UIControl {
       CATransaction.commit(); return
     }
     remoteRim.isHidden = true
-    let radius = min(bounds.height * 0.42, bounds.width * 0.42, 22)
+    let radius = min(bounds.height * 0.42, bounds.width * 0.42, 22 * scale)
     lip.frame = CGRect(x: 0, y: travel, width: bounds.width, height: bounds.height - travel)
     lip.cornerRadius = radius
     face.frame = CGRect(x: 0, y: down, width: bounds.width, height: bounds.height - travel)
     face.cornerRadius = radius
-    shine.frame = face.bounds.insetBy(dx: 2, dy: 2)
-    shine.cornerRadius = radius - 2
-    layer.shadowOffset = CGSize(width: 0, height: isHighlighted ? 2 : 5)
+    shine.frame = face.bounds.insetBy(dx: 2 * scale, dy: 2 * scale)
+    shine.cornerRadius = radius - 2 * scale
+    layer.shadowOffset = CGSize(width: 0, height: (isHighlighted ? 2 : 5) * scale)
     let body = face.frame
     let hasIcon = icon.image != nil, hasTitle = !(title.text ?? "").isEmpty
-    let iconSize = min(body.height * 0.48, 26)
+    let iconSize = min(body.height * 0.48, 26 * scale)
     if hasIcon && hasTitle {
-      let titleWidth = min(title.intrinsicContentSize.width, body.width - iconSize - 26)
-      let total = iconSize + 8 + titleWidth
+      let titleWidth = min(title.intrinsicContentSize.width, body.width - iconSize - 26 * scale)
+      let total = iconSize + 8 * scale + titleWidth
       icon.frame = CGRect(x: body.midX - total / 2, y: body.midY - iconSize / 2, width: iconSize, height: iconSize)
-      title.frame = CGRect(x: icon.frame.maxX + 8, y: body.minY, width: titleWidth, height: body.height)
+      title.frame = CGRect(x: icon.frame.maxX + 8 * scale, y: body.minY, width: titleWidth, height: body.height)
     } else if hasIcon {
       icon.frame = CGRect(x: body.midX - iconSize / 2, y: body.midY - iconSize / 2, width: iconSize, height: iconSize)
     } else if let base = inkFont {
       // Measured once per text and size, not per press: the press only moves the face.
-      let text = title.text ?? "", safe = Self.titleSafeArea(face: body, radius: radius, inset: titleInset)
+      let text = title.text ?? "", safe = Self.titleSafeArea(face: body, radius: radius, inset: titleInset, scale: scale)
       if inkFitted == nil || inkFitted!.text != text || inkFitted!.size != body.size {
         let ink = Paint.ink(text, font: base), k = Paint.inkScale(ink.box.size, inside: safe.size)
         let font = base.withSize(base.pointSize * k)
         // Where UIKit centres a single line, against where the ink's own centre is.
-        let offset = CGPoint(x: (ink.box.midX - ink.advance / 2) * k, y: font.ascender - font.lineHeight / 2 + ink.box.midY * k)
+        let offset = CGPoint(x: (ink.box.midX - ink.advance / 2) * k, y: font.ascender - font.lineHeight / 2 + Paint.letterMidY(text, font: base, ink: ink.box) * k)
         inkFitted = (text, body.size, font, offset)
       }
       let fitted = inkFitted!
       title.font = fitted.font
-      title.frame = CGRect(x: body.minX + 2, y: body.minY, width: body.width - 4, height: body.height)
+      title.frame = CGRect(x: body.minX + 2 * scale, y: body.minY, width: body.width - 4 * scale, height: body.height)
         .offsetBy(dx: safe.midX - body.midX - fitted.offset.x, dy: safe.midY - body.midY - fitted.offset.y)
     } else {
       title.frame = body.insetBy(dx: titleInset, dy: 0)
@@ -244,9 +251,9 @@ final class KeyButton: UIControl {
   }
   /// The content area an ink-fitted title keeps to on a face: clear of the round ends (more than
   /// half the corner radius at each end, plus a little more on wider keys, never less than the
-  /// key's own inset) and 42% of the face's height, centred.
-  static func titleSafeArea(face: CGRect, radius: CGFloat, inset: CGFloat) -> CGRect {
-    let side = min(face.width * 0.3, max(inset + 4, radius * 0.6 + face.width * 0.04))
+  /// key's own inset) and 42% of the face's height, centred. `scale` is the key's (`KeyButton.scale`).
+  static func titleSafeArea(face: CGRect, radius: CGFloat, inset: CGFloat, scale: CGFloat = 1) -> CGRect {
+    let side = min(face.width * 0.3, max(inset + 4 * scale, radius * 0.6 + face.width * 0.04))
     let height = face.height * 0.42
     return CGRect(x: face.minX + side, y: face.midY - height / 2, width: max(1, face.width - 2 * side), height: height)
   }

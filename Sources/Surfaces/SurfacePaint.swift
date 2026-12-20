@@ -315,6 +315,11 @@ enum SurfacePaint {
   }
   struct Live { var turn: SurfaceTurn?, menu = true, blink = true, entry: [String]?, slots: Int?, tip = "", timerLeft: Double?, flash: SurfaceFlash?, flashAge: Double = 0 }
   static func tone(_ name: String, _ fallback: UIColor) -> UIColor { ["good":c("#1d6b2a"),"bad":c("#8a1d16"),"alert":c("#8a5a00")][name] ?? fallback }
+  /// The bottom of the LCD meter's cells. Beside a timer in a strip's side column the timer's bar sits at mid-height,
+  /// so the meter takes the bottom row under it (Ink Heist's drawing screen put its INK row on the bar).
+  static func meterBaseline(gy: CGFloat, gh: CGFloat, pad: CGFloat, stacked: Bool, side: CGFloat, timer: Bool, statsTop: CGFloat, timerBlock: CGFloat, small: CGFloat) -> CGFloat {
+    stacked ? statsTop+timerBlock+small*1.05 : side > 0 && timer ? gy+gh-pad : gy+gh-pad-(timer ? 15 : 5)
+  }
   static func timerText(_ seconds: Double) -> String { let v = Int(ceil(seconds)); return String(format:"%d:%02d", v / 60, v % 60) }
   @discardableResult static func lcd(_ ctx: CGContext, _ r: CGRect, _ t: PadTheme, _ n: SurfaceNode, _ live: Live) -> ControllerGeometry.WrappedText? {
     let g = lcdGeometry(r,withMenu:live.menu,quick:n.quick,minimum:n.keyMinimum), b = g.glass, gx = b.minX, gy = b.minY, gw = b.width, gh = b.height, ink = t.lcdInk
@@ -328,7 +333,8 @@ enum SurfacePaint {
       if lit { ctx.saveGState(); shadow(ctx,8,0,0,color); Paint.radial(ctx, lamp, [color.shade(0.6),color,color.shade(-0.4)], center: CGPoint(x:gx + pad + 4,y:gy + pad + 4), radius:8); ctx.restoreGState() }
       titleX += 16
     }
-    let title = (n.title.isEmpty ? live.turn.map { $0.you ? tr("YOUR TURN") : tr("{0}'S TURN", $0.name.isEmpty ? tr("PLAYER") : $0.name) } ?? "" : n.title).uppercased()
+    // Another player's name, sent by the game, by the name rule (L10n.Catalog.nameIsTheLanguages).
+    let title = (n.title.isEmpty ? live.turn.map { $0.you ? tr("YOUR TURN") : tr("{0}'S TURN", $0.name.isEmpty ? tr("PLAYER") : L10n.surfaceName($0.name)) } ?? "" : n.title).uppercased()
     let left = live.timerLeft ?? n.timer?.left ?? 0
     let large = gh > 170, stats = n.timer != nil || n.meter != nil
     let side = g.strip && !large && stats ? min(gw*0.3,180) : 0
@@ -359,7 +365,7 @@ enum SurfacePaint {
     }
     if let m = n.meter {
       let sx = side > 0 ? gx+gw-pad-side : gx+pad, sw = side > 0 ? side : gw-pad*2
-      let y = stacked ? statsTop+timerBlock+small*1.05 : gy+gh-pad-(n.timer != nil ? 15 : 5)
+      let y = meterBaseline(gy:gy,gh:gh,pad:pad,stacked:stacked,side:side,timer:n.timer != nil,statsTop:statsTop,timerBlock:timerBlock,small:small)
       let lw = label(ctx,m.label.uppercased(),sx,y-small*0.4,small,ink,align:"left",pixel:true,maxWidth:sw*0.45)
       segments(ctx,sx+lw+8,y-small*0.8,max(1,sw-lw-8),max(3,small*0.8),m.value/m.max,ink,10)
     }
@@ -381,11 +387,12 @@ enum SurfacePaint {
         let cx = x + CGFloat(i) * (cell + gap), top = y - cell * 0.55, h = cell * 1.1
         ctx.setFillColor(ink.withAlphaComponent(20 / 255).cgColor); ctx.fill(CGRect(x:cx,y:top,width:cell,height:h))
         ctx.setFillColor((i == chars.count && blink ? ink : ink.withAlphaComponent(0.4)).cgColor); let line = max(2.5,cell * 0.1); ctx.fill(CGRect(x:cx,y:top + h - line,width:cell,height:line))
-        if i < chars.count { label(ctx,chars[i].uppercased(),cx + cell / 2,y - cell * 0.04,cell * 0.72,ink,pixel:true) }
+        // What the player typed, in their language's capitals (şiir reads ŞİİR in Turkish).
+        if i < chars.count { label(ctx,L10n.typedCapitals(chars[i]),cx + cell / 2,y - cell * 0.04,cell * 0.72,ink,pixel:true) }
       }
       return
     }
-    let text = chars.joined().uppercased(), s = fitSize(text + "M",width,size,min:10), w = label(ctx,text,x,y,s,ink,align:"left",pixel:true)
+    let text = L10n.typedCapitals(chars.joined()), s = fitSize(text + "M",width,size,min:10), w = label(ctx,text,x,y,s,ink,align:"left",pixel:true)
     if blink { ctx.setFillColor(ink.cgColor); ctx.fill(CGRect(x:x + w + 3,y:y - s * 0.5,width:max(2,s * 0.12),height:s)) }
   }
   static func strokes(_ ctx: CGContext, _ r: CGRect, _ strokes: [SurfaceStroke]) {

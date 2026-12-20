@@ -28,19 +28,51 @@ final class ControllerNoticeTests: XCTestCase {
   }
   @MainActor func testRepeatedStatesDoNotRepeatNoticesAndNamesStayBounded() {
     let session = ControllerSession(); defer { session.close() }
-    var messages = [String](); session.onNotice = { messages.append($0) }
+    var messages = [String](), names = [[String]](); session.onNotice = { messages.append($0); names.append($1) }
     func players(_ values: [[String: Any]], host: Bool = true) {
       session.receiveRoomState(["room":["host":host,"players":values]])
     }
     players([]); XCTAssertTrue(messages.isEmpty)
     let ada: [String: Any] = ["id":"p2","name":"Ada","connected":true]
     players([ada]); players([ada]); XCTAssertEqual(messages,["Ada joined."])
+    // The other player's name goes with the notice, for the name rule where it is drawn.
+    XCTAssertEqual(names,[["Ada"]])
     players([["id":"p2","name":"Ada","connected":false]])
     XCTAssertEqual(messages.last,"Ada left.")
     players([ada],host:false); XCTAssertEqual(messages.count,2)
     players([ada]); XCTAssertEqual(messages.count,2)
     players([]); XCTAssertEqual(messages.last,"Ada left.")
     session.close(); players([ada]); XCTAssertEqual(messages.count,3,"A new room starts with a baseline, not a list of joins")
+  }
+  func testAComputersNameTravelsWithTheNoticesThatNameIt() throws {
+    // Words that name the computer carry its name, for the name rule where they are drawn in
+    // capitals (L10n.Catalog.nameIsTheLanguages); English capitals are as before.
+    let reach = ConnectionIssue.make("L2", computer: "Mini PC")
+    XCTAssertEqual(reach.names, ["Mini PC"])
+    XCTAssertEqual(LCDNotice(reach).names, ["Mini PC"])
+    XCTAssertTrue(LCDNotice(reach).shownText.hasPrefix("COULD NOT REACH MINI PC ON THIS WI-FI."), LCDNotice(reach).shownText)
+    XCTAssertEqual(ConnectionIssue.make("J4", computer: "Mini PC").names, [], "words without the name")
+    XCTAssertEqual(ConnectionIssue.make("J2").names, [], "Your computer is the app's own words")
+    XCTAssertEqual(try XCTUnwrap(ConnectionIssue.desktopProblem(["code": "system"], computer: "Gaming PC", os: "Windows")).names, ["Gaming PC"])
+    XCTAssertEqual(LCDNotice(text: "Ada joined.", names: ["Ada"]).shownText, "ADA JOINED.")
+  }
+  @MainActor func testAGamesOwnModeNameKeepsEnglishCapitalsAndAKeyProfileTheNameRule() {
+    // A game's own name for its mode is the game's words: English capitals, as its LCD lines are
+    // (a Turkish phone shows ŞIMŞEK MODU and MINI GOLF, never MİNİ GOLF), as on Android. A key
+    // profile's name is a name from elsewhere, drawn by the name rule.
+    let saved = ControllerMode.saved; ControllerMode.saved = .gamepad; defer { ControllerMode.saved = saved }
+    let controller = GameViewController(); controller.loadViewIfNeeded()
+    defer { controller.session.close() }
+    controller.view.frame = CGRect(x:0,y:0,width:874,height:402)
+    controller.render(["kind":"gamepad","modeName":"Mini Golf"])
+    var notice = controller.pad.screen.notice
+    XCTAssertEqual(notice?.identifier,"controller-mode"); XCTAssertEqual(notice?.fromGame,true)
+    XCTAssertEqual(notice?.names,[]); XCTAssertEqual(notice?.shownText,"MINI GOLF")
+    controller.render(["kind":"gamepad","profileName":"Racing"])
+    notice = controller.pad.screen.notice
+    XCTAssertEqual(notice?.identifier,"controller-mode"); XCTAssertEqual(notice?.fromGame,false); XCTAssertEqual(notice?.names,["Racing"])
+    var game = LCDNotice(text:"Şimşek modu"); game.fromGame = true
+    XCTAssertEqual(game.shownText,"ŞIMŞEK MODU")
   }
   @MainActor func testNoticesNeverChangeAnyControllerOrControlFrame() {
     let saved = ControllerMode.saved; defer { ControllerMode.saved = saved }

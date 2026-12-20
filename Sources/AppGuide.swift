@@ -293,7 +293,7 @@ final class AppGuide: UIView, UIScrollViewDelegate {
       index = i
       let t = order[i % order.count]
       UIView.transition(with: phone.screen, duration: 0.4, options: .transitionCrossDissolve) { showcase.skinName = t.id }
-      page?.document.heading = t.name.uppercased() + (t.pro ? " · PRO" : " · " + tr("FREE"))
+      page?.document.heading = t.name.shownUppercased + (t.pro ? " · PRO" : " · " + tr("FREE"))
     }
     showFinish(0)
     // Button sparks: each tap picks the next style; the showcase's presses throw it.

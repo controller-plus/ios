@@ -108,9 +108,11 @@ final class LinkKeyFitTests: XCTestCase {
           XCTAssertGreaterThanOrEqual(box.minX - key.minX, size.width * (1 - part) / 2 - 0.01, name + ": clear of the left end")
           XCTAssertGreaterThanOrEqual(key.maxX - box.maxX, size.width * (1 - part) / 2 - 0.01, name + ": clear of the right end")
           XCTAssertLessThanOrEqual(box.height, size.height * 0.42 + 0.01, name)
-          XCTAssertEqual(box.midX, key.midX, accuracy: 0.01, name); XCTAssertEqual(box.midY, key.midY + 1, accuracy: 0.01, name)
           // Never enlarged, never stretched: the natural ink at most, in its own proportions.
           let natural = Paint.glyphs(word, font: Paint.rounded(website ? 13 : 12, .black), center: .zero).boundingBoxOfPath
+          // The letters sit centred; accents (a cedilla, an İ's dot) hang outside the centring, so the
+          // ink's own middle sits off by where the natural ink's middle sits from the letters' (0).
+          XCTAssertEqual(box.midX, key.midX, accuracy: 0.01, name); XCTAssertEqual(box.midY, key.midY + 1 + natural.midY * box.width / natural.width, accuracy: 0.01, name)
           XCTAssertLessThanOrEqual(box.width, natural.width + 0.01, name)
           XCTAssertEqual(box.width / box.height, natural.width / natural.height, accuracy: 0.01, name)
         }
@@ -139,9 +141,10 @@ final class LinkKeyFitTests: XCTestCase {
             let face = CGRect(x: 0, y: 0, width: width, height: 48 - key.travel)
             let safe = KeyButton.titleSafeArea(face: face, radius: min(48 * 0.42, width * 0.42, 22), inset: 5)
             XCTAssertGreaterThanOrEqual(safe.minX, 9, name + ": visible padding at each end")
-            let up = drawnInk(key)
-            XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(up), "\(name): \(up) inside \(safe)")
-            XCTAssertEqual(up.midX, safe.midX, accuracy: 0.5, name); XCTAssertEqual(up.midY, safe.midY, accuracy: 0.5, name)
+            let up = drawnInk(key), letters = drawnLetters(key)
+            XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(letters), "\(name): letters \(letters) inside \(safe)")
+            XCTAssertTrue(face.contains(up), "\(name): the whole ink \(up), accents too, on the face \(face)")
+            XCTAssertEqual(up.minX, safe.minX + (safe.width - up.width) / 2, accuracy: 0.5, name); XCTAssertEqual(letters.midY, safe.midY, accuracy: 0.5, name)
             XCTAssertLessThanOrEqual(key.title.font.pointSize, 10.001, name + ": never enlarged")
             XCTAssertEqual(key.title.numberOfLines, 1, name)
             XCTAssertLessThanOrEqual(Paint.ink(word, font: key.title.font).advance, key.title.bounds.width + 0.01, name + ": UIKit has no reason to shrink or cut it")
@@ -163,6 +166,35 @@ final class LinkKeyFitTests: XCTestCase {
   private func drawnInk(_ key: KeyButton) -> CGRect {
     let f = key.title.font!, label = key.title.frame, ink = Paint.ink(key.title.text ?? "", font: f)
     return ink.box.offsetBy(dx: label.midX - ink.advance / 2, dy: label.midY - f.lineHeight / 2 + f.ascender)
+  }
+  /// The same for the title's letters without their accents (the part the key centres).
+  private func drawnLetters(_ key: KeyButton) -> CGRect {
+    let f = key.title.font!, text = key.title.text ?? "", ink = drawnInk(key)
+    let plain = Paint.ink(text.folding(options: .diacriticInsensitive, locale: nil).precomposedStringWithCanonicalMapping, font: f).box
+    let mid = ink.midY + Paint.letterMidY(text, font: f, ink: Paint.ink(text, font: f).box) - Paint.ink(text, font: f).box.midY
+    return CGRect(x: ink.minX, y: mid - plain.height / 2, width: ink.width, height: plain.height)
+  }
+  /// Words with accents sit by their letters: PAYLAŞ's cedilla hangs below like a descender and
+  /// KOD GİR's dot above, so neither word rides high or low (Kaan's Turkish scanner, 19 Dec 2026).
+  func testAccentsHangOutsideTheCentring() {
+    // The pixel face draws Latin-1's accents itself (Turkish's İ Ş Ğ arrive with the Turkish branch).
+    let cases: [(UIFont, [(String, String, Bool)])] = [
+      (Paint.rounded(12, .black), [("PAYLAŞ", "PAYLAS", true), ("KOD GİR", "KOD GIR", false), ("ÇIKIŞ", "CIKIS", true), ("AUSWÄHLEN", "AUSWAHLEN", false)]),
+      (Theme.pixel(10, bold: true), [("FRANÇAIS", "FRANCAIS", true), ("AUSWÄHLEN", "AUSWAHLEN", false)])]
+    for (font, words) in cases {
+      for (word, letters, below) in words {
+        let w = Paint.glyphs(word, font: font, center: CGPoint(x: 50, y: 20)).boundingBoxOfPath
+        let l = Paint.glyphs(letters, font: font, center: CGPoint(x: 50, y: 20)).boundingBoxOfPath
+        let name = "\(word) \(font.fontName)"
+        XCTAssertEqual(l.midY, 20, accuracy: 0.01, name)
+        if below { XCTAssertEqual(w.minY, l.minY, accuracy: 0.01, name + ": the letters' tops line up"); XCTAssertGreaterThan(w.maxY, l.maxY + 0.5, name) }
+        else { XCTAssertEqual(w.maxY, l.maxY, accuracy: 0.01, name + ": the letters' feet line up"); XCTAssertLessThan(w.minY, l.minY - 0.5, name) }
+      }
+      for plain in ["SHARE", "WEBSITE / APP"] + (font.fontName.contains("Silkscreen") ? [] : ["共有", "공유"]) {
+        let box = Paint.glyphs(plain, font: font, center: CGPoint(x: 50, y: 20)).boundingBoxOfPath
+        XCTAssertEqual(box.midY, 20, accuracy: 0.01, plain + ": a word without accents is centred by its ink, as before")
+      }
+    }
   }
 }
 

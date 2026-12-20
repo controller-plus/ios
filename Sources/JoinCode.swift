@@ -109,15 +109,11 @@ enum JoinCode {
     static var unavailable: String { tr("CAN'T CHECK THE CODE RIGHT NOW. SCAN THE QR INSTEAD.") }
     static func joining(_ name: String?) -> String {
       guard let name, !name.isEmpty else { return tr("COMPUTER FOUND. JOINING…") }
-      return tr("JOINING {0}…", name.shownUppercased)
+      // The computer's name in capitals by the name rule: MINI PC, never MİNİ PC.
+      return tr("JOINING {0}…", L10n.nameCapitals(name))
     }
   }
-  /// The name a join link gives itself, if any (games may name themselves; computers do not).
-  static func name(in link: String) -> String? {
-    let fields = URLComponents(string: "?" + (URLComponents(string: link)?.fragment ?? ""))?.queryItems ?? []
-    guard let raw = fields.first(where: { ["name", "title"].contains($0.name) })?.value else { return nil }
-    let clean = String(raw.unicodeScalars.filter { ![.control, .format].contains($0.properties.generalCategory) })
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    return clean.isEmpty ? nil : String(clean.prefix(32))
-  }
+  /// The name a join link gives itself, if any (games may name themselves; a computer's
+  /// controller.plus link carries its name).
+  static func name(in link: String) -> String? { JoinLink.name(in: link, limit: 32) }
 }

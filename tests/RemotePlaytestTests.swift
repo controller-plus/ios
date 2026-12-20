@@ -97,7 +97,7 @@ final class RemotePlaytestTests: XCTestCase {
       let remote = descendants(controller.view).compactMap { $0 as? RemoteView }.first
       XCTAssertNotNil(remote)
       XCTAssertFalse(remote?.screen.noticeView.isHidden ?? true,"The warning must be visible on Remote's LCD")
-      controller.session.onNotice?("Next point")
+      controller.session.onNotice?("Next point", [])
       controller.render(game)
       XCTAssertEqual(controller.pad.screen.notice?.text,"Next point","Repeated readouts must not repeat the warning")
       UserDefaults.standard.set(false,forKey:"feedback.sound")
@@ -116,7 +116,7 @@ final class RemotePlaytestTests: XCTestCase {
       controller.render(["kind":"gamepad","title":"Old game"])
       controller.session.onFrame?("feedback",["mode":"rumble","low":0.8,"high":0.3,"durationMs":160.0])
       XCTAssertTrue(controller.pad.screen.notice?.text.contains("RUMBLE IS OFF") == true)
-      controller.session.onNotice?("Point")
+      controller.session.onNotice?("Point", [])
       controller.session.onFrame?("haptic",["intensity":0.9])
       XCTAssertEqual(controller.pad.screen.notice?.text,"Point")
       controller.session.onFrame?("feedback",["mode":"cue","cue":"game.hit"])

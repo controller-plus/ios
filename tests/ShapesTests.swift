@@ -655,6 +655,11 @@ final class ShapesTests: XCTestCase {
     let bay = PairingBay(screen: pad.screen)
     bay.lastComputer = "Studio Mac"; bay.show(.pair)
     XCTAssertEqual(pad.screen.prompt?.footer, "play on Studio Mac"); XCTAssertEqual(pad.screen.prompt?.footerKey, true)
+    // The computer's name goes with the words, for the name rule; English capitals as before.
+    XCTAssertEqual(pad.screen.prompt?.names, ["Studio Mac"])
+    XCTAssertTrue(painted(pad.screen).contains("✕ PLAY ON STUDIO MAC"))
+    bay.show(.waiting("Bumper Circuit", isName: true)); XCTAssertEqual(pad.screen.prompt?.names, ["Bumper Circuit"])
+    bay.show(.waiting(tr("Your game"))); XCTAssertEqual(pad.screen.prompt?.names, [])
     // The wheel, the flight stick and the Remote draw their own key.
     let wheel = WheelView(frame: CGRect(x: 0, y: 0, width: 874, height: 402)), flight = FlightView(frame: CGRect(x: 0, y: 0, width: 874, height: 402))
     for surface in [wheel, flight] as [DrawnSurface] { surface.theme = PadTheme.named("classic"); surface.labelSet = .classic }
