@@ -3,6 +3,20 @@ import XCTest
 @testable import ControllerPlus
 
 final class RemotePlaytestTests: XCTestCase {
+  func testRumbleRejectsBacklogWithoutBlockingStopOrStrongerHits() {
+    var gate = GameRumbleGate()
+    XCTAssertTrue(gate.allow(now: 0, milliseconds: 115, strength: 0.6))
+    for n in 1...360 {
+      XCTAssertFalse(gate.allow(now: Double(n)/180, milliseconds: 115, strength: 0.6))
+    }
+    XCTAssertTrue(gate.allow(now: 2.01, milliseconds: 170, strength: 1))
+    XCTAssertTrue(gate.allow(now: 2.02, milliseconds: 0, strength: 0))
+    XCTAssertTrue(gate.allow(now: 2.03, milliseconds: 95, strength: 0.4))
+    XCTAssertTrue(gate.allow(now: 2.3, milliseconds: 95, strength: 0.4))
+    XCTAssertTrue(gate.allow(now: 2.31, milliseconds: 250, strength: 0.4))
+    XCTAssertTrue(gate.allow(now: 2.435, milliseconds: 250, strength: 0.4))
+  }
+
   private func q(_ axis: Int, _ angle: Double) -> [Double] {
     var value = [0.0,0,0,cos(angle/2)]; value[axis] = sin(angle/2); return value
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.22.3 (2026-12-22)
+
+Repeated short game impacts no longer restart the motor continuously. Stronger hits, stop commands and sustained virtual gamepad rumble remain available.
+
 ## 1.22.2 (2026-12-21)
 
 Controller buttons move and give sound and vibration feedback during pairing when enabled. A key held through a connection change must be released before it can send a new press.

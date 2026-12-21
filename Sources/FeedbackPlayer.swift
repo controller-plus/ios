@@ -12,7 +12,26 @@ private final class SoundTrust: NSObject, URLSessionTaskDelegate, @unchecked Sen
   func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+// Short impacts are impulses. A dense stream of repeats must go quiet without
+// extending the motor timer. Longer virtual-gamepad refreshes are continuous.
+struct GameRumbleGate {
+  private var quietUntil = 0.0
+  private var strength = 0.0
+
+  mutating func allow(now: Double, milliseconds: Double, strength next: Double) -> Bool {
+    if milliseconds <= 0 || milliseconds >= 250 || next <= 0 { self = Self(); return true }
+    if now < quietUntil && next <= strength + 0.02 {
+      quietUntil = max(quietUntil, now + 0.08)
+      return false
+    }
+    quietUntil = now + (milliseconds + 35) / 1000
+    strength = next
+    return true
+  }
+}
+
 @MainActor final class FeedbackPlayer {
+  private var rumbleGate = GameRumbleGate()
   var result: (([String: Any]) -> Void)?
   private let defaults = UserDefaults.standard
   var sound: Bool { get { defaults.object(forKey: "feedback.sound") as? Bool ?? true } set { stop(); defaults.set(newValue, forKey: "feedback.sound") } }
@@ -48,7 +67,7 @@ private final class SoundTrust: NSObject, URLSessionTaskDelegate, @unchecked Sen
   func stop(_ channel: String = "all") {
     generation += 1
     if channel != "vibration" { players.forEach { $0.stop() }; players.removeAll() }
-    if channel != "sound" { try? motor?.stop(atTime: CHHapticTimeImmediate); motor = nil }
+    if channel != "sound" { rumbleGate = GameRumbleGate(); try? motor?.stop(atTime: CHHapticTimeImmediate); motor = nil }
   }
   func clearCache() { cancelDownloads(); stop(); prepared.removeAll(); preparedOrder.removeAll(); preparedBytes.removeAll(); for file in (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: file) } }
   private func validID(_ s: String) -> Bool { s.range(of: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", options: .regularExpression) != nil }
@@ -174,8 +193,22 @@ private final class SoundTrust: NSObject, URLSessionTaskDelegate, @unchecked Sen
     guard active, UIApplication.shared.applicationState == .active else { return }
     let now = ProcessInfo.processInfo.systemUptime; tokens = min(20, tokens+(now-last)*10); last = now
     func report(_ status: String) { if let id = f["id"] as? String, validID(id) { result?(["id": id, "status": status]) } }
+    if mode == "rumble" {
+      guard let low = f["low"] as? Double, let high = f["high"] as? Double,
+        let ms = f["durationMs"] as? Double, low.isFinite, high.isFinite, ms.isFinite,
+        (0...1).contains(low), (0...1).contains(high), (0...5000).contains(ms) else { return }
+      let strength = max(low, high)
+      if ms == 0 || strength == 0 { stop("vibration"); report("played"); return }
+      guard tokens >= 1, rumbleGate.allow(now: now, milliseconds: ms, strength: strength) else {
+        report("rate_limited"); return
+      }
+      tokens -= 1
+      try? motor?.stop(atTime: CHHapticTimeImmediate)
+      let played = haptic([["atMs": 0, "durationMs": ms, "intensity": strength, "sharpness": high]])
+      report(played ? "played" : "unavailable")
+      return
+    }
     guard tokens >= 1 else { report("rate_limited"); return }; tokens -= 1
-    if mode == "rumble" { guard let low = f["low"] as? Double, let high = f["high"] as? Double, let ms = f["durationMs"] as? Double, low.isFinite, high.isFinite, ms.isFinite, (0...1).contains(low), (0...1).contains(high), (0...5000).contains(ms) else { return }; try? motor?.stop(atTime: CHHapticTimeImmediate); let played = ms > 0 && haptic([["atMs": 0, "durationMs": ms, "intensity": max(low,high), "sharpness": high]]); report(played ? "played" : "unavailable"); return }
     guard mode == "cue", let id = f["cue"] as? String, validID(id), let fallback = builtin[(catalog[id]?["fallback"] as? String) ?? id] ?? builtin["ui.tap"] else { return }
     let volume = f["volume"] as? Double ?? 1; guard volume.isFinite, (0...1).contains(volume) else { return }
     let custom = catalog[id], selected = custom ?? fallback
