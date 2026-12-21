@@ -34,6 +34,33 @@ final class PartsTests: XCTestCase {
   }
   override func tearDown() { PadLayout.Triggers.saved = .inner; super.tearDown() }
 
+  @MainActor func testAnalogTravelAndReleaseOnBothBodies() {
+    for compact in [false, true] {
+      let p = Self.pad(PartsChoice(left: "stick-buttons", right: "stick-dpad", shoulders: "lr"), compact: compact)
+      guard let controls = p.layout.parts?.controls else { return XCTFail("Missing stick layout") }
+      let sticks = controls.filter { $0.kind == .stick }
+      XCTAssertEqual(sticks.count, 2)
+      for c in sticks {
+        let axis = c.control.sends == "stick.right" ? 2 : 0
+        let points: [(CGFloat, Double)] = [(0.02, 0), (0.25, 0.193), (0.5, 0.45), (0.75, 0.737), (0.98, 1)]
+        for (fraction, expected) in points {
+          p.simulateTouches([CGPoint(x: c.center.x + c.radius! * fraction, y: c.center.y)])
+          let state = p.pressedForTesting
+          XCTAssertEqual(state.axes[axis], expected, accuracy: 0.002)
+          XCTAssertEqual(state.axes[axis + 1], 0, accuracy: 0.001)
+          XCTAssertEqual(state.axes[2 - axis], 0)
+          if expected > 0 {
+            let packet = Wire.encodeInput(state, seq: 1)
+            XCTAssertEqual(packet[3] & 1, 1)
+            if packet.count >= 10 { XCTAssertEqual(Double(packet[6 + axis]) / 127, expected, accuracy: 0.005) }
+          }
+        }
+        p.simulateTouches([])
+        XCTAssertTrue(p.pressedForTesting.axes.allSatisfy { $0 == 0 })
+      }
+    }
+  }
+
   // MARK: Pressing
 
   /// Where a finger presses a control: a cap's centre, a D-pad's up arm, a stick pushed right.

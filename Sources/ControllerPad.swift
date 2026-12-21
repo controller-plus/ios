@@ -1,5 +1,19 @@
 import UIKit
 
+// The plastic cap has a short painted travel. A thumb can use the entire well.
+// Keep this radial curve in sync with Android and the browser controller.
+enum TouchStick {
+  static func vector(_ point: CGPoint, center: CGPoint, radius: CGFloat) -> CGPoint {
+    let x = point.x - center.x, y = point.y - center.y
+    let length = hypot(x, y)
+    guard radius.isFinite, radius > 0, length.isFinite, length > radius * 0.04 else { return .zero }
+    // Quiet center, full output near the rim, and extra precision for small pushes.
+    let t = min(1, (length / radius - 0.04) / 0.92)
+    let gain = t * (0.8 + 0.2 * t) / length
+    return CGPoint(x: x * gain, y: y * gain)
+  }
+}
+
 /// Haptics for the controller: prepared generators so every press lands instantly.
 @MainActor final class Haptics {
   static let shared = Haptics()
@@ -789,11 +803,7 @@ final class ControllerPad: UIView {
     return Self.dpadDirections(angle: atan2(dy, dx) * 180 / .pi, console: false)
   }
   private func partStick(_ c: PlacedPartControl, _ point: CGPoint) -> CGPoint {
-    let p = design(point), reach = layout.kind == .compact ? c.travel : c.radius! * 0.72
-    var v = CGPoint(x: (p.x - c.center.x) / reach, y: (p.y - c.center.y) / reach)
-    let length = hypot(v.x, v.y)
-    if length > 1 { v = CGPoint(x: v.x / length, y: v.y / length) }
-    return v
+    TouchStick.vector(design(point), center: c.center, radius: c.radius ?? 0)
   }
   /// Sparks where a part button was pressed, in its own colour.
   private func partBurst(_ c: PlacedPartControl) {
@@ -1559,11 +1569,7 @@ final class ControllerPad: UIView {
   }
   private func stick(_ i: Int, _ point: CGPoint) -> CGPoint {
     guard let c = i == 0 ? layout.leftStick : layout.rightStick else { return .zero }
-    let p = design(point), reach = layout.kind == .compact ? layout.stickWell-layout.stickCap*0.92 : layout.stickWell*0.72
-    var v = CGPoint(x: (p.x - c.x) / reach, y: (p.y - c.y) / reach)
-    let length = hypot(v.x, v.y)
-    if length > 1 { v = CGPoint(x: v.x / length, y: v.y / length) }
-    return v
+    return TouchStick.vector(design(point), center: c, radius: layout.stickWell)
   }
   override func touchesBegan(_ list: Set<UITouch>, with event: UIEvent?) {
     for t in list {

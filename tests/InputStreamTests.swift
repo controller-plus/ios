@@ -2,6 +2,30 @@ import XCTest
 @testable import ControllerPlus
 
 final class InputStreamTests: XCTestCase {
+  @MainActor func testAnalogSweepToDesktopPeer() throws {
+    let (session, _, peer, _) = try fixture()
+    for radius in [84.0, 122, 126] {
+      var previous = 0
+      for percent in stride(from: 5, through: 95, by: 5) {
+        let distance = radius * Double(percent) / 100
+        let v = TouchStick.vector(CGPoint(x: distance, y: 0), center: .zero, radius: radius)
+        session.controls.axes[0] = v.x
+        session.sendInput(force: true)
+        let frame = try XCTUnwrap(peer.sentInput.last)
+        guard frame.count >= 10 else { return XCTFail("Missing stick bytes") }
+        let raw = Int(frame[6])
+        XCTAssertGreaterThan(raw, previous)
+        XCTAssertLessThan(raw, 127)
+        previous = raw
+      }
+      let diagonal = TouchStick.vector(CGPoint(x: -radius * 3, y: radius * 4), center: .zero, radius: radius)
+      XCTAssertEqual(diagonal.x, -0.6, accuracy: 0.0001)
+      XCTAssertEqual(diagonal.y, 0.8, accuracy: 0.0001)
+      session.neutral()
+      XCTAssertEqual((peer.sentInput.last?[3] ?? 1) & 1, 0)
+    }
+  }
+
   @MainActor private func fixture() throws -> (ControllerSession, RememberedComputer, RecordingDrainPeer, RecordingDrainSocket) {
     let computer = RememberedComputer(id: "input-stream-test", name: "Test", os: "macOS", host: "127.0.0.1", port: 49639,
       path: "/ws", fingerprint: PinFixtures.leafPin, origin: "http://127.0.0.1:49631", lastUsed: Date(),
