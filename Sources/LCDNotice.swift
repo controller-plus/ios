@@ -259,12 +259,44 @@ final class SurfaceStatusPanel: UIView {
   } }
   var connectionSuspended = false { didSet { updateSelect() } }
   private func updateSelect() { selectKey.isEnabled = !connectionSuspended || disconnects }
+
+  // Disabled SELECT remains disabled for actions and accessibility. Capture its
+  // touch here so restoring the connection under a finger cannot activate it.
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard let hit = super.hitTest(point, with: event) else { return nil }
+    if !selectKey.isEnabled && selectKey.frame.contains(point) { return self }
+    return hit
+  }
+  private var localSelect: UITouch?
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    guard localSelect == nil, !selectKey.isEnabled,
+          let touch = touches.first(where: { selectKey.frame.contains($0.location(in: self)) })
+    else { super.touchesBegan(touches, with: event); return }
+    localSelect = touch
+    selectKey.hapticsOnPress = false
+    selectKey.isHighlighted = true
+    selectKey.hapticsOnPress = true
+    PressFeedback.press(.small)
+  }
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    guard let localSelect, touches.contains(localSelect) else { super.touchesEnded(touches, with: event); return }
+    self.localSelect = nil
+    selectKey.isHighlighted = false
+  }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+    guard let localSelect, touches.contains(localSelect) else { super.touchesCancelled(touches, with: event); return }
+    self.localSelect = nil
+    selectKey.isHighlighted = false
+  }
   override init(frame: CGRect) {
     super.init(frame:frame)
     plastic.colors = [UIColor.hex("#e3e0d8").cgColor,UIColor.hex("#cac6bd").cgColor,UIColor.hex("#aaa69e").cgColor]
     plastic.cornerRadius = 24; layer.addSublayer(plastic)
     layer.cornerRadius = 24; layer.borderWidth = 1; layer.borderColor = UIColor.hex("#ebe7dd").cgColor
-    for key in [selectKey,menuKey] { key.title.font = Theme.pixel(9,bold:true) }
+    for key in [selectKey,menuKey] {
+      key.title.font = Theme.pixel(9,bold:true)
+      key.addAction(UIAction { _ in KeySounds.shared.play(.small) }, for: .touchDown)
+    }
     selectKey.accessibilityIdentifier = "surface-rail-select"; menuKey.accessibilityIdentifier = "surface-rail-menu"
     for part in [lcd,selectKey,menuKey] { addSubview(part) }
     lcd.show(LCDNotice(text:tr("Ready to play.")))

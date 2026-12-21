@@ -23,7 +23,13 @@ final class GameSurfaceView: UIView {
   /// Independent of app focus: stale private state must never keep accepting game actions.
   var connectionSuspended = false { didSet {
     guard oldValue != connectionSuspended else { return }
-    if connectionSuspended { cancelTouches(); timer?.invalidate(); timer = nil }
+    if connectionSuspended {
+      // Release the host immediately. A finger still resting on a key can only lift it.
+      let down = pointers.filter { $0.value.isCap }.mapValues { $0.id }
+      cancelTouches()
+      localPresses = down
+      timer?.invalidate(); timer = nil
+    }
     setNeedsLayout(); rebuildAccessibility(); redraw()
   } }
   private let noticeScreen = LCDScreen()
@@ -54,6 +60,11 @@ final class GameSurfaceView: UIView {
   /// such as a timer must not pile up an image for every value it has shown).
   private var keyImages: [String: (look: String, image: UIImage)] = [:]
   private var pointers: [AnyHashable: Target] = [:]
+  // IDs only. These contacts cannot run a command, even if pairing finishes before lift.
+  private var localPresses: [AnyHashable: String] = [:]
+  func isKeyDown(_ id: String) -> Bool {
+    localPresses.values.contains(id) || pointers.values.contains { $0.id == id }
+  }
   private var accent: (source: Target, pointer: AnyHashable?, selected: String?)?
   /// The touch targets of the round MENU and quick keys beside each LCD: the accent chooser stays clear of them.
   private var roundKeys: [CGRect] {
@@ -134,7 +145,7 @@ final class GameSurfaceView: UIView {
     // Detach timers and contacts before invoking application callbacks.
     let old = Array(pointers.values), accessible = Set(accessibleReleases.keys)
     accessibleReleases.values.forEach { $0.cancel() }; accessibleReleases.removeAll()
-    accent = nil; revealed = []; pointers.removeAll(); clearGestures()
+    accent = nil; revealed = []; pointers.removeAll(); localPresses.removeAll(); clearGestures()
     SurfaceSteps.run([
       { self.trackpad.cancel() },
       { if let target = old.first(where: { $0.kind == .draw }) { self.finishDrawing(target.node) } }
@@ -319,11 +330,11 @@ final class GameSurfaceView: UIView {
         }
         else if secretCovered(part) { SurfacePaint.secretCover(ctx,r,theme,n.cover,part.menu,quick:n.quick,minimum:n.keyMinimum) }
         else { SurfacePaint.lcd(ctx,r,theme,n,SurfacePaint.Live(turn:desc.turn,menu:part.menu,blink:blink,entry:entry,slots:board?.slots,tip:tip,timerLeft:n.timer.map { SurfaceModel.timerLeft($0,receivedAt:receivedAt,now:time) },flash:flash,flashAge:time - flashAt)) }
-        if part.menu { let g = SurfacePaint.lcdGeometry(r,quick:n.quick,minimum:n.keyMinimum); SurfacePaint.menu(ctx,g,theme,pointers.values.contains { $0.kind == .menu });if let quick = n.quick { SurfacePaint.quickKey(ctx,g,theme,quick,pointers.values.contains { $0.kind == .quick }) } }
+        if part.menu { let g = SurfacePaint.lcdGeometry(r,quick:n.quick,minimum:n.keyMinimum); SurfacePaint.menu(ctx,g,theme,pointers.values.contains { $0.kind == .menu });if let quick = n.quick { SurfacePaint.quickKey(ctx,g,theme,quick,isKeyDown(quick.id)) } }
       case "keys":
-        for (key,rect) in SurfaceModel.keyGrid(n,r) { var look = key; look.disabled = connectionSuspended || key.disabled || key.send.map { toggles[$0] == nil } == true; paintKey(ctx,look,rect,n.shape,pointers.values.contains { $0.id == part.path + "/" + key.id },key.toggle.map { toggles[$0] == key.id } ?? key.selected) }
+        for (key,rect) in SurfaceModel.keyGrid(n,r) { var look = key; look.disabled = connectionSuspended || key.disabled || key.send.map { toggles[$0] == nil } == true; paintKey(ctx,look,rect,n.shape,isKeyDown(part.path + "/" + key.id),key.toggle.map { toggles[$0] == key.id } ?? key.selected) }
       case "keyboard":
-        for (key,rect) in boardKeys(part) where key.kind != "gap" { var look = boardLook(key,n); look.disabled = look.disabled || connectionSuspended; look.label = Self.printedLetters(key,look.label,language:language); paintKey(ctx,look,rect,"square",pointers.values.contains { $0.id == part.path + "/" + key.id }) }
+        for (key,rect) in boardKeys(part) where key.kind != "gap" { var look = boardLook(key,n); look.disabled = look.disabled || connectionSuspended; look.label = Self.printedLetters(key,look.label,language:language); paintKey(ctx,look,rect,"square",isKeyDown(part.path + "/" + key.id)) }
       case "trackpad":
         SurfacePaint.trackpadTouches(ctx,r,trackpad.fingers.values.map(\.at),dragging:trackpad.dragging)
       case "canvas":
@@ -358,7 +369,10 @@ final class GameSurfaceView: UIView {
     if let delay { timer = Timer.scheduledTimer(withTimeInterval:max(0.01,delay),repeats:false) { [weak self] _ in guard let self else { return }; self.timer = nil; self.redraw() } }
   }
   enum TargetKind { case menu, quick, key, board, draw, reveal, pad, alternate, alternates }
-  struct Target { var kind: TargetKind, node: SurfaceNode, rect: CGRect, id: String, key: SurfaceKey? = nil, board: BoardKey? = nil }
+  struct Target {
+    var kind: TargetKind, node: SurfaceNode, rect: CGRect, id: String, key: SurfaceKey? = nil, board: BoardKey? = nil
+    var isCap: Bool { kind == .key || kind == .board || kind == .quick }
+  }
   private func keyHits(_ n: SurfaceNode, _ r: CGRect) -> [(key:SurfaceKey,rect:CGRect)] {
     let grid = SurfaceModel.keyGrid(n,r), hits = ControllerGeometry.touchRects(grid.map(\.rect),minimum:44/max(fit.scale,0.001),bounds:r,slop:8)
     return grid.enumerated().map { i,k in (k.key,hits[i]) }
@@ -367,7 +381,8 @@ final class GameSurfaceView: UIView {
     let grid = boardKeys(part), hits = ControllerGeometry.touchRects(grid.map(\.rect),minimum:44/max(fit.scale,0.001),bounds:part.rect,slop:3.5)
     return grid.enumerated().map { i,k in (k.key,hits[i]) }
   }
-  func target(_ p: CGPoint) -> Target? {
+  func target(_ p: CGPoint) -> Target? { hit(p, includePausedKeys: false) }
+  private func hit(_ p: CGPoint, includePausedKeys: Bool) -> Target? {
     guard let layout else { return nil }
     if !connectionSuspended, let accent {
       for (key,rect) in alternateKeys where rect.contains(p) { return Target(kind:.alternate,node:accent.source.node,rect:rect,id:"alternate:"+key.text,board:key) }
@@ -381,11 +396,11 @@ final class GameSurfaceView: UIView {
           let menuRect = CGRect(x:g.menu.x-g.targetSize/2,y:g.menu.y-g.targetSize/2,width:g.targetSize,height:g.targetSize)
           if menuRect.contains(p) { return Target(kind:.menu,node:n,rect:menuRect,id:"menu") }
           let rect = CGRect(x:center.x-g.targetSize/2,y:center.y-g.targetSize/2,width:g.targetSize,height:g.targetSize)
-          if !connectionSuspended && rect.contains(p) { return Target(kind:.quick,node:n,rect:rect,id:quick.id,key:quick) }
+          if (!connectionSuspended || includePausedKeys) && rect.contains(p) { return Target(kind:.quick,node:n,rect:rect,id:quick.id,key:quick) }
         }
         if connectionSuspended { continue }
         if n.secret && g.glass.insetBy(dx:-4,dy:-4).contains(p) { return Target(kind:.reveal,node:n,rect:g.glass,id:part.path) }
-      } else if connectionSuspended { continue }
+      } else if connectionSuspended && !(includePausedKeys && (n.type == "keys" || n.type == "keyboard")) { continue }
       else if n.type == "keys", r.insetBy(dx:-6,dy:-6).contains(p) {
         let best = keyHits(n,r).filter { $0.rect.contains(p) }.min { hypot(p.x - $0.rect.midX,p.y - $0.rect.midY) < hypot(p.x - $1.rect.midX,p.y - $1.rect.midY) }
         if let best, !best.key.disabled, !(best.key.send.map { toggles[$0] == nil } ?? false) { return Target(kind:.key,node:n,rect:best.rect,id:part.path + "/" + best.key.id,key:best.key) }
@@ -483,7 +498,13 @@ final class GameSurfaceView: UIView {
   func finishDrawing(_ node: SurfaceNode) { if drawing != nil { sendStroke(node,final:true); if let drawing { strokes.append(drawing) }; drawing = nil; rebuildAccessibility(); redraw() } }
   private func point(_ t: UITouch) -> CGPoint { design(t.location(in:self)) }
   func beginTouch(_ id: AnyHashable, at p: CGPoint) {
-    guard !paused, let target = target(p) else { return }
+    guard !paused, let target = hit(p, includePausedKeys: true) else { return }
+    if connectionSuspended && target.isCap {
+      localPresses[id] = target.id
+      PressFeedback.press(target.kind == .board ? .small : .button)
+      redraw()
+      return
+    }
     if target.kind == .draw { guard drawing == nil else { return }; beginDrawing(p,target) }
     else if target.kind == .pad { trackpad.scale = fit.scale; trackpad.begin(id,node:target.node,point:p) }
     else if target.kind != .reveal { PressFeedback.press(target.kind == .board ? .small : .button) }
@@ -526,6 +547,7 @@ final class GameSurfaceView: UIView {
     pendingTap?.timer.invalidate(); pendingTap = nil
   }
   func endTouch(_ id: AnyHashable, at p: CGPoint, cancelled: Bool = false) {
+    if localPresses.removeValue(forKey: id) != nil { redraw(); return }
     guard let old = pointers.removeValue(forKey:id) else { return }
     holdTimers.removeValue(forKey:id)?.invalidate()
     let wasHeld = held.remove(id) != nil

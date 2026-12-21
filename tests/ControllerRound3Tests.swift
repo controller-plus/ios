@@ -142,7 +142,8 @@ final class ControllerRound3Tests: XCTestCase {
     XCTAssertTrue(c.pad.console)
     let menu = try XCTUnwrap(c.pad.screen.menu)
     XCTAssertEqual(menu.title, "Menu")
-    XCTAssertEqual(Array(menu.rows.prefix(3).map(\.title)), ["Scan QR code", "Enter code", "Practice"])
+    let first = ["Scan QR code", "Enter code"] + (ComputerStore.all().isEmpty ? [] : ["My computers"]) + ["Practice"]
+    XCTAssertEqual(Array(menu.rows.prefix(first.count).map(\.title)), first)
     XCTAssertEqual(menu.cursor, 0)
     menu.cursor = try XCTUnwrap(menu.rows.firstIndex { $0.title == "My computers" })
     c.pad.screen.confirm()
@@ -179,6 +180,91 @@ final class ControllerRound3Tests: XCTestCase {
     session.receiveDesktopView(["kind":"waiting"])
     XCTAssertNotEqual(session.issue?.code,"J1")
   }
+  #if DEBUG
+  @MainActor func testRetryingTheDesktopDoesNotLiftAPhysicalKey() throws {
+    let previous = ControllerMode.saved
+    ControllerMode.saved = .gamepad
+    defer { ControllerMode.saved = previous }
+    let controller = GameViewController()
+    controller.loadViewIfNeeded()
+    defer { controller.session.close() }
+    controller.view.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
+    controller.view.layoutIfNeeded()
+    let pad = controller.pad
+    let point = try XCTUnwrap(pad.layout.facePositions[0])
+    pad.simulateTouches([point])
+    let held = pad.pressedForTesting.buttons
+    XCTAssertTrue(held.contains(1))
+    controller.session.ready = false
+    controller.session.ready = false
+    XCTAssertEqual(pad.pressedForTesting.buttons, held)
+    XCTAssertTrue(controller.session.controls.buttons.allSatisfy { $0 == 0 })
+    pad.simulateTouches([])
+    XCTAssertTrue(pad.pressedForTesting.buttons.allSatisfy { $0 == 0 })
+  }
+  #endif
+
+  func testPairingPressStaysLocalUntilLiftWithoutBlockingOtherKeys() throws {
+    var route = LinkPresses(), touch = Controls()
+    touch.buttons[0] = 1
+    XCTAssertNil(route.route(touch, paused: true))
+    XCTAssertEqual(touch.buttons[0], 1)
+    route.pause()
+    XCTAssertEqual(route.parts(["left"], paused: true), [])
+    touch.buttons[1] = 1
+    let sent = try XCTUnwrap(route.route(touch, paused: false))
+    XCTAssertEqual(sent.buttons[0], 0)
+    XCTAssertEqual(sent.buttons[1], 1)
+    XCTAssertEqual(route.parts(["left", "right"], paused: false), ["right"])
+    route.pause()
+    XCTAssertTrue(try XCTUnwrap(route.route(touch, paused: false)).buttons.allSatisfy { $0 == 0 })
+    _ = route.route(Controls(), paused: false)
+    _ = route.parts([], paused: false)
+    XCTAssertEqual(route.route(touch, paused: false)?.buttons, touch.buttons)
+    XCTAssertEqual(route.parts(["left"], paused: false), ["left"])
+  }
+
+  @MainActor func testPairingMovesKeysWithoutSendingOrReplayingActions() throws {
+    let view = GameSurfaceView(frame: CGRect(x: 0, y: 0, width: 874, height: 402))
+    defer { view.stop() }
+    let keys: [[String:Any]] = [["id":"go","label":"GO","button":0],["id":"fire","label":"FIRE","event":"fire"]]
+    XCTAssertTrue(view.show(["v":1,"root":["type":"keys","keys":keys]]))
+    let part = try XCTUnwrap(view.layout?.parts.first { $0.node.type == "keys" })
+    let rects = SurfaceModel.keyGrid(part.node, part.rect)
+    let a = CGPoint(x: rects[0].rect.midX, y: rects[0].rect.midY)
+    let b = CGPoint(x: rects[1].rect.midX, y: rects[1].rect.midY)
+    var sent = [Bool](), actions = 0
+    view.onButton = { _,down in sent.append(down) }
+    view.onEvent = { _,_ in actions += 1 }
+    let key = part.path + "/go"
+    view.beginTouch(1, at: a)
+    view.connectionSuspended = true
+    XCTAssertEqual(sent, [true,false])
+    XCTAssertTrue(view.isKeyDown(key))
+    view.endTouch(1, at: a)
+    XCTAssertFalse(view.isKeyDown(key))
+    view.beginTouch(2, at: a)
+    view.beginTouch(3, at: a)
+    view.beginTouch(4, at: b)
+    XCTAssertTrue(view.isKeyDown(key))
+    XCTAssertNil(view.target(a))
+    view.endTouch(2, at: a, cancelled: true)
+    XCTAssertTrue(view.isKeyDown(key))
+    view.connectionSuspended = false
+    view.endTouch(3, at: a)
+    view.endTouch(4, at: b)
+    XCTAssertFalse(view.isKeyDown(key))
+    XCTAssertEqual(sent, [true,false])
+    XCTAssertEqual(actions,0)
+    view.beginTouch(5, at: b)
+    view.endTouch(5, at: b)
+    XCTAssertEqual(actions,1)
+    view.connectionSuspended = true
+    view.beginTouch(6, at: a)
+    view.cancelTouches()
+    XCTAssertFalse(view.isKeyDown(key))
+  }
+
   @MainActor func testPrivateSurfaceSuspendsButtonsGesturesTimersAndAccessibility() async throws {
     let surface = GameSurfaceView(frame:CGRect(x:0,y:0,width:874,height:402)); defer { surface.stop() }
     let lcd: [String: Any] = ["type":"lcd","text":"POINTED","timer":["left":120,"total":120]]

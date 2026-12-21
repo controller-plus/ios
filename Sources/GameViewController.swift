@@ -150,15 +150,16 @@ import UIKit
     pad.onInput = { [weak self] c in
       guard let self else { return }
       guard !inputPaused, presentedViewController == nil else { return }
+      let outbound = linkPresses.route(c, paused: padLinkPaused)
       if consumeDisconnect(c) { return }
       // The controller's own buttons drive its menus; in a game they go to the game.
       if settingsMenu != nil { return proPageOpen ? () : menuInput(c) }
       if bay.active && bay.mode == .pair { return homeInput(c) }
       if practice != nil { return practiceInput(c) }
-      guard gameSurface?.connectionSuspended != true else { return }
+      guard let outbound else { return }
       menuPrevious = c
-      session.controls.axes = c.axes
-      session.controls.buttons = c.buttons
+      session.controls.axes = outbound.axes
+      session.controls.buttons = outbound.buttons
       session.sendInput(at:c.at)
     }
     // Mobile data: orange bezel dots and a short reminder.
@@ -192,7 +193,7 @@ import UIKit
       self?.updateIdleTimer()
       self?.feedbackPlayer.setActive(ready)
       if !ready {
-        self?.pad.reset(); self?.surface?.reset()
+        self?.pauseInputDelivery()
         if self?.gameSurface != nil { self?.surfaceNeedsView = true }
       }
       self?.refreshSurfaceConnection()
@@ -1213,6 +1214,7 @@ import UIKit
   /// In menus the paddles (bumpers) move, A or START picks, B goes back; tilt, pedals and
   /// throttle never change a value. Otherwise input goes to the game.
   private func surfaceInput(_ c: Controls) {
+    let outbound = linkPresses.route(c, paused: padLinkPaused)
     if consumeDisconnect(c) { return }
     guard !inputPaused, presentedViewController == nil else { return }
     if settingsMenu == nil, practice != nil { return practiceInput(c) }
@@ -1228,11 +1230,11 @@ import UIKit
       return
     }
     menuPrevious = c
-    guard gameSurface?.connectionSuspended != true else { return }
+    guard let outbound else { return }
     if surface?.mode == .remote {
-      session.controls.axes[0] = c.axes[0]; session.controls.axes[1] = c.axes[1]
-    } else { session.controls.axes = c.axes }
-    session.controls.buttons = c.buttons
+      session.controls.axes[0] = outbound.axes[0]; session.controls.axes[1] = outbound.axes[1]
+    } else { session.controls.axes = outbound.axes }
+    session.controls.buttons = outbound.buttons
     session.sendInput(at:c.at)
   }
   private func removeSurface() {
@@ -2261,13 +2263,24 @@ import UIKit
     if let named = next.namedLayout, let style = PadStyle(rawValue: named) { PadStyle.saved = style } else { OwnParts.saved = next; PadStyle.saved = .parts }
   }
   private var heldParts: [String] = [], partsTimer: Timer?
+  private var linkPresses = LinkPresses()
+  private func pauseInputDelivery() {
+    linkPresses.pause()
+    partsTimer?.invalidate()
+    partsTimer = nil
+    heldParts.removeAll()
+  }
+  private var padLinkPaused: Bool {
+    connectionBlocksSurface || gameSurface?.connectionSuspended == true || (bay.active && bay.mode == .pair)
+  }
   /// Part buttons with no gamepad button of their own travel as one list (part-keys), sent on every
   /// change and repeated every 400 ms while one is held, with the input frame, so the computer's
   /// input watchdog sees the phone alive. An empty list is always sent.
-  private func partKeys(_ held: [String]) {
-    let playing = !inputPaused && presentedViewController == nil && settingsMenu == nil && practice == nil && gameSurface?.connectionSuspended != true
+  private func partKeys(_ contacts: [String]) {
+    let playing = !inputPaused && presentedViewController == nil && settingsMenu == nil && practice == nil && !padLinkPaused
+    let held = linkPresses.parts(contacts, paused: !playing)
     partsTimer?.invalidate(); partsTimer = nil
-    if !held.isEmpty && !playing { return }
+    if !playing && !contacts.isEmpty { return }
     heldParts = held
     session.event("part-keys", ["held": held])
     guard !held.isEmpty else { return }
@@ -2458,6 +2471,7 @@ import UIKit
     // playable view clears this latch. Local previews have no active session.
     if connectionBlocksSurface, gameSurface != nil, !gameSurfaceIsDesktop { surfaceNeedsView = true }
     let suspended = surfaceNeedsView || connectionBlocksSurface
+    if suspended { pauseInputDelivery() }
     if suspended && gameSurface?.notice == nil {
       let note = LCDNotice(.make(session.ready ? "G1" : "N3"))
       gameSurface?.notice = note; surfaceStatus.notice = note

@@ -803,6 +803,7 @@ final class ControllerPad: UIView {
   }
   #if DEBUG
   private var simulated: [NSObject] = []
+  var pressedForTesting: Controls { pressed }
   /// Fingers at these design points (tests): each finds its control as a touch does, and the
   /// fingers before them lift.
   func simulateTouches(_ points: [CGPoint]) {

@@ -180,6 +180,32 @@ struct Controls {
   /// Monotonic milliseconds from the touch or sensor, never part of state comparison.
   var at: Double?
 }
+/// The cap follows the finger even while connecting. A press that began before
+/// the host was available must lift before it can become a new game input.
+struct LinkPresses {
+  private var down = 0, local = 0
+  private var partsDown = Set<String>(), localParts = Set<String>()
+  mutating func pause() { local = down; localParts = partsDown }
+
+  mutating func route(_ state: Controls, paused: Bool) -> Controls? {
+    down = 0
+    for i in state.buttons.indices where state.buttons[i] > 0 { down |= 1 << i }
+    if paused { local = down; return nil }
+    local &= down
+    guard local != 0 else { return state }
+    var result = state
+    for i in result.buttons.indices where local & (1 << i) != 0 { result.buttons[i] = 0 }
+    return result
+  }
+
+  mutating func parts(_ held: [String], paused: Bool) -> [String] {
+    partsDown = Set(held)
+    if paused { localParts = partsDown; return [] }
+    localParts.formIntersection(partsDown)
+    return held.filter { !localParts.contains($0) }
+  }
+}
+
 enum SeatStore {
   static func read(_ key: String) -> String? {
     let q: [String: Any] = [

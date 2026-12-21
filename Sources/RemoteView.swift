@@ -606,7 +606,6 @@ final class RemoteView: UIView, ControlSurface {
     screen.remoteStatus = true
     screen.scanKeyDirection = { [weak self] in self?.scanToward ?? .none }
     screen.homeKey = { [weak self] in self?.playKey }
-    centerKey.hapticsOnPress = false
     let hold = UILongPressGestureRecognizer(target:self,action:#selector(holdCenter(_:)))
     hold.minimumPressDuration = 0.5
     centerKey.addGestureRecognizer(hold)
@@ -679,7 +678,8 @@ final class RemoteView: UIView, ControlSurface {
     }
   }
   private func smallKey(_ text: String, id: String, _ action: @escaping () -> Void) -> KeyButton {
-    let key = KeyButton(text, style: .dark) { KeySounds.shared.play(.small); action() }
+    let key = KeyButton(text, style: .dark, action: action)
+    key.addAction(UIAction { _ in KeySounds.shared.play(.small) }, for: .touchDown)
     key.remoteFace = true
     key.title.font = Theme.pixel(10, bold: true); key.title.minimumScaleFactor = 1
     key.titleInset = 3; key.travel = 2; key.accessibilityIdentifier = id
@@ -761,7 +761,7 @@ final class RemoteView: UIView, ControlSurface {
   }
   func motion(_ gravity: CMAcceleration) {}
   func recenter() {
-    pointer = [0,0]; updatePointer(); onCenter?(); Haptics.shared.play(.small)
+    pointer = [0,0]; updatePointer(); onCenter?()
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--remote-v2-test") {
       centerActions += 1; centerKey.accessibilityValue = String(centerActions)
