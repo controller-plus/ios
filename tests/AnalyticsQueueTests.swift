@@ -166,6 +166,7 @@ private final class QueueProtocol: URLProtocol {
     Analytics.language = { "tr" }
     let a = make()
     a.start()
+    a.healthEnabled = true
     var media = 50.0
     let perf = AppPerformance(analytics: a, defaults: defaults, now: { media })
     perf.applicationState = { .inactive }
@@ -189,14 +190,17 @@ private final class QueueProtocol: URLProtocol {
     let allowed: Set<String> = ["route", "samples", "totalMs", "maxMs", "slow", "reconnects", "rid", "build", "env", "os", "osMajor", "device", "lang", "screen"]
     XCTAssertTrue(Set(links[1].keys).isSubset(of: allowed), "\(links[1].keys)")
 
-    let crash = ExitReport(cause: .crash, signal: 11, build: "7", version: "1.0.0", windowStart: 100, windowEnd: 200)
+    // An OS report about a crash after Crash reports was turned on.
+    let on = try XCTUnwrap(a.healthSince)
+    let crash = ExitReport(cause: .crash, signal: 11, build: "7", version: "1.0.0", windowStart: on + 100, windowEnd: on + 200)
     perf.received([crash])
     perf.received([crash])
     let exits = a.pendingEvents.filter { $0["n"] as? String == "perf_exit" }.compactMap { $0["p"] as? [String: Any] }
     XCTAssertEqual(exits.count, 1, "redelivery is dropped")
-    XCTAssertTrue(PerfLimits.isRid(exits[0]["rid"] as? String ?? ""))
-    XCTAssertEqual(exits[0]["affectedBuild"] as? String, "7")
-    XCTAssertNil(exits[0]["screen"], "an OS report is not tied to the current screen")
+    let exit = try XCTUnwrap(exits.first)
+    XCTAssertTrue(PerfLimits.isRid(exit["rid"] as? String ?? ""))
+    XCTAssertEqual(exit["affectedBuild"] as? String, "7")
+    XCTAssertNil(exit["screen"], "an OS report is not tied to the current screen")
 
     a.enabled = false
     XCTAssertTrue(a.pendingEvents.isEmpty)
@@ -206,7 +210,11 @@ private final class QueueProtocol: URLProtocol {
     XCTAssertTrue(a.pendingEvents.isEmpty, "nothing is measured while usage data is off")
 
     a.enabled = true
-    let since = try XCTUnwrap(a.enabledSince)
+    XCTAssertFalse(a.healthEnabled, "Usage data back on leaves Crash reports off")
+    perf.received([ExitReport(cause: .memory, count: 2, windowStart: 9e9, windowEnd: 9e9 + 5)])
+    XCTAssertTrue(a.pendingEvents.filter { $0["n"] as? String == "perf_exit" }.isEmpty)
+    a.healthEnabled = true
+    let since = try XCTUnwrap(a.healthSince)
     perf.received([ExitReport(cause: .hang, durationMs: 900, windowStart: since - 3600, windowEnd: since + 1)])
     XCTAssertTrue(a.pendingEvents.filter { $0["n"] as? String == "perf_exit" }.isEmpty, "a report from before turning it back on stays unsent")
     perf.received([ExitReport(cause: .memory, count: 2, windowStart: since + 5, windowEnd: since + 10)])
@@ -218,6 +226,7 @@ private final class QueueProtocol: URLProtocol {
     Analytics.endpoint = nil
     let a = make()
     a.start()
+    a.healthEnabled = true
     let n = 5000
     let begin = ProcessInfo.processInfo.systemUptime
     for i in 0..<n { a.track("perf_link", ["route": "local", "samples": i, "totalMs": i * 20, "maxMs": 90, "slow": 0]) }
@@ -244,6 +253,7 @@ private final class QueueProtocol: URLProtocol {
     let old = make()
     old.appVersion = "1.0.0"
     old.start()
+    old.healthEnabled = true
     old.track("perf_link", ["route": "local", "samples": 3, "rid": "oldrecord1"])
     old.saveNow()
     old.waitForSaves()
@@ -287,9 +297,15 @@ private final class QueueProtocol: URLProtocol {
   }
 
   func testEveryHealthRecordKeepsOneRidAcrossResendsAndRestarts() async throws {
+    // No launch time: a test host started moments ago would add one while the batch is sent.
+    let launch = AppPerformance.launchStart
+    AppPerformance.launchStart = nil
+    defer { AppPerformance.launchStart = launch }
     QueueProtocol.statuses = [503]
     let a = make()
     a.start()
+    a.healthEnabled = true
+    let on = try XCTUnwrap(a.healthSince)
     let perf = AppPerformance(analytics: a, defaults: defaults, now: { 50 })
     perf.applicationState = { .inactive }
     perf.start()
@@ -297,7 +313,7 @@ private final class QueueProtocol: URLProtocol {
     perf.roundTrip(40, route: "local")
     perf.roundTrip(20, route: "relay")
     perf.disconnected()
-    perf.received([ExitReport(cause: .crash, signal: 11, windowStart: 100, windowEnd: 200)])
+    perf.received([ExitReport(cause: .crash, signal: 11, windowStart: on + 100, windowEnd: on + 200)])
     func rids(_ events: [[String: Any]]) -> [String: String] {
       var out: [String: String] = [:]
       for e in events where (e["n"] as? String ?? "").hasPrefix("perf_") {
@@ -338,12 +354,13 @@ private final class QueueProtocol: URLProtocol {
     defer { perf.stop() }
     XCTAssertFalse(perf.launchPending, "not collecting at launch: there is no launch to measure")
     a.enabled = true
-    XCTAssertTrue(a.collecting)
+    a.healthEnabled = true
+    XCTAssertTrue(a.healthCollecting)
     XCTAssertFalse(perf.launchPending, "turning usage data on much later never measures time since launch as a launch")
     try? await Task.sleep(nanoseconds: 200_000_000)
     XCTAssertTrue(a.pendingEvents.filter { $0["n"] as? String == "perf_launch" }.isEmpty)
 
-    // Control: collecting from launch still measures it.
+    // Control: collecting from launch (both switches saved on) still measures it.
     AppPerformance.launchStart = CACurrentMediaTime()
     let other = make()
     other.start()
@@ -356,6 +373,7 @@ private final class QueueProtocol: URLProtocol {
 
   func testDemoRunsRecordSaveAndSendNothing() async {
     let earlier: [[String: Any]] = [["n": "join", "t": 1, "s": 1, "v": "1.0.0", "g": "earlierprocess"]]
+    defaults.set(true, forKey: "analytics.health")
     defaults.set(earlier, forKey: "analytics.queue")
     defaults.set(1, forKey: "analytics.seq")
     var tokens = 0, milestones = 0
@@ -394,6 +412,7 @@ private final class QueueProtocol: URLProtocol {
   func testLastHealthSummariesAreSavedWhicheverBackgroundObserverRunsFirst() async {
     let a = make()
     a.start()
+    a.healthEnabled = true
     let perf = AppPerformance(analytics: a, defaults: defaults, now: { 50 })
     perf.applicationState = { .inactive }
     perf.start()

@@ -258,7 +258,7 @@ final class MixMatchTests: XCTestCase {
     defer {if let oldStick{UserDefaults.standard.set(oldStick,forKey:"remote.stick")}else{UserDefaults.standard.removeObject(forKey:"remote.stick")}}
     var frames=0,controls=0,bodies=Set<String>(),sets=Set<String>()
     // Every body with two button sets (its own and one half the list away) and every button set on
-    // two bodies, on all four painters (FULL_MATRIX=1 paints all 48 x 48).
+    // two bodies, on all four painters (FULL_MATRIX=1 paints every pair).
     for (body,buttons) in TestMatrix.pairs(PadTheme.all,PadTheme.all,each:2) {
       bodies.insert(body.id);sets.insert(buttons.id)
       try autoreleasepool {
@@ -285,7 +285,7 @@ final class MixMatchTests: XCTestCase {
       }
     }
     XCTAssertEqual(bodies.count,PadTheme.all.count);XCTAssertEqual(sets.count,PadTheme.all.count)
-    print("MIX_MATRIX \(frames) native renders, \(controls) controls; every one of the 48 bodies and 48 button sets")
+    print("MIX_MATRIX \(frames) native renders, \(controls) controls; every one of the \(PadTheme.all.count) bodies and button sets")
   }
   @MainActor func testRemoteDeckDoesNotCrossTheMouldOnTallPhones() throws {
     let d=UserDefaults.standard,keys=["remote.hand","remote.buttons","remote.stick"],old=Dictionary(uniqueKeysWithValues:keys.map{($0,d.object(forKey:$0))})

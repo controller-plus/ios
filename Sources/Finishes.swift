@@ -17,7 +17,7 @@ extension PadTheme {
     bumper: String? = nil, stick: String = "#25252b", bezel: String = "#3f3d49",
     lcd: (String, String) = ("#a9b88d", "#1f3020"), lcdGlow: Bool = false,
     rim: String = "#ffffff", rimAlpha: CGFloat = 0.6, accent: [String] = [],
-    split: [String]? = nil, texture: Texture = .none
+    split: [String]? = nil, texture: Texture = .none, pattern: [String]? = nil, keyMetal: String? = nil
   ) -> PadTheme {
     let top = UIColor.hex(body.0).withAlphaComponent(alpha.0), bottom = UIColor.hex(body.1).withAlphaComponent(alpha.1)
     let face = buttons.map { UIColor.hex($0) }
@@ -35,6 +35,8 @@ extension PadTheme {
       accent: accent.map { .hex($0) })
     t.split = split?.map { .hex($0) }
     t.texture = texture
+    t.pattern = pattern?.map { .hex($0) }
+    t.keyMetal = keyMetal.map { .hex($0) }
     return t
   }
 
@@ -91,7 +93,7 @@ extension PadTheme {
   static let fire = clear("fire", "Fire", "#ff6d3f", "#a3201b", lcdInk: "#ffd2bf", ink: "#fff0e8")
   static let smoke = clear("smoke", "Smoke", "#6d6d78", "#1d1d23", lcdInk: "#e6e6f0", ink: "#f2f2f7")
 
-  // MARK: Pro pastels and metals
+  // MARK: Pro pastels (the metals are written from the shared table, in FinishCatalog.swift)
 
   static let mint = finish("mint", "Mint", body: ("#c4f2de", "#94d8bc"),
     buttons: ["#ff9ec7", "#ffd6a5", "#a0c4ff", "#cdb4db"], labels: ["#5a2b45", "#5a3a12", "#1f3b6b", "#3e2a4f"], dpad: "#4f6b62", print: "#3f6b5c")
@@ -101,13 +103,6 @@ extension PadTheme {
     buttons: ["#fff3b0", "#ffb3c6", "#bde0fe", "#caffbf"], labels: ["#5b4b8a", "#5b4b8a", "#5b4b8a", "#5b4b8a"], dpad: "#5b4b8a", print: "#5b4b8a")
   static let peach = finish("peach", "Peach", body: ("#ffdcbd", "#f4b087"),
     buttons: ["#118ab2", "#ff8fab", "#ffd166", "#06d6a0"], dpad: "#8a4b3a", print: "#8a4b3a")
-  static let gold = finish("gold", "Gold", body: ("#f7da7d", "#b5832a"),
-    buttons: ["#1c1c1f", "#1c1c1f", "#1c1c1f", "#1c1c1f"], labels: ["#f7da7d", "#f7da7d", "#f7da7d", "#f7da7d"],
-    dpad: "#1c1c1f", dish: "#9a6e1f", print: "#5a3d08", bumper: "#ecca66", rim: "#fff6d0", rimAlpha: 0.9, accent: ["#fff1b8"])
-  static let chrome = finish("chrome", "Chrome", body: ("#eef0f3", "#959ca7"),
-    buttons: ["#2b2f36", "#2b2f36", "#2b2f36", "#2b2f36"], labels: ["#f2c12e", "#ff5a52", "#4cd47a", "#58a6ff"],
-    dpad: "#2b2f36", dish: "#7b828d", print: "#3b4049", rim: "#ffffff", rimAlpha: 0.95, accent: ["#ffffff"])
-
   // MARK: Pro materials
 
   static let splitNeon = finish("split-neon", "Split Neon", body: ("#22c6f0", "#0a96bd"),

@@ -118,3 +118,85 @@ final class ControllerLookFixesTests: XCTestCase {
     } } } } }
   }
 }
+
+/// A press's light (Kaan, 21 Dec 2026: "the effects should radiate from under the buttons - over
+/// the controller - ... includin the buttonpad"): over the wells and the button pad, under every
+/// cap and the screen, inside the controller's outline.
+final class PressLightTests: XCTestCase {
+  @MainActor private func pad(_ finish: String, complete: Bool = false, pixels: PixelFX = .off) -> ControllerPad {
+    let p = ControllerPad(frame: CGRect(x: 0, y: 0, width: 874, height: 402))
+    p.look = .matched(finish); p.completeControls = complete; p.pixelFX = pixels
+    p.animation = true; p.refreshLayout(); p.layoutIfNeeded()
+    return p
+  }
+  @MainActor func testThePressLightSitsOverTheFittingsAndUnderEveryCapAndTheScreen() {
+    for complete in [false, true] {
+      let probe = pad("flamingo", complete: complete).pressLightProbe
+      XCTAssertLessThan(probe.fittings, probe.light, "The light covers the wells and the button pad")
+      XCTAssertFalse(probe.caps.isEmpty)
+      for z in probe.caps { XCTAssertLessThan(probe.light, z, "Every cap stays on top of a press's light") }
+      XCTAssertLessThan(probe.caps.max()!, probe.screen, "The screen stays on top of everything")
+      XCTAssertEqual([PadStack.fittings, PadStack.pressLight, PadStack.caps, PadStack.screen], [PadStack.fittings, PadStack.pressLight, PadStack.caps, PadStack.screen].sorted())
+    }
+  }
+  @MainActor func testEveryPressPutsItsLightInThePressLayerNotUnderTheFittings() {
+    for finish in ["flamingo", "chrome", "neon", "afterglow", "crystal"] {
+      let p = pad(finish, complete: true, pixels: .coins)
+      p.showPressed([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15])
+      let probe = p.pressLightProbe
+      XCTAssertGreaterThan(probe.pressed, 0, "\(finish): the presses lit the press layer")
+      XCTAssertEqual(probe.underFittings, 0, "\(finish): nothing a press throws is left under the fittings")
+    }
+  }
+  /// The wheel and the flight stick: a key's bits come out over the deck and the pedals, under
+  /// the keys, the glass and the screen.
+  @MainActor func testTheSurfacesPutAPressOverTheDeckAndUnderTheKeys() {
+    let surfaces: [DrawnSurface] = [WheelView(frame: CGRect(x: 0, y: 0, width: 874, height: 402)), FlightView(frame: CGRect(x: 0, y: 0, width: 874, height: 402))]
+    for v in surfaces {
+      v.theme = PadTheme.all.first { $0.id == "flamingo" }!; v.effects = true; v.pixelFX = .stars; v.layoutIfNeeded()
+      let z = v.pressLight.zPosition
+      XCTAssertTrue(v.parts.contains { $0.zPosition < z && $0.zPosition >= 1 }, "\(type(of: v)): the deck sits under a press")
+      for key in v.parts where key.zPosition >= 3 { XCTAssertLessThan(z, key.zPosition) }
+      XCTAssertLessThan(z, v.screen.layer.zPosition)
+      guard let key = v.parts.first(where: { $0.zPosition == 3 }) else { return XCTFail("\(type(of: v)) has keys") }
+      v.pixelBurst(key, color: .white)
+      XCTAssertGreaterThan(v.pressLight.sublayers?.count ?? 0, 0, "\(type(of: v)): the bits are in the press layer")
+      XCTAssertEqual(v.fx.sublayers?.filter { $0.animation(forKey: "burst") != nil }.count ?? 0, 0, "\(type(of: v)): none under the deck")
+    }
+  }
+  @MainActor func testThePressLightStaysInsideTheController() {
+    let p = pad("flamingo", complete: true)
+    guard let outline = p.pressLightProbe.outline else { return XCTFail("The press light has the controller's outline as its mask") }
+    let box = outline.boundingBoxOfPath
+    XCTAssertFalse(outline.contains(CGPoint(x: 1, y: 1)), "Nothing lands on the black screen round the controller")
+    XCTAssertTrue(outline.contains(CGPoint(x: box.midX, y: box.midY)))
+    XCTAssertLessThanOrEqual(box.maxX, p.bounds.maxX + 0.5)
+    // Where a flap runs behind the shell the light is the shell's, and past the shell the flap's:
+    // the mask is their union, with no hole where two outlines that wind apart overlap.
+    let parts = p.pressLightProbe.parts, body = parts[0], flaps = parts.dropFirst()
+    XCTAssertGreaterThan(flaps.count, 0, "The complete pad has flaps")
+    var behind: CGPoint?, past: CGPoint?
+    for y in stride(from: CGFloat(1), to: p.bounds.height, by: 2) { for x in stride(from: CGFloat(1), to: p.bounds.width, by: 2) {
+      let at = CGPoint(x: x, y: y)
+      guard flaps.contains(where: { $0.contains(at) }) else { continue }
+      if body.contains(at) { behind = behind ?? at } else { past = past ?? at }
+    } }
+    guard let behind, let past else { return XCTFail("A flap both runs behind the shell and shows past it") }
+    XCTAssertTrue(outline.contains(behind), "Lit where a flap runs behind the shell: \(behind)")
+    XCTAssertTrue(outline.contains(past), "Lit on a flap past the shell: \(past)")
+  }
+
+  /// The Remote's keys sit on its deck: their bits go over the deck and under every key and the screen.
+  @MainActor func testTheRemotePutsAPressOverTheDeckAndUnderItsKeys() {
+    let remote = RemoteView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+    remote.testSafeAreaInsets = .zero
+    remote.pixelFX = .stars
+    remote.setNeedsLayout(); remote.layoutIfNeeded()
+    remote.pressForTest(0)
+    let p = remote.pressLightProbe
+    XCTAssertGreaterThan(p.deck, -1); XCTAssertGreaterThan(p.light, p.deck, "Over the deck")
+    for key in p.keys { XCTAssertGreaterThan(key, p.light, "Under every key") }
+    XCTAssertGreaterThan(p.screen, p.light, "Under the screen")
+    XCTAssertGreaterThan(p.bits, 0, "A press throws its bits into the press light")
+  }
+}

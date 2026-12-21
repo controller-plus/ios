@@ -79,10 +79,11 @@ final class DrawingBoard: UIView {
 }
 extension UIColor {
   static func hex(_ value: String) -> UIColor {
+    // #rrggbb, or #rrggbbaa with the alpha last, as the shared catalogue writes it.
     let s = value.replacingOccurrences(of: "#", with: "")
-    let n = UInt32(s, radix: 16) ?? 0
+    let n = UInt32(s, radix: 16) ?? 0, rgb = s.count == 8 ? n >> 8 : n
     return UIColor(
-      red: CGFloat((n >> 16) & 255) / 255, green: CGFloat((n >> 8) & 255) / 255,
-      blue: CGFloat(n & 255) / 255, alpha: 1)
+      red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+      blue: CGFloat(rgb & 255) / 255, alpha: s.count == 8 ? CGFloat(n & 255) / 255 : 1)
   }
 }

@@ -573,6 +573,10 @@ class DrawnSurface: UIView {
   let bodyEffectLayer = CALayer()
   private let finishFX = FinishEffectLayer()
   let fx = CALayer()
+  /// A press's pixel bits: over the deck, the plates and the pedals, under the keys, the glass
+  /// and the screen, inside the shells (as the pad's `PadStack.pressLight`).
+  let pressLight = CALayer()
+  static let pressLightZ: CGFloat = 2.5
   private var bodyPart: PartLayer!
   var bodyPaths: [CGPath] { [] }
   /// The glow under the hardware (see `BodyGlow`): every shell, and whatever else stands on
@@ -596,7 +600,9 @@ class DrawnSurface: UIView {
   /// Pixel FX (Pro): presses throw little pixel-art bits.
   var pixelFX: PixelFX = .off
   func pixelBurst(_ part: CALayer, color: UIColor) {
-    PixelBurst.emit(in: fx, at: CGPoint(x: part.frame.midX, y: part.frame.midY), color: color, style: pixelFX, unit: scale)
+    // A part may ride on a turned layer of its own (the wheel's paddles): its centre where it is now.
+    let centre = CGPoint(x: part.frame.midX, y: part.frame.midY)
+    PixelBurst.emit(in: pressLight, at: part.superlayer.map { $0.convert(centre, to: pressLight) } ?? centre, color: color, style: pixelFX, unit: scale)
   }
   private(set) var parts: [PartLayer] = []
 
@@ -610,6 +616,8 @@ class DrawnSurface: UIView {
     layer.addSublayer(bodyEffectLayer)
     bodyEffectLayer.addSublayer(finishFX)
     bodyEffectLayer.addSublayer(fx)
+    pressLight.zPosition = Self.pressLightZ
+    layer.addSublayer(pressLight)
     addSubview(screen)
     screen.scanKeyDirection = { [weak self] in self?.scanToward ?? .none }
     screen.homeKey = { [weak self] in self?.playKey }
@@ -654,6 +662,7 @@ class DrawnSurface: UIView {
     laidOut = now
     fit = now
     fx.frame = bounds
+    pressLight.frame = bounds
     layoutParts()
     place(bodyPart, CGRect(origin: .zero, size: canvas), pad: 0)
     showGlow()
@@ -676,6 +685,7 @@ class DrawnSurface: UIView {
     for path in bodyPaths { outline.addPath(path, transform: mapping) }
     bodyEffectLayer.frame = bounds
     bodyEffectLayer.mask = FinishEffectLayer.shellMask(outline: outline, size: bounds.size, scale: contentScaleFactor)
+    pressLight.mask = FinishEffectLayer.shellMask(outline: outline, size: bounds.size, scale: contentScaleFactor)
     finishFX.configure(theme: theme, outline: outline, size: bounds.size, enabled: effectsOn, scale: contentScaleFactor)
   }
   /// A well in one of this surface's shells (see `Kit.recess`).

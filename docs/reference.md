@@ -75,7 +75,10 @@ tracking is false and the tracking-domain list is empty.
 
 ### App health in usage data
 
-With usage data on, the app also sends small health summaries in the same feed. Each one
+With **Settings → Crash reports** on, the app also sends small health summaries in the usage
+data feed. Crash reports is off until the player turns it on, on new installs and upgrades
+alike, and it needs Usage data: turning Usage data off turns it off too, and it stays off when
+Usage data comes back on. Each one
 carries the build number, how the app was installed (`appstore`, `testflight`, `sideload`,
 `debug` or `simulator`), `ios` or `mac`, the OS major version, `phone`, `tablet` or `computer`,
 the interface language chosen in the app and, where it applies, the screen by a fixed name
@@ -88,7 +91,7 @@ record sent again after a lost response can be counted once.
 - `perf_launch` (once per process): milliseconds from the app delegate's creation to the first
   display refresh after the window is shown. Work before that (loading the binary) is not
   included. A launch that goes to the background first is not reported, and neither is one in
-  a run where usage data was off at launch and turned on later.
+  a run where Crash reports was off at launch and turned on later.
 - `perf_frames`: smoothness while the app is active, measured in 4-second windows every
   20 seconds with a display link capped at 60 Hz, and sent about once a minute, on a screen
   change or on leaving the foreground. `frames`, `late` (over the refresh interval the previous
@@ -110,11 +113,14 @@ record sent again after a lost response can be counted once.
   Coverage is incomplete. iOS decides what to deliver, and nothing arrives from someone who
   never opens the app again.
 
-Health measurement starts only when usage data is on, the build has an analytics address and
+Health measurement starts only when Usage data and Crash reports are both on, the build has an
+analytics address and
 the run is not a test or capture run (any `--` launch argument). Such runs also record, save
 and send no usage, campaign or health events, so they leave nothing queued for a later launch.
-Turning usage data off stops sampling, unsubscribes from MetricKit and drops everything
-measured. After it is turned back on, OS reports covering earlier time are not sent. Recording
+Turning Crash reports or Usage data off stops sampling, unsubscribes from MetricKit, drops
+everything measured and deletes the health records still queued. After Crash reports is turned
+on, OS reports covering earlier time are not sent. Health records queued by an earlier release
+are deleted at launch unless Crash reports is on. Recording
 an event only appends to memory. The queue is saved a few seconds later on a background queue
 (at once when leaving the foreground, after app health adds its last summaries). Each queued
 event keeps the app version that recorded it, and a batch holds events of one version from one

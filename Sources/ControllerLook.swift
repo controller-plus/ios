@@ -110,6 +110,8 @@ struct ControllerLook: Codable, Equatable {
     t.labels=colours.map { LookContrast.ink(on:$0) }
     t.buttonFX=own.count == 4 ? .none : set.fx;t.buttonAccent=own.count == 4 ? [] : set.accent
     t.dpad=own.count == 4 ? colours[0] : set.dpad
+    // Gold keys glint as the phone tilts wherever their buttons go (look-mix.mjs keyMetal).
+    t.keyMetal=own.count == 4 ? nil : set.keyMetal
     t.stick=own.count == 4 ? colours[0] : set.stick
     // Rubber keys and wells belong to the body.
     t.print=LookContrast.ink(on:t.bodyTop.mix(t.bodyBottom,0.5))

@@ -33,6 +33,20 @@ import UIKit
   func tick() { guard enabled else { return }; selection.selectionChanged(); selection.prepare() }
 }
 
+/// The controller's layers, bottom to top, where a press's light belongs (Kaan, 21 Dec 2026:
+/// "when I press a button - the effects should radiate from under the buttons - over the
+/// controller - ... includin the buttonpad"). The look's own moving light stays on the shell
+/// under the fittings; a press's light starts under the pressed cap and spreads over the wells,
+/// the button pad and the shell; the caps and the screen stay on top of it.
+enum PadStack {
+  static let finish: CGFloat = 0.5
+  static let fittings: CGFloat = 1
+  static let pressLight: CGFloat = 1.5
+  static let caps: CGFloat = 2
+  static let sticks: CGFloat = 3
+  static let screen: CGFloat = 4
+}
+
 /// One drawn part of the controller. It paints in design units through `draw`.
 final class PartLayer: CALayer {
   var painter: ((CGContext) -> Void)?
@@ -124,8 +138,12 @@ final class ControllerPad: UIView {
   var look = ControllerLook.matched("classic") {
     didSet {
       guard oldValue != look else { return }
+      let wasShiny = shiny
       theme = look.theme
       shell = nil
+      metalLight.isHidden = theme.texture != .metal
+      metalLight.setNeedsDisplay()
+      if wasShiny != shiny { onShinyChange?() }
       // A look changes no geometry: the same parts repaint in place (the finish list repaints
       // the controller on every move of its highlight) and whatever is held stays held.
       for part in layer.sublayers ?? [] where part is PartLayer { part.setNeedsDisplay() }
@@ -141,7 +159,7 @@ final class ControllerPad: UIView {
     set { look = .matched(newValue) }
   }
   /// Pro effects on or off (and always off with Reduce Motion).
-  var animation = true { didSet { if oldValue != animation { configureFX() }; mirror?.effects = animation } }
+  var animation = true { didSet { if oldValue != animation { configureFX(); onShinyChange?() }; mirror?.effects = animation } }
   /// Before a game is joined the face buttons light up in turn, like an arcade attract loop.
   var attract = false { didSet { if oldValue != attract { configureAttract() }; mirror?.attract = attract } }
   var onInput: ((Controls) -> Void)?
@@ -223,6 +241,9 @@ final class ControllerPad: UIView {
   /// offset from the top (0 on phones).
   private var mapping: CGAffineTransform { CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: 0, ty: fit.offset) }
   private let body = PartLayer(), fittings = PartLayer(), lightLayer = PartLayer(), signalLayer = PartLayer(), fx = CALayer()
+  /// A press's light (sparks and pixel bits): over the wells and the button pad, under every cap
+  /// and the screen, inside the controller's outline. See `PadStack`.
+  private let pressLight = CALayer()
   /// The glow under the body (see `BodyGlow`): the shell with both shoulder flaps at rest, and
   /// both trigger flaps when the triggers are stacked above them. The handheld shapes (compact,
   /// the settings console) have no flaps.
@@ -257,6 +278,21 @@ final class ControllerPad: UIView {
   /// Shell light and particles sit beneath fittings; held feedback is painted by each control.
   let bodyEffectLayer = CALayer()
   private let finishFX = FinishEffectLayer()
+  /// Polished metal's light, above the body and beneath the fittings, as the SDK's effects canvas.
+  private let metalLight = PartLayer()
+  /// The phone's tilt for a shiny look (LookTilt.swift): the metal's light, the sheen and gold keys follow it.
+  private(set) var light = LookLight.rest
+  /// The look's light follows the phone's tilt.
+  var shiny: Bool { LookTilt.reacts(theme) }
+  /// Called when the look changes whether it follows the tilt (the app starts or stops its motion).
+  var onShinyChange: (() -> Void)?
+  func setLight(_ next: LookLight) {
+    guard next != light else { return }
+    light = next
+    if theme.texture == .metal { metalLight.setNeedsDisplay() }
+    if theme.keyMetal != nil { dpad?.setNeedsDisplay(); faces.forEach { $0?.setNeedsDisplay() } }
+    finishFX.follow(next)
+  }
   private var shoulders: [PartLayer] = [], triggers: [PartLayer] = []
   private var faces: [PartLayer?] = [], dpad: PartLayer?, sticks: [PartLayer?] = [nil, nil]
   private var select = PartLayer(), start = PartLayer(), menu = PartLayer()
@@ -298,10 +334,18 @@ final class ControllerPad: UIView {
     layer.addSublayer(signalLayer)
     bodyEffectLayer.zPosition = 0.5
     layer.addSublayer(bodyEffectLayer)
+    metalLight.zPosition = 0.5
+    bodyEffectLayer.addSublayer(metalLight)
     bodyEffectLayer.addSublayer(finishFX)
     bodyEffectLayer.addSublayer(fx)
-    fittings.zPosition = 1
+    metalLight.painter = { [weak self] ctx in
+      guard let self else { return }
+      LookPattern.metal(ctx, CGRect(origin: .zero, size: self.layout.size), self.layout.bodyPath(), self.theme, self.light)
+    }
+    fittings.zPosition = PadStack.fittings
     layer.addSublayer(fittings)
+    pressLight.zPosition = PadStack.pressLight
+    layer.addSublayer(pressLight)
     addSubview(screen)
     screen.scanKeyDirection = { [weak self] in self?.scanToward ?? .none }
     screen.homeKey = { [weak self] in self?.playKey }
@@ -436,10 +480,18 @@ final class ControllerPad: UIView {
     fittings.frame = bounds
     fittings.setNeedsDisplay()
     bodyEffectLayer.frame = bounds
+    metalLight.mapping = m
+    metalLight.frame = bounds
+    metalLight.isHidden = theme.texture != .metal
+    metalLight.setNeedsDisplay()
     var tForMask = m
     let mask = CAShapeLayer()
     mask.path = layout.bodyPath().copy(using: &tForMask)
     bodyEffectLayer.mask = mask
+    pressLight.frame = bounds
+    let pressMask = CAShapeLayer()
+    pressMask.path = pressOutline()
+    pressLight.mask = pressMask
     // The backings cover the flaps and the travel of a held one, nothing more.
     let reach = flaps().reduce(CGRect.null) { $0.union(layout.shoulderPath(left: $1.left, trigger: $1.trigger).boundingBoxOfPath) }
     if reach.isNull { backing.frame = .zero } else { place(backing, CGRect(x: reach.minX, y: reach.minY, width: reach.width, height: reach.height + 3), pad: 4) }
@@ -747,7 +799,7 @@ final class ControllerPad: UIView {
   private func partBurst(_ c: PlacedPartControl) {
     let color = theme.buttons[(c.control.color ?? 0) % 4]
     burst(at: c.center.applying(mapping), color: color, radius: c.cap * scale)
-    if pixelFX != .off { PixelBurst.emit(in: fx, at: c.center.applying(mapping), color: color, style: pixelFX, unit: scale) }
+    if pixelFX != .off { PixelBurst.emit(in: pressLight, at: c.center.applying(mapping), color: color, style: pixelFX, unit: scale) }
   }
   #if DEBUG
   private var simulated: [NSObject] = []
@@ -980,6 +1032,7 @@ final class ControllerPad: UIView {
       ctx.strokePath()
       ctx.setShadow(offset: .zero, blur: 0, color: nil)
     }
+    LookPattern.keyGlint(ctx, path, center: c, radius: a, colour: theme.keyMetal, light: light)
     Kit.lookRim(ctx,path,theme.dpadRim)
     // A held direction lights its own arm: nothing at the hub, full from the arm's root to its tip.
     for (i, x, y) in [(12, CGFloat(0), CGFloat(-1)), (13, 0, 1), (14, -1, 0), (15, 1, 0)] where dirs.contains(i) {
@@ -1054,6 +1107,7 @@ final class ControllerPad: UIView {
       let gloss = CGPath(ellipseIn: CGRect(x: c.x - r * 0.62, y: c.y - r * 0.86, width: r * 1.24, height: r * 0.72), transform: nil)
       Paint.linear(ctx, gloss, [UIColor.white.withAlphaComponent(down ? 0.25 : 0.55), UIColor.white.withAlphaComponent(0)], from: CGPoint(x: c.x, y: c.y - r * 0.86), to: CGPoint(x: c.x, y: c.y - r * 0.14))
     }
+    if icon == nil, !neon { LookPattern.keyGlint(ctx, circle, center: c, radius: r, colour: theme.keyMetal, light: light) }
     Kit.lookRim(ctx,circle,theme.buttonRims[position])
     // The held light is part of the cap, so a test that hides the legend still sees it.
     if down { Kit.heldLight(ctx, circle, color) }
@@ -1189,21 +1243,9 @@ final class ControllerPad: UIView {
         y += pitch / 2
         row += 1
       }
-    case .camo:
-      let colors: [UIColor] = [.hex("#3b4529"), .hex("#8a7a4f"), .hex("#2c2a1e"), .hex("#56603d")]
-      for _ in 0..<70 {
-        let c = CGPoint(x: rand() * box.width, y: rand() * box.height), r = 18 + rand() * 46
-        let blob = CGMutablePath()
-        for k in 0..<9 {
-          let a = CGFloat(k) / 9 * .pi * 2, rr = r * (0.6 + rand() * 0.6)
-          let p = CGPoint(x: c.x + cos(a) * rr, y: c.y + sin(a) * rr * 0.7)
-          if k == 0 { blob.move(to: p) } else { blob.addLine(to: p) }
-        }
-        blob.closeSubpath()
-        ctx.addPath(blob)
-        ctx.setFillColor(colors[Int(rand() * 4) % 4].withAlphaComponent(0.85).cgColor)
-        ctx.fillPath()
-      }
+    case .camo: LookPattern.camo(ctx, box, theme.pattern)
+    case .digital: LookPattern.pixels(ctx, box, theme.pattern)
+    case .metal: break  // its light is a layer of its own (metalLight), so it can follow the tilt
     case .none: break
     }
     ctx.restoreGState()
@@ -1352,12 +1394,43 @@ final class ControllerPad: UIView {
   private var effectsOn: Bool { animation && theme.fx != .none && !UIAccessibility.isReduceMotionEnabled }
   private func configureFX() {
     fx.sublayers?.forEach { $0.removeFromSuperlayer() }
+    pressLight.sublayers?.forEach { $0.removeFromSuperlayer() }
     var t = mapping
     guard let outline = layout.bodyPath().copy(using: &t) else { return }
     finishFX.configure(theme: theme, outline: outline, size: bounds.size, enabled: effectsOn, scale: contentScaleFactor)
     bodyEffectLayer.mask = FinishEffectLayer.shellMask(outline: outline, size: bounds.size, scale: contentScaleFactor)
   }
-  /// Sparks spread over the body; the held face and rim belong to the control.
+  #if DEBUG
+  /// Tests: the layers round a press's light and what the presses so far put where.
+  struct PressLightProbe {
+    let fittings: CGFloat, light: CGFloat, caps: [CGFloat], screen: CGFloat
+    /// Sparks and pixel bits in the press layer, and any left in the look's own layer under the fittings.
+    let pressed: Int, underFittings: Int
+    /// The press light's mask, and the shell and each flap it joins, in points.
+    let outline: CGPath?, parts: [CGPath]
+  }
+  var pressLightProbe: PressLightProbe {
+    var controls: [PartLayer?] = faces + [dpad] + sticks + [select, start, menu, languagePart, proPart, websitePart, sharePart]
+    controls += partLayers.values.map { Optional($0) }
+    if layout.triggerStyle == .inner { controls += triggers.map { Optional($0) } }
+    let caps = controls.compactMap { $0 }.filter { $0.superlayer === layer }.map(\.zPosition)
+    return PressLightProbe(fittings: fittings.zPosition, light: pressLight.zPosition, caps: caps, screen: screen.layer.zPosition,
+      pressed: pressLight.sublayers?.count ?? 0, underFittings: fx.sublayers?.filter { $0 is CAEmitterLayer || $0.animation(forKey: "burst") != nil }.count ?? 0,
+      outline: (pressLight.mask as? CAShapeLayer)?.path,
+      parts: ([layout.bodyPath()] + flaps().map { layout.shoulderPath(left: $0.left, trigger: $0.trigger) }).compactMap { path in var m = mapping; return path.copy(using: &m) })
+  }
+  #endif
+  /// Where a press's light may go, in points: the shell and the flaps behind it (the glow's
+  /// silhouette), so a bumper's sparks show on the bumper and run onto the shell. A true union:
+  /// where a flap runs behind the shell the light is neither doubled nor cut out, whichever way
+  /// each outline winds.
+  private func pressOutline() -> CGPath {
+    var m = mapping
+    let outline = flaps().reduce(layout.bodyPath()) { $0.union(layout.shoulderPath(left: $1.left, trigger: $1.trigger)) }
+    return outline.copy(using: &m) ?? outline
+  }
+  /// Sparks start under the pressed cap and spread over the button pad, the wells and the shell
+  /// (`pressLight`); every cap and the screen stay on top.
   private func burst(at point: CGPoint, color: UIColor, radius: CGFloat) {
     guard effectsOn else { return }
     let sparks = CAEmitterLayer()
@@ -1377,7 +1450,7 @@ final class ControllerPad: UIView {
     cell.alphaSpeed = -2.2
     cell.color = color.cgColor
     sparks.emitterCells = [cell]
-    fx.addSublayer(sparks)
+    pressLight.addSublayer(sparks)
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { sparks.birthRate = 0 }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
       sparks.removeFromSuperlayer()
@@ -1650,7 +1723,7 @@ final class ControllerPad: UIView {
       if pixelFX != .off, let pc = layout.partControl(id) {
         for d in set.subtracting(partCrosses[id] ?? []) {
           let angle: CGFloat = [12: -.pi / 2, 13: .pi / 2, 14: .pi, 15: 0][d] ?? 0
-          PixelBurst.emit(in: fx, at: CGPoint(x: pc.center.x + cos(angle) * pc.arm * 0.72, y: pc.center.y + sin(angle) * pc.arm * 0.72).applying(mapping),
+          PixelBurst.emit(in: pressLight, at: CGPoint(x: pc.center.x + cos(angle) * pc.arm * 0.72, y: pc.center.y + sin(angle) * pc.arm * 0.72).applying(mapping),
             color: theme.buttons[[12: 0, 15: 1, 13: 2, 14: 3][d] ?? 0], style: pixelFX, unit: scale)
         }
       }
@@ -1696,14 +1769,14 @@ final class ControllerPad: UIView {
     else if i == 8 { at = layout.select } else if i == 9 { at = layout.start }
     else if i == 10 { at = layout.leftStick } else if i == 11 { at = layout.rightStick }
     guard let at else { return }
-    PixelBurst.emit(in: fx, at: at.applying(mapping), color: color, style: pixelFX, unit: scale)
+    PixelBurst.emit(in: pressLight, at: at.applying(mapping), color: color, style: pixelFX, unit: scale)
   }
   /// Each D-pad direction throws its bits in one of the face buttons' colours.
   private func pixelBurst(dpad d: Int) {
     guard pixelFX != .off, dpad != nil else { return }
     let angle: CGFloat = [12: -.pi / 2, 13: .pi / 2, 14: .pi, 15: 0][d] ?? 0, c = layout.dpad, a = layout.dpadArm * 0.72
     let color = theme.buttons[[12: 0, 15: 1, 13: 2, 14: 3][d] ?? 0]
-    PixelBurst.emit(in: fx, at: CGPoint(x: c.x + cos(angle) * a, y: c.y + sin(angle) * a).applying(mapping), color: color, style: pixelFX, unit: scale)
+    PixelBurst.emit(in: pressLight, at: CGPoint(x: c.x + cos(angle) * a, y: c.y + sin(angle) * a).applying(mapping), color: color, style: pixelFX, unit: scale)
   }
   private func burst(button i: Int) {
     guard effectsOn else { return }

@@ -96,13 +96,22 @@ final class LooksTests: XCTestCase {
     p.layoutIfNeeded(); return p
   }
   @MainActor func testEveryFinishHasOneShelfAndFreeColoursStayFree() {
-    XCTAssertEqual(PadTheme.shelves.map(\.name),["Free","Pop","Pastel","Throwback","See-through","Materials","Alive"])
-    XCTAssertEqual(PadTheme.all.count,48); XCTAssertEqual(Set(PadTheme.all.map(\.id)).count,48)
+    XCTAssertEqual(PadTheme.shelves.map(\.name),["Free","Camo","Metal","Mixes","Throwback","Pop","Pastel","Materials","See-through","Alive"])
+    XCTAssertEqual(PadTheme.all.count,69); XCTAssertEqual(Set(PadTheme.all.map(\.id)).count,69)
+    // The v2 looks (20 Dec 2026): eight camos with the old Camo, the polished metals, the mixes.
+    XCTAssertEqual(PadTheme.shelves[1].finishes.map(\.id),["camo","blue-camo","desert-camo","snow-camo","urban-camo","pixel-camo","pixel-blue","night-camo","pink-camo"])
+    XCTAssertEqual(PadTheme.shelves[2].finishes.map(\.id),["gold","chrome","solid-gold","rose-gold","black-gold","gunmetal"])
+    XCTAssertEqual(PadTheme.shelves[3].finishes.map(\.id),["cube-camo","gold-camo","pixel-cube","royal","pop-camo"])
+    XCTAssertEqual(Array(PadTheme.shelves[5].finishes.suffix(4)).map(\.id),["teal-pop","plum-mustard","forest","coral"])
+    XCTAssertEqual(PadTheme.all.filter { $0.texture == .metal }.map(\.id),["gold","chrome","solid-gold","rose-gold","black-gold","gunmetal"])
+    XCTAssertEqual(PadTheme.all.filter { $0.keyMetal != nil }.map(\.id),["solid-gold","black-gold","gold-camo","royal"])
+    XCTAssertEqual(PadTheme.named("black-gold").name,"Black & Gold"); XCTAssertEqual(PadTheme.named("plum-mustard").name,"Plum")
+    XCTAssertEqual(PadTheme.named("pixel-blue").texture,.digital); XCTAssertEqual(PadTheme.named("blue-camo").pattern?.count,4)
     XCTAssertEqual(PadTheme.all.filter { !$0.pro }.map(\.id),["classic","brick","graphite","snow","sand","slate","olive"])
     for shelf in PadTheme.shelves { XCTAssertTrue(shelf.finishes.allSatisfy { $0.pro == shelf.pro }) }
     var picked = "classic", returned = false
     let menu = PadTheme.finishMenu(selected:{picked},choose:{picked=$0},back:{returned=true})
-    XCTAssertEqual(menu.navigationHint,"▲︎▼︎ MOVE   ◀︎▶︎ SHELF   ✓ CHOOSE   ↩ BACK"); XCTAssertEqual(menu.rows.count,48); XCTAssertEqual(menu.rows[7].section,"Pop · PRO")
+    XCTAssertEqual(menu.navigationHint,"▲︎▼︎ MOVE   ◀︎▶︎ SHELF   ✓ CHOOSE   ↩ BACK"); XCTAssertEqual(menu.rows.count,69); XCTAssertEqual(menu.rows[7].section,"Camo · PRO")
     XCTAssertTrue(menu.rows.allSatisfy { !$0.adjustable && $0.help?.isEmpty == false })
     menu.rows[6].action(1); XCTAssertEqual(picked,"olive"); menu.back?(); XCTAssertTrue(returned)
     let labels = GameViewController().controllerSettings().first { $0.id == "labels" }!

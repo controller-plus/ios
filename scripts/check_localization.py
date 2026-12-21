@@ -7,8 +7,9 @@ Every non-English tag in Info.plist's CFBundleLocalizations (which must match L1
 Sources/Localization.swift when that file exists) needs Resources/Localization/cp-<tag>.json:
 a flat JSON object with no duplicate keys, nonempty string values, the same keys as every
 other catalog, and the same {0}, {1} placeholders, counted, as its English key. English is the
-source text in code and has no catalog. Any Resources/<tag>.lproj/InfoPlist.strings must give
-the camera, local network and motion prompts. Exits 1 and lists every problem on failure.
+source text in code and has no catalog. Every literal tr("...") in Sources must be a catalog key,
+so no word reaches a reader in English by mistake. Any Resources/<tag>.lproj/InfoPlist.strings
+must give the camera, local network and motion prompts. Exits 1 and lists every problem on failure.
 """
 import json
 import plistlib
@@ -58,6 +59,45 @@ def load_catalog(path, problems):
     return table
 
 
+TR_LITERAL = re.compile(r'(?<![A-Za-z0-9_.])tr\(\s*"((?:[^"\\\n]|\\.)*)"\s*[,)]')
+
+
+def swift_text(raw):
+    """A Swift string literal's text with its escapes read; None when it interpolates a value."""
+    if "\\(" in raw:
+        return None
+    out, i = [], 0
+    while i < len(raw):
+        c = raw[i]
+        if c == "\\" and i + 1 < len(raw):
+            n = raw[i + 1]
+            if n == "u" and raw[i + 2:i + 3] == "{":
+                end = raw.index("}", i)
+                out.append(chr(int(raw[i + 3:end], 16)))
+                i = end + 1
+                continue
+            out.append({"n": "\n", "t": "\t", "r": "\r", "0": "\0"}.get(n, n))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def untranslated(sources, keys):
+    """Literal tr("...") texts in the Swift sources that no catalog has: {text: [file:line]}."""
+    found = {}
+    for path in sorted(sources.rglob("*.swift")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith(("//", "*", "/*")):
+                continue
+            for match in TR_LITERAL.finditer(line):
+                text = swift_text(match.group(1))
+                if text and text not in keys:
+                    found.setdefault(text, []).append(f"{path.relative_to(sources.parent)}:{number}")
+    return found
+
+
 def main():
     root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]).resolve()
     problems = []
@@ -93,6 +133,10 @@ def main():
         if missing:
             problems.append(f"cp-{tag}.json: missing {len(missing)} key(s) other catalogs have, "
                             f"first {missing[0]!r}")
+
+    if catalogs and (root / "Sources").is_dir():
+        for text, places in untranslated(root / "Sources", every_key).items():
+            problems.append(f"{places[0]}: tr({text!r}) has no catalog entry")
 
     for lproj in sorted((root / "Resources").glob("*.lproj")):
         strings = lproj / "InfoPlist.strings"

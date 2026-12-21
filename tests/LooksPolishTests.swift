@@ -186,7 +186,7 @@ final class LooksPolishTests: XCTestCase {
     }
     settle()
     var timings=[(String,Double,Double)]()
-    for i in 1..<48 {
+    for i in 1..<PadTheme.all.count {
       let start=CACurrentMediaTime(),work=cpu()
       menu.cursor=i;p.screen.setNeedsDisplay()
       settle(PadTheme.all[i].id)
@@ -349,9 +349,9 @@ final class LooksPolishTests: XCTestCase {
     var saved="slate",preview="slate",choices=[String]()
     let screen=LCDScreen();let menu=PadTheme.finishMenu(selected:{saved},highlight:{preview=$0},choose:{saved=$0;choices.append($0)},back:{preview=saved})
     screen.menu=menu;screen.move(1);XCTAssertEqual(preview,"olive");XCTAssertEqual(saved,"slate")
-    screen.adjust(1);XCTAssertEqual(preview,"cherry");XCTAssertEqual(menu.rows[menu.cursor].section,"Pop · PRO")
+    screen.adjust(1);XCTAssertEqual(preview,"camo");XCTAssertEqual(menu.rows[menu.cursor].section,"Camo · PRO")
     screen.adjust(-1);XCTAssertEqual(preview,"classic")
-    menu.cursor=31;XCTAssertEqual(preview,"ice");XCTAssertTrue(choices.isEmpty)
+    menu.cursor=57;XCTAssertEqual(preview,"ice");XCTAssertTrue(choices.isEmpty)
     screen.goBack();XCTAssertEqual(preview,"slate")
     menu.cursor=4;screen.confirm();XCTAssertEqual(saved,"sand");XCTAssertEqual(choices,["sand"])
     XCTAssertTrue(menu.navigationHint.contains("◀︎▶︎ SHELF"))

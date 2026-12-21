@@ -24,11 +24,9 @@ enum LookMaterial {
       for y in stride(from:box.minY,to:box.maxY,by:6) {for x in stride(from:box.minX,to:box.maxX,by:12) {
         ctx.setFillColor(UIColor.white.withAlphaComponent(0.05).cgColor);ctx.fill(CGRect(x:x,y:y,width:6,height:6))
         ctx.setFillColor(UIColor.black.withAlphaComponent(0.18).cgColor);ctx.fill(CGRect(x:x+6,y:y,width:6,height:6))}}
-    case .camo:
-      let colours:[UIColor]=[.hex("#3b4529"),.hex("#8a7a4f"),.hex("#2c2a1e"),.hex("#56603d")]
-      for _ in 0..<70 {let x=box.minX+random()*box.width,y=box.minY+random()*box.height,r=18+random()*46
-        for i in 0..<9 {let a=CGFloat(i)/9 * .pi*2,rr=r*(0.6+random()*0.6),p=CGPoint(x:x+cos(a)*rr,y:y+sin(a)*rr*0.7);if i==0{ctx.move(to:p)}else{ctx.addLine(to:p)}}
-        ctx.closePath();ctx.setFillColor(colours[Int(random()*4)%4].withAlphaComponent(0.85).cgColor);ctx.fillPath()}
+    case .camo: LookPattern.camo(ctx,box,theme.pattern)
+    case .digital: LookPattern.pixels(ctx,box,theme.pattern)
+    case .metal: LookPattern.metal(ctx,box,path,theme,.rest)
     case .none:break
     }
     if theme.bodyTop.cgColor.alpha<1 { Kit.circuit(ctx,path) }

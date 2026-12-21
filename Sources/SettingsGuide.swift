@@ -15,7 +15,7 @@ enum SettingsGuide {
       (tr("Left side, Right side, Shoulders"), tr("Gamepad only. Build your own controller: put a D-pad, a stick, two, four, six or nine buttons, or nothing under each thumb, and choose the keys on top. Changing one makes the layout your own; a game can also ask for one. Buttons with no gamepad button of their own still reach games that know them.")),
       (tr("Trigger position"), tr("With L2 and R2 on the controller. Put them beside the screen or above the shoulders, or hide them.")),
       (tr("Button letters"), tr("Follow the game uses the game’s or computer’s print. Xbox style puts A at the bottom; Nintendo style puts B there; PlayStation style draws Cross, Circle, Square and Triangle. This changes the print, not what a press does.")),
-      (tr("Finish"), tr("Choose a colour from Free, Pop, Pastel, Throwback, See-through, Materials or Alive. Classic, Brick, Graphite, Snow, Sand, Slate and Olive are free. The other shelves need Pro on this phone.")),
+      (tr("Finish"), tr("Choose a colour from Free, Camo, Metal, Mixes, Pop, Pastel, Throwback, See-through, Materials or Alive. Classic, Brick, Graphite, Snow, Sand, Slate and Olive are free. The other shelves need Pro on this phone.")),
       (tr("Effects"), tr("Moving light on the controller body. Needs Pro on this phone. Reduce Motion in iOS Settings turns them off.")),
       (tr("Button sparks"), tr("Presses scatter pixels, stars, hearts or coins over the body. Needs Pro on this phone.")),
     ]),
@@ -43,7 +43,8 @@ enum SettingsGuide {
       (tr("Contact & desktop app"), tr("Questions and bug reports: hello@controller.plus. Controller+ for Mac, Windows and Linux lets your phone control games that accept a controller or keys. Get it at controller.plus/downloads.")),
       (tr("My computers"), tr("Computers this phone remembers. Pick one to play again, or forget it.")),
       (tr("Get Pro"), tr("Every finish, effect and sound pack, Button sparks, and the Pro network: the closest relay worldwide, up to 120 updates a second. Pro also supports Controller+.")),
-      (tr("Usage data"), tr("A random install ID links app activity, purchases, install sources, crash reports and performance data. Turn this off to stop sending reports.")),
+      (tr("Usage data"), tr("A random install ID links app activity, purchases and install sources. Turn this off to stop sending reports.")),
+      (tr("Crash reports"), tr("Off unless you turn it on. Sends crash reports, launch time, smoothness and connection speed with the random install ID, so problems can be found and fixed. Needs Usage data. Turning it off deletes reports not yet sent.")),
       (tr("Version"), tr("This app's version. A game can ask for a newer one.")),
     ]),
   ]

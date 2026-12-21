@@ -4,6 +4,17 @@ import UIKit
 final class FinishEffectLayer: CALayer {
   private let bodyFX = CALayer(), shellFX = CALayer()
   private var theme = PadTheme.classic
+  /// The sweeping sheen, and how far it moves for the body's width when it follows a tilt.
+  private weak var sheen: CALayer?
+  private var sheenWidth: CGFloat = 0
+  /// The sheen follows a move of the phone, then drifts on (LookTilt.sheenShift).
+  func follow(_ light: LookLight) {
+    guard let sheen else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    sheen.transform = CATransform3DMakeTranslation(LookTilt.sheenShift(light) * sheenWidth, 0, 0)
+    CATransaction.commit()
+  }
   override init() { super.init(); addSublayer(bodyFX); addSublayer(shellFX) }
   override init(layer: Any) { super.init(layer: layer) }
   required init?(coder: NSCoder) { fatalError() }
@@ -91,8 +102,10 @@ final class FinishEffectLayer: CALayer {
       comet.add(end, forKey: "end")
       shellFX.addSublayer(comet)
     case .crystal, .afterglow, .indigo, .sheen:
-      // Light sweeping across the shell.
-      let sheen = CAGradientLayer()
+      // Light sweeping across the shell. It sits in a holder that keeps the shell's outline, so it
+      // can slide with a tilt (follow) without its mask sliding too.
+      let holder = CALayer(), sheen = CAGradientLayer()
+      holder.frame = bounds
       sheen.frame = bounds
       let tint = theme.fx == .afterglow ? UIColor.hex("#ffd2a8") : .white
       sheen.colors = [UIColor.clear.cgColor, tint.withAlphaComponent(theme.fx == .crystal ? 0.28 : theme.fx == .sheen ? 0.2 : 0.14).cgColor, UIColor.clear.cgColor]
@@ -101,14 +114,17 @@ final class FinishEffectLayer: CALayer {
       sheen.locations = [-0.6, -0.4, -0.2]
       let mask = CAShapeLayer(); mask.contentsScale = contentsScale
       mask.path = outline
-      sheen.mask = mask
+      holder.mask = mask
+      holder.addSublayer(sheen)
+      self.sheen = sheen
+      sheenWidth = outline.boundingBoxOfPath.width
       let sweep = CABasicAnimation(keyPath: "locations")
       sweep.fromValue = [-0.6, -0.4, -0.2]
       sweep.toValue = [1.2, 1.4, 1.6]
       sweep.duration = theme.fx == .crystal ? 4.5 : 7
       sweep.repeatCount = .infinity
       sheen.add(sweep, forKey: "sweep")
-      shellFX.addSublayer(sheen)
+      shellFX.addSublayer(holder)
       if theme.fx == .afterglow {
         // Slowly drifting colour bands.
         let bands = CAGradientLayer()

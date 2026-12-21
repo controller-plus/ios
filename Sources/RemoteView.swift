@@ -517,7 +517,10 @@ final class RemoteView: UIView, ControlSurface {
     }
   }
   let bodyEffectLayer = CALayer()
-  private let finishFX = FinishEffectLayer(), pressFX = CALayer()
+  private let finishFX = FinishEffectLayer()
+  /// A press's pixel bits, as the gamepad's `PadStack.pressLight`: over the deck, under every key
+  /// and the screen, inside the shell.
+  private let pressLight = CALayer()
   private var effectLayoutKey = ""
   var instruments = GamepadInstruments() { didSet { screen.gameLines = instruments.lcd } }
   var linkStatus = ControllerLinkStatus() {
@@ -614,7 +617,7 @@ final class RemoteView: UIView, ControlSurface {
     shell.layer.addSublayer(bodyGradient)
     shell.layer.addSublayer(materialLayer)
     shell.layer.addSublayer(bodyEffectLayer)
-    bodyEffectLayer.addSublayer(finishFX); bodyEffectLayer.addSublayer(pressFX)
+    bodyEffectLayer.addSublayer(finishFX)
     shell.layer.addSublayer(edgeGradient); shell.layer.addSublayer(shellInset)
     shellMask.strokeColor = UIColor.black.cgColor; shellMask.lineWidth = 6
     bodyGradient.startPoint = .zero; bodyGradient.endPoint = CGPoint(x:0.85,y:1); bodyGradient.locations = [0,0.48,1]
@@ -653,6 +656,7 @@ final class RemoteView: UIView, ControlSurface {
     motionGlass.addSubview(flash)
     layer.addSublayer(glow)
     for v in [shell, deck, screen, centerKey, viewKey, motionKey, menuKey, motionGlass, a, b, stick, light] { addSubview(v) }
+    layer.insertSublayer(pressLight, above: deck.layer)
     for (i,rim) in glassRims.enumerated() {
       rim.fillColor = UIColor.hex(i % 2 == 0 ? "#8d898a" : "#eee9df").cgColor
       layer.insertSublayer(rim,below:screen.layer)
@@ -744,7 +748,7 @@ final class RemoteView: UIView, ControlSurface {
     if down {
       let key = index == 0 ? a : b
       let point = shell.convert(CGPoint(x:key.bounds.midX,y:key.bounds.midY),from:key)
-      PixelBurst.emit(in:pressFX,at:point,color:key.color,style:pixelFX,unit:key.scale)
+      PixelBurst.emit(in:pressLight,at:point,color:key.color,style:pixelFX,unit:key.scale)
     }
     emit(t)
   }
@@ -766,6 +770,14 @@ final class RemoteView: UIView, ControlSurface {
   }
   #if DEBUG
   private var centerActions = 0
+  /// Tests: where a press's light sits among the Remote's layers, and the bits the presses put there.
+  var pressLightProbe: (deck: Int, light: Int, keys: [Int], screen: Int, bits: Int) {
+    let order = layer.sublayers ?? []
+    func at(_ l: CALayer) -> Int { order.firstIndex { $0 === l } ?? -1 }
+    return (at(deck.layer), at(pressLight), [a, b, stick, centerKey, viewKey, motionKey, menuKey].map { at($0.layer) }, at(screen.layer), pressLight.sublayers?.count ?? 0)
+  }
+  /// Tests: the A (0) or B (1) key goes down as a touch would put it down.
+  func pressForTest(_ index: Int) { button(index, true, 0) }
   #endif
   private var centredSince: Double?, centreTicked = false
   func reset() { a.release(); b.release(); stick.reset(); controls = Controls(); onInput?(controls) }
@@ -809,6 +821,7 @@ final class RemoteView: UIView, ControlSurface {
     // and a touch anywhere in its corner takes it.
     stick.zone = l.stickApart ? l.pad.offsetBy(dx: -l.stick.minX, dy: -l.stick.minY) : nil
     shell.frame = l.shell
+    pressLight.frame = shell.frame
     bodyGradient.frame = shell.bounds
     let w = shell.bounds.width, h = shell.bounds.height, path = UIBezierPath()
     path.move(to: CGPoint(x:44,y:3)); path.addLine(to: CGPoint(x:w-44,y:3))
@@ -871,9 +884,10 @@ final class RemoteView: UIView, ControlSurface {
       materialLayer.frame=shell.bounds;materialLayer.painter={ [weak self] ctx in guard let self else{return};LookMaterial.paint(ctx,path.cgPath,self.theme) };materialLayer.setNeedsDisplay()
       brand.layer.displayIfNeeded()
       ribs.layer.displayIfNeeded()
-      bodyEffectLayer.frame = shell.bounds; pressFX.frame = shell.bounds
+      bodyEffectLayer.frame = shell.bounds
       finishFX.configure(theme:theme,outline:path.cgPath,size:shell.bounds.size,enabled:effects && !UIAccessibility.isReduceMotionEnabled,scale:contentScaleFactor)
       bodyEffectLayer.mask = FinishEffectLayer.shellMask(outline: path.cgPath, size: shell.bounds.size, scale: contentScaleFactor)
+      pressLight.mask = FinishEffectLayer.shellMask(outline: path.cgPath, size: shell.bounds.size, scale: contentScaleFactor)
     }
 
     updatePointer()

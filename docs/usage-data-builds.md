@@ -15,6 +15,9 @@ Two build settings fill the Info.plist keys that `Analytics` reads:
 - `first-party`: the official App Store and TestFlight builds. Usage data starts On, and the
   player's Off (including one chosen in an earlier version) is kept.
 
+In every build, Settings › Crash reports (the app health records) starts Off, upgrades
+included, and works only while Usage data is on.
+
 Official builds pass `BuildSupport/FirstParty.xcconfig`:
 
 ```

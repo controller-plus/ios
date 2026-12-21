@@ -47,8 +47,8 @@ import UIKit
   private var sendGeneration = 0
   private var request: URLSessionDataTask?
   private var backgroundObserver: NSObjectProtocol?
-  /// Called when Settings › Usage data changes (health metrics follow it).
-  var onUsageChange: ((Bool) -> Void)?
+  /// Called when app health reports start or stop, by either switch (health metrics follow it).
+  var onHealthChange: ((Bool) -> Void)?
 
   init(defaults: UserDefaults = .standard, session: URLSession = .shared,
        launchArguments: [String] = ProcessInfo.processInfo.arguments,
@@ -72,7 +72,8 @@ import UIKit
     request?.cancel()
     if let observer = backgroundObserver { NotificationCenter.default.removeObserver(observer) }
   }
-  /// Settings › Usage data. Off: nothing is recorded or sent, attribution and health included.
+  /// Settings › Usage data. Off: nothing is recorded or sent, attribution and health included,
+  /// and Crash reports goes off with it.
   var enabled: Bool {
     get {
       switch Self.reporting {
@@ -84,24 +85,56 @@ import UIKit
     set {
       // A build without usage reporting has nothing to turn on.
       guard Self.reporting != .off else { return }
-      let was = enabled
+      let was = enabled, hadHealth = healthEnabled
       defaults.set(newValue, forKey: "analytics.enabled")
       if !newValue {
         // In-flight sends, pending saves and encodes of the old generation are all void.
         sendGeneration += 1; request?.cancel(); request = nil; sending = false
         queue.removeAll(); saveScheduled = false; failures = 0; retryAt = 0
         store.clear()
+        // Turning Usage data back on later leaves Crash reports off until the player turns it on.
+        defaults.set(false, forKey: "analytics.health")
       } else if !was {
         // OS reports covering time before this moment are never sent.
         defaults.set(Date().timeIntervalSince1970, forKey: "analytics.enabledAt")
       }
-      if was != newValue { onUsageChange?(newValue) }
+      if hadHealth != healthEnabled { onHealthChange?(healthEnabled) }
     }
   }
   /// When usage data was last turned back on (seconds since 1970), nil if never turned off.
   var enabledSince: Double? { defaults.object(forKey: "analytics.enabledAt") as? Double }
   /// Started for real: not a test or capture run, usage data on and an endpoint to send to.
   var collecting: Bool { started && enabled && Self.endpoint != nil }
+
+  /// Settings › Crash reports: the app health records (perf_launch, perf_frames, perf_visit,
+  /// perf_link, perf_exit). Off until the player turns it on, in every build and on every install:
+  /// no release before 1.22.0 saved this key, so an upgrade starts with it off too. It needs Usage
+  /// data, and Usage data off turns it off. Off: health records waiting to be sent are deleted.
+  var healthEnabled: Bool {
+    get { enabled && defaults.bool(forKey: "analytics.health") }
+    set {
+      // Nothing to report through without Usage data (or in a build without usage reporting).
+      guard Self.reporting != .off, enabled || !newValue else { return }
+      let was = healthEnabled
+      defaults.set(newValue, forKey: "analytics.health")
+      if !newValue { dropHealth() }
+      // OS reports covering time before this moment are never sent.
+      else if !was { defaults.set(Date().timeIntervalSince1970, forKey: "analytics.healthAt") }
+      if was != newValue { onHealthChange?(newValue) }
+    }
+  }
+  /// When Crash reports was last turned on (seconds since 1970), nil if never.
+  var healthSince: Double? { defaults.object(forKey: "analytics.healthAt") as? Double }
+  /// Health is measured: collecting, and Crash reports is on.
+  var healthCollecting: Bool { collecting && healthEnabled }
+  nonisolated static func isHealth(_ event: [String: Any]) -> Bool { (event["n"] as? String)?.hasPrefix("perf_") == true }
+  /// Crash reports off: the health records not sent yet are deleted (a batch already on its way is
+  /// left to finish).
+  private func dropHealth() {
+    let before = queue.count
+    queue.removeAll(where: Self.isHealth)
+    if queue.count != before { saveNow() }
+  }
   private var queue: [[String: Any]] = []
   private var timer: Timer?, playTimer: Timer?, practiceTimer: Timer?
   private var sending = false, saveScheduled = false, started = false
@@ -149,6 +182,9 @@ import UIKit
         if (event["p"] as? [String: Any])?.count != (saved["p"] as? [String: Any])?.count { changed = true }
         return event
       }
+      // Health records queued while Crash reports was on, or by a release before it had its own
+      // switch, are deleted unless it is on now.
+      if !healthEnabled, queue.contains(where: Self.isHealth) { queue.removeAll(where: Self.isHealth); changed = true }
       // Only an upgrade's cleanup is saved here, before anything can be sent.
       if changed { store.writeNow(queue, seq: nextSeq) }
     } else if !stored.isEmpty {
@@ -186,7 +222,7 @@ import UIKit
 
   /// Records an event (names match the server's list) with small, plain props.
   func track(_ name: String, _ props: [String: Any] = [:]) {
-    guard enabled, !demoRun else { return }
+    guard enabled, !demoRun, !name.hasPrefix("perf_") || healthEnabled else { return }
     nextSeq += 1
     var event: [String: Any] = ["n": name, "t": Int(Date().timeIntervalSince1970 * 1000), "s": nextSeq,
                                 "v": appVersion, "g": processSession]

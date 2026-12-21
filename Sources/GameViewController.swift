@@ -54,6 +54,10 @@ import UIKit
   private var welcomeTimer: Timer?, motionStatusTimer: Timer?
   private var motionDenied = false
   private var motionSamples = MotionSamples()
+  /// The look's light follows the phone (LookTilt.swift), from the same motion manager.
+  private let lookTilt = LookTiltDriver()
+  /// Device motion runs for the look alone: no tilt steering, wheel, flight stick or Remote.
+  private var lookMotion = false
   private let remoteMotion = RemoteMotionStream()
   private var remoteMotionEpoch = 0, lastRemoteSample = -Double.infinity, remoteMotionBegan = 0.0
   private var lastConnectionLine = "Not connected · —"
@@ -234,6 +238,11 @@ import UIKit
     NotificationCenter.default.addObserver(
       self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
       object: nil)
+    lookTilt.onLight = { [weak self] light in self?.pad.setLight(light) }
+    pad.onShinyChange = { [weak self] in self?.refreshLookTilt() }
+    NotificationCenter.default.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      Task { @MainActor in self?.refreshLookTilt() }
+    }
     NotificationCenter.default.addObserver(
       forName: .GCControllerDidConnect, object: nil, queue: .main
     ) { [weak self] _ in Task { @MainActor in self?.physicalControllers() } }
@@ -373,6 +382,7 @@ import UIKit
   override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
     super.viewWillTransition(to: size, with: coordinator)
     coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+      self?.lookTilt.orientation = self?.view.window?.windowScene?.interfaceOrientation ?? .landscapeRight
       self?.pad.orientationChanged()
       self?.gameSurface?.setNeedsLayout()
       (self?.surface as? DrawnSurface)?.orientationChanged()
@@ -553,6 +563,7 @@ import UIKit
     surfaceStatus.removeFromSuperview()
     originStrip.removeFromSuperview()
     gameSurface = nil
+    refreshLookTilt()
   }
   /// Every game-drawn screen shows its real origin and a local DISCONNECT, except one from a
   /// remembered computer this phone authenticated, and local previews with no connection.
@@ -564,6 +575,7 @@ import UIKit
     guard SurfaceModel.normalize(v["surface"]) != nil else { return false }
     if gameSurface == nil {
       removeSurface()
+      releaseLookMotion()
       motion.stopDeviceMotionUpdates()
       tilt = false
       view.endEditing(true)
@@ -1240,12 +1252,14 @@ import UIKit
       tilt = false
       toggleMotion()
     }
+    refreshLookTilt()
   }
   /// Tilt for the wheel and flight. Pulled, not pushed: every display frame (up to 120 Hz) reads
   /// the newest fused sample, turns it into the controller's state, moves the drawn wheel and
   /// sends, all in the same frame. Nothing queues behind a busy main thread, so the wheel can
   /// never trail the hands or replay stale readings.
   private func startSurfaceMotion() {
+    releaseLookMotion()
     motionLink?.stop()
     motion.stopDeviceMotionUpdates()
     motionSamples = MotionSamples()
@@ -1364,7 +1378,9 @@ import UIKit
     if type == "feedback" { warnForFeedback(feedbackPlayer.channels(for:f)); feedbackPlayer.play(f) }
     if type == "feedback-catalog" { feedbackPlayer.register(f["entries"]) }
   }
-  func render(_ v: [String: Any], receipt: Bool = true) {
+  func render(_ incoming: [String: Any], receipt: Bool = true) {
+    // The desktop app's own words (its deck, trackpad, keyboard and hints) in the phone's language.
+    let desk = DesktopWords.localized(incoming), v = desk.view
     if receipt {
       viewRevision += 1
       pendingViewResult = nil
@@ -1483,7 +1499,7 @@ import UIKit
       // Readouts resend the whole view up to 20 times a second: set the hint only when it changes
       // (or the gamepad is new), so local messages on the LCD are not overwritten.
       let hint = v["hint"] as? String ?? tr("READY")
-      if newPad || hint != lastViewHint { pad.hintFromGame = v["hint"] is String; pad.hint = hint; lastViewHint = hint }
+      if newPad || hint != lastViewHint { pad.hintFromGame = v["hint"] is String && !desk.ownHint; pad.hint = hint; lastViewHint = hint }
       return
     }
     if kind == "waiting" {
@@ -2108,8 +2124,13 @@ import UIKit
       rows.append(LCDMenu.Row(title: "My computers", value: { "\(ComputerStore.all().count)" }, help: "Computers this phone remembers: play or forget them.", adjustable: false) { [weak self] _ in self?.showComputers() })
     }
     rows.append(LCDMenu.Row(title: "Guide", help: "A quick tour of Controller+, then every setting explained.") { [weak self] _ in self?.showGuide() })
-    rows.append(LCDMenu.Row(title: "Usage data", value: { onOff(Analytics.shared.enabled) }, help: "A random ID links usage, purchases, install source, crashes and performance.") { _ in
+    rows.append(LCDMenu.Row(title: "Usage data", value: { onOff(Analytics.shared.enabled) }, help: "A random ID links usage, purchases and install source.") { _ in
       Analytics.shared.enabled.toggle()
+    })
+    // App health has its own switch: off until the player turns it on, and only with Usage data.
+    rows.append(LCDMenu.Row(title: "Crash reports", value: { onOff(Analytics.shared.healthEnabled) }, help: "Crashes, launch time, smoothness and connection speed. Needs Usage data.") { [weak self] _ in
+      guard Analytics.shared.enabled else { self?.lcd.say(tr("Turn on Usage data first"), seconds: 3); return }
+      Analytics.shared.healthEnabled.toggle()
     })
     // The version games compare against: a page with the version line, the address and COPY.
     rows.append(LCDMenu.Row(title: "Version", value: { AppVersion.current }, help: "This app's version. A game can ask for a newer one.", adjustable: false) { [weak self] _ in
@@ -2123,7 +2144,7 @@ import UIKit
       row.section = ["finish","body","buttons","screen","effect","surprise me","save this look","effects","button sparks","lcd","orientation"].contains(name) ? "LOOK" :
         name.contains("sound") || name.contains("haptic") || name.contains("rumble") ? "FEEL" :
         name.contains("scan") || name.contains("disconnect") || name.contains("connection") || name.contains("problem") || name.contains("computer") || name.contains("contact") || name == "name" || name == "mouse & keys" ? "CONNECTION" :
-        name.contains("pro") || ["website / app","guide","usage data","version","close"].contains(name) ? "ABOUT" : "PLAY"
+        name.contains("pro") || ["website / app","guide","usage data","crash reports","version","close"].contains(name) ? "ABOUT" : "PLAY"
       return row
     }
     return top + sections.flatMap { section in rows.filter { $0.section == section } }
@@ -2559,6 +2580,8 @@ import UIKit
     }
   }
   private func toggleMotion() {
+    releaseLookMotion()
+    defer { refreshLookTilt() }
     tilt.toggle()
     tiltBase = nil
     motionSamples = MotionSamples()
@@ -2579,6 +2602,7 @@ import UIKit
       motionSamples.update(data,error)
       reportMotionState()
       guard let data else { return }
+      if lookFollows { lookTilt.feed(data.gravity) }
       guard !inputPaused, settingsMenu == nil, presentedViewController == nil else { return }
       if tiltBase == nil { tiltBase = data.attitude.roll }
       session.controls.axes[0] = max(-1, min(1, (data.attitude.roll - (tiltBase ?? 0)) / 0.6))
@@ -2613,11 +2637,39 @@ import UIKit
       }
     }
   }
+  /// A shiny look on the controller follows the phone's tilt while the app is in front, effects are
+  /// on and Reduce Motion is off; otherwise it rests on its still look and the sensors stay off.
+  private var lookFollows: Bool {
+    surface == nil && gameSurface == nil && !inputPaused && pad.shiny && pad.animation && !UIAccessibility.isReduceMotionEnabled
+  }
+  private func refreshLookTilt() {
+    let follow = lookFollows && motion.isDeviceMotionAvailable
+    lookTilt.orientation = view.window?.windowScene?.interfaceOrientation ?? .landscapeRight
+    guard follow else {
+      if lookMotion { lookMotion = false; motion.stopDeviceMotionUpdates() }
+      lookTilt.stop()
+      return
+    }
+    // Tilt steering already runs the sensors, and its handler feeds the look.
+    guard !tilt, !lookMotion else { return }
+    lookMotion = true
+    motion.deviceMotionUpdateInterval = 1 / 30
+    motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+      guard let self, let data, self.presentedViewController == nil else { return }
+      self.lookTilt.feed(data.gravity)
+    }
+  }
+  /// Another use of the sensors takes them over: the look rests until refreshLookTilt.
+  private func releaseLookMotion() {
+    lookMotion = false
+    lookTilt.stop()
+  }
   /// Losing focus (Control Center, Notification Center, Siri, the app switcher appearing):
   /// cover private views and release every control, but keep the connection, so play resumes
   /// the moment the app is back in front instead of reconnecting.
   @objc private func inactive() {
     inputPaused = true
+    refreshLookTilt()
     practiceControls = Controls()
     practicePrevious = Controls()
     cover.isHidden = false
@@ -2630,6 +2682,7 @@ import UIKit
   }
   @objc private func active() {
     inputPaused = false
+    defer { refreshLookTilt() }
     if surface?.mode == .remote { remoteMotion.setPaused(false) }
     gameSurface?.resume()
     cover.isHidden = true
@@ -2639,6 +2692,7 @@ import UIKit
   }
   @objc private func background() {
     feedbackPlayer.setActive(false)
+    releaseLookMotion()
     motionLink?.stop()
     motionLink = nil
     motion.stopDeviceMotionUpdates()
@@ -2655,6 +2709,7 @@ import UIKit
       toggleMotion()
     }
     if surface != nil { startSurfaceMotion() }
+    refreshLookTilt()
   }
   /// Keeps the screen awake while playing: steering by tilt alone never touches the screen, so
   /// auto-lock would otherwise dim and lock the phone mid-race.

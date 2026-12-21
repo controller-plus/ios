@@ -5,7 +5,8 @@ import UIKit
 /// App health for the usage data feed: launch time, smoothness, foreground time, ping
 /// summaries and the OS's own crash and hang reports (README › Usage data has the details).
 ///
-/// Runs only while usage data is collected. Smoothness is sampled in short windows while the
+/// Runs only while Settings › Crash reports is on, which is off until the player turns it on and
+/// needs Usage data. Smoothness is sampled in short windows while the
 /// app is active (4 s of every 20 s), so an idle app adds no display callbacks the rest of the
 /// time. Every measurement adds to fixed counters; events come out as summaries.
 @MainActor final class AppPerformance {
@@ -40,9 +41,9 @@ import UIKit
     self.now = now
   }
 
-  /// Starts when usage data is collected, and follows Settings › Usage data afterwards.
+  /// Starts when health is collected, and follows Settings › Crash reports and Usage data afterwards.
   func start() {
-    analytics.onUsageChange = { [weak self] on in
+    analytics.onHealthChange = { [weak self] on in
       guard let self else { return }
       if on { self.begin() } else { self.stop() }
     }
@@ -53,7 +54,7 @@ import UIKit
   }
 
   private func begin() {
-    guard analytics.collecting, !running else { return }
+    guard analytics.healthCollecting, !running else { return }
     running = true
     let center = NotificationCenter.default
     func on(_ name: Notification.Name, _ body: @escaping @MainActor (AppPerformance) -> Void) {
@@ -73,7 +74,8 @@ import UIKit
     if launchPending, Self.launchStart != nil { startLink() }
   }
 
-  /// Usage data off: no more sampling or OS reports, and nothing measured so far is kept.
+  /// Crash reports (or Usage data) off: no more sampling or OS reports, and nothing measured so
+  /// far is kept.
   func stop() {
     running = false
     observers.forEach(NotificationCenter.default.removeObserver)
@@ -202,7 +204,7 @@ import UIKit
   /// Every record carries a random rid, saved with it in the queue, so a resend after a lost
   /// response is the same record and the server can count it once.
   private func track(_ name: String, _ p: [String: Any], screen: String? = nil) {
-    guard running, analytics.collecting else { return }
+    guard running, analytics.healthCollecting else { return }
     var fields = analytics.environment(screen: screen).merging(p) { _, own in own }
     if fields["rid"] == nil { fields["rid"] = PerfLimits.rid() }
     analytics.track(name, fields)
@@ -212,9 +214,11 @@ import UIKit
 
   /// MetricKit's reports, already reduced to summary fields on its own queue.
   func received(_ reports: [ExitReport]) {
-    guard running, analytics.collecting, !reports.isEmpty else { return }
+    guard running, analytics.healthCollecting, !reports.isEmpty else { return }
     let seen = defaults.stringArray(forKey: "perf.exits.seen") ?? []
-    let accepted = ExitReport.accept(reports, seen: seen, notBefore: analytics.enabledSince)
+    // Nothing from before Crash reports (or Usage data) was last turned on.
+    let since = [analytics.enabledSince, analytics.healthSince].compactMap { $0 }.max()
+    let accepted = ExitReport.accept(reports, seen: seen, notBefore: since)
     defaults.set(accepted.seen, forKey: "perf.exits.seen")
     for report in accepted.new { track("perf_exit", report.fields(rid: PerfLimits.rid())) }
     if !accepted.new.isEmpty { analytics.saveNow() }

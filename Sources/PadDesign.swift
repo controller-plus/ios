@@ -718,8 +718,9 @@ struct PadTheme {
   /// Animated effects. `sheen` is a slow gloss sweep for plain plastics; galaxy, lava,
   /// synthwave, aurora and rainbow animate inside the body or round its edge.
   enum FX: String, Equatable { case none, neon, crystal, afterglow, indigo, sheen, galaxy, lava, synthwave, aurora, rainbow }
-  /// A surface pattern moulded into the body.
-  enum Texture: Equatable { case none, wood, carbon, camo }
+  /// A surface pattern moulded into the body: wood, carbon weave, camo patches, camo in square
+  /// pixels (`digital`), or polished metal (its light is FinishEffectLayer's, and follows the tilt).
+  enum Texture: Equatable { case none, wood, carbon, camo, digital, metal }
   var id: String, name: String, pro: Bool, fx: FX
   var bodyTop: UIColor, bodyBottom: UIColor, rimLight: UIColor
   var dish: UIColor, dpadRecess: UIColor, dpad: UIColor
@@ -731,6 +732,10 @@ struct PadTheme {
   /// Two-tone bodies: the left grip in one colour, the right in another.
   var split: [UIColor]? = nil
   var texture: Texture = .none
+  /// Camo: the patches' colours (their alpha included). Metal: its light and its shadow.
+  var pattern: [UIColor]? = nil
+  /// Gold keys: the buttons and D-pad glint in this colour as the phone tilts (nil: plain keys).
+  var keyMetal: UIColor? = nil
 
   var bodyID: String? = nil, buttonsID: String? = nil, screenID: String? = nil
   var buttonFX: FX? = nil
