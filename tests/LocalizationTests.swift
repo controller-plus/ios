@@ -206,6 +206,31 @@ final class LocalizationTests: XCTestCase {
     XCTAssertTrue(L10n.percent(40, tag: "ar").contains("40"))
   }
 
+  func testPixelFontsCoverEveryShippedCatalog() throws {
+    let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("Resources")
+    let faces = try ["Regular", "Bold"].map { weight -> CharacterSet in
+      let url = resources.appendingPathComponent("Silkscreen-\(weight).ttf")
+      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+      let face = try XCTUnwrap(TestFont(name: "Silkscreen-\(weight)", size: 16))
+      return CTFontCopyCharacterSet(face as CTFont) as CharacterSet
+    }
+    let covered = faces[0].intersection(faces[1])
+    for tag in L10n.tags where tag != "en" {
+      let url = resources.appendingPathComponent("Localization/cp-\(tag).json")
+      let entries = try XCTUnwrap(L10n.Catalog.table(Data(contentsOf: url)))
+      let locale = Locale(identifier: tag)
+      let letters = Set(entries.values.joined().unicodeScalars)
+      let caps = Set(entries.values.joined().uppercased(with: locale).unicodeScalars)
+      let missing = letters.union(caps).filter { scalar in
+        let p = scalar.properties
+        return !p.isVariationSelector && !covered.contains(scalar) &&
+          (p.isAlphabetic || p.numericType != nil || p.generalCategory == .nonspacingMark || p.generalCategory == .spacingMark)
+      }
+      XCTAssertTrue(missing.isEmpty, "\(tag) missing \(missing)")
+    }
+  }
+
   func testSilkscreenHasEveryTurkishLetterAndDotsItsSmallIOnlyInTurkishText() throws {
     let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
     let catalog = try XCTUnwrap(L10n.Catalog.table(Data(contentsOf: resources.appendingPathComponent("Localization/cp-tr.json"))))
@@ -394,6 +419,7 @@ final class LocalizationTests: XCTestCase {
   }
 }
 
+#if canImport(UIKit)
 /// Pictures of the name and text rules on the glass, Turkish beside English, drawn by the app's
 /// own views: TR_NAMES_OUT=<folder> (TEST_RUNNER_TR_NAMES_OUT through xcodebuild) writes them, with
 /// each screen's words in words.txt. A name from elsewhere takes Turkish capitals only with a
@@ -528,3 +554,4 @@ final class TurkishGlassPictureTests: XCTestCase {
     try words.joined(separator:"\n").write(to:folder.appendingPathComponent("words.txt"),atomically:true,encoding:.utf8)
   }
 }
+#endif

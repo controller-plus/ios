@@ -261,6 +261,7 @@ private final class CrashReportsProtocol: URLProtocol {
     var smallest: (CGFloat, String) = (1, ""), report: [String] = []
     for tag in L10n.tags {
       XCTAssertTrue(L10n.choose(tag), tag)
+      XCTAssertTrue(L10n.pixelFaceFits, tag)
       for (kind, size) in [(ControllerMode.gamepad, CGSize(width: 667, height: 375)), (.remote, CGSize(width: 375, height: 667))] {
         ControllerMode.saved = kind
         let c = GameViewController(); c.loadViewIfNeeded()

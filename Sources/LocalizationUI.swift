@@ -4,9 +4,8 @@ import UIKit
 /// it has every letter the language needs, and right-to-left text without mirroring the
 /// controller (its keys sit where the hardware has them).
 extension L10n {
-  /// Whether Silkscreen draws every letter and digit of the current language's catalog. When it
-  /// does not (Cyrillic, Greek, CJK, Indic, Arabic, Thai, Vietnamese…), all pixel type uses one
-  /// system face instead of mixing pixel and fallback glyphs inside a word.
+  /// Both bundled LCD weights cover every shipped catalog, including the combining
+  /// signs in them. Preserve a readable fallback for new translations on older builds.
   private static let coverageLock = NSLock()
   private static var coverage: [String: Bool] = [:]
   static var pixelFaceFits: Bool {
@@ -19,11 +18,18 @@ extension L10n {
   }
   private static func fits(_ catalog: Catalog) -> Bool {
     if catalog.tag == "en" { return true }
-    guard let face = UIFont(name: "Silkscreen-Regular", size: 12) else { return false }
-    let covered = CTFontCopyCharacterSet(face as CTFont) as CharacterSet
+    guard let regular = UIFont(name: "Silkscreen-Regular", size: 12),
+          let bold = UIFont(name: "Silkscreen-Bold", size: 12) else { return false }
+    let covered = (CTFontCopyCharacterSet(regular as CTFont) as CharacterSet)
+      .intersection(CTFontCopyCharacterSet(bold as CTFont) as CharacterSet)
     for value in catalog.values {
-      for scalar in value.unicodeScalars where scalar.properties.isAlphabetic || scalar.properties.numericType != nil {
-        if !covered.contains(scalar) { return false }
+      for scalar in value.unicodeScalars {
+        let properties = scalar.properties
+        if properties.isVariationSelector { continue }
+        if properties.isAlphabetic || properties.numericType != nil ||
+            properties.generalCategory == .nonspacingMark || properties.generalCategory == .spacingMark {
+          if !covered.contains(scalar) { return false }
+        }
       }
     }
     return true

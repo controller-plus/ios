@@ -139,12 +139,26 @@ final class LCDNoticeView: UIControl {
     let text = notice?.shownText ?? ""
     var size = min(14 * s,max(8 * s,body.bounds.height*0.24))
     var next = paginate(text,size:size,box:body.bounds.size)
-    if let smallest = smallestWholeSize, next.count > 1 {
-      var smaller = size-0.5
-      while smaller >= smallest {
-        let whole = paginate(text,size:smaller,box:body.bounds.size)
-        if whole.count == 1 { size = smaller; next = whole; break }
-        smaller -= 0.5
+    // A brief instruction can disappear before its second page. Fit the whole
+    // message with the actual LCD font. A code or a multi-page notice keeps its
+    // navigation row. Long text still pages at the original, readable size.
+    if next.count > 1, let smallest = smallestWholeSize ?? (code.isEmpty ? 8 * s : nil) {
+      let floorSize = min(size, smallest)
+      let frames = code.isEmpty && !compact ? [body.frame, area] : [body.frame]
+      fit: for frame in frames {
+        var candidate = size
+        while true {
+          let whole = paginate(text, size: candidate, box: frame.size)
+          if whole.count == 1 {
+            body.frame = frame
+            if frame == area { navigation.isHidden = true }
+            size = candidate
+            next = whole
+            break fit
+          }
+          if candidate <= floorSize { break }
+          candidate = max(floorSize, candidate - 0.5 * s)
+        }
       }
     }
     if next != pages { readPages.removeAll(); pageTimer?.invalidate(); pageTimer = nil }
