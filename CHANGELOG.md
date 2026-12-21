@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.22.5 (2026-12-22)
+
+The controller opens with the saved colors, button effects and sound pack while the App Store checks Pro. A routine receipt refresh leaves the controller alone.
+
 ## 1.22.4 (2026-12-22)
 
 Touch sticks use the whole circle. Push a little to aim, halfway for a steady pace and out to the rim for full speed. The same response applies to a game QR and a computer acting as a virtual gamepad.

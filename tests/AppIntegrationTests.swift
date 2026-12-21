@@ -420,6 +420,8 @@ final class StoreKitPurchaseTests: XCTestCase {
     XCTAssertTrue(found, "Expected a verified local StoreKit entitlement for \(productID)")
   }
   @MainActor private func key(_ id: String, in view: UIView) throws -> KeyButton {
+    // The responsive page installs its keys in the appropriate column during layout.
+    view.layoutIfNeeded()
     func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
     return try XCTUnwrap(descendants(view).first { $0.accessibilityIdentifier == id } as? KeyButton)
   }
@@ -468,6 +470,7 @@ final class StoreKitPurchaseTests: XCTestCase {
     XCTAssertEqual(Purchases.shared.entitledProduct, Purchases.lifetimeID)
     XCTAssertTrue(page.planCards.allSatisfy(\.isHidden))
     func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    page.layoutIfNeeded()
     let thanks = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-active" } as? UILabel)
     XCTAssertFalse(thanks.isHidden); XCTAssertEqual(thanks.text, "Pro is active")
     XCTAssertFalse(buy.isEnabled)
@@ -477,21 +480,34 @@ final class StoreKitPurchaseTests: XCTestCase {
     let session = try await startSession()
     _ = try await session.buyProduct(identifier: Purchases.lifetimeID)
     try await eventually("The listener did not pick up the purchase") { Purchases.shared.entitled }
-    // No Pro flag is stored: a new instance starts empty, as a new app process does.
+    // Cold launch must show the last verified plan before any store calls finish.
     let fresh = Purchases()
-    XCTAssertFalse(fresh.entitled); XCTAssertNil(fresh.proof)
+    XCTAssertTrue(fresh.entitled); XCTAssertTrue(fresh.available)
+    XCTAssertEqual(fresh.entitledProduct, Purchases.lifetimeID)
+    XCTAssertNil(fresh.proof, "Local presentation must not manufacture a relay credential")
+    var repaints = 0, proofs = 0
+    fresh.onChanged = { repaints += 1 }
+    fresh.onProofChanged = { _ in proofs += 1 }
     try await fresh.restore()
+    XCTAssertEqual(repaints, 0, "A matching store result should leave the live controller alone")
+    XCTAssertEqual(proofs, 1)
     XCTAssertTrue(fresh.entitled); XCTAssertEqual(fresh.entitledProduct, Purchases.lifetimeID); XCTAssertNotNil(fresh.proof)
   }
   @MainActor func test04MonthlyExpiresAndRenews() async throws {
     let session = try await startSession()
+    session.timeRate = .oneRenewalEveryTenSeconds
     _ = try await session.buyProduct(identifier: Purchases.monthlyID)
     try await eventually("The listener did not pick up the subscription") { Purchases.shared.entitled }
     XCTAssertEqual(Purchases.shared.entitledProduct, Purchases.monthlyID)
-    try session.expireSubscription(productIdentifier: Purchases.monthlyID)
-    // expireSubscription returns before StoreKit publishes the expired entitlement.
+    let cold = Purchases()
+    XCTAssertEqual(cold.entitledProduct, Purchases.monthlyID)
+    XCTAssertTrue(cold.available); XCTAssertNil(cold.proof)
+    // Let a short paid term actually end. Forcing expiry of a real-time product can
+    // leave the simulator's currentEntitlements ahead of its local test store.
+    let tx = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier == Purchases.monthlyID })
+    try session.disableAutoRenewForTransaction(identifier: tx.identifier)
     var published = false
-    for _ in 0..<100 where !published {
+    for _ in 0..<200 where !published {
       var live = false
       for await result in Transaction.currentEntitlements {
         if case .verified(let tx) = result, tx.productID == Purchases.monthlyID, tx.expirationDate.map({ $0 > Date() }) == true { live = true }
@@ -501,6 +517,7 @@ final class StoreKitPurchaseTests: XCTestCase {
     XCTAssertTrue(published)
     await Purchases.shared.restoreState()
     XCTAssertFalse(Purchases.shared.entitled); XCTAssertNil(Purchases.shared.proof)
+    XCTAssertFalse(Purchases().available, "Verified expiry clears the next launch as well")
     _ = try await session.buyProduct(identifier: Purchases.monthlyID)
     try await eventually("Resubscribing did not bring Pro back") { Purchases.shared.entitled }
   }
@@ -514,6 +531,7 @@ final class StoreKitPurchaseTests: XCTestCase {
     try session.refundTransaction(identifier: tx.identifier)
     try await eventually("The refund did not end Pro") { !Purchases.shared.entitled }
     XCTAssertNil(Purchases.shared.proof)
+    XCTAssertFalse(Purchases().available, "Refunded purchases must not survive a relaunch")
     try await eventually("The open page still says Pro is active after the refund", timeout: 2) { buy.title.text == "Get Pro" }
     XCTAssertFalse(page.planCards.contains(where: \.isHidden), "The plans are offered again")
   }
@@ -542,5 +560,97 @@ final class StoreKitPurchaseTests: XCTestCase {
     let tx = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier == Purchases.lifetimeID })
     try session.refundTransaction(identifier: tx.identifier)
     try await eventually("The console's key still says Pro is active after the refund", timeout: 12) { self.proKeyLabel(pad) == "Get Pro" }
+  }
+}
+
+final class ProLaunchTests: XCTestCase {
+  @MainActor func testColdAccessOnlyAcceptsARecognizedCurrentPlan() throws {
+    let name = "pro-launch-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let now = Date()
+    func launch(_ product: String, _ expires: Date?) throws -> Purchases {
+      let plan = Purchases.CachedPlan(product: product, expires: expires)
+      defaults.set(try JSONEncoder().encode(plan), forKey: Purchases.cacheKey)
+      return Purchases(defaults: defaults, now: now)
+    }
+    XCTAssertFalse(Purchases(defaults: defaults).entitled)
+    XCTAssertTrue(Purchases(defaults: defaults).checkingSavedLook)
+    for id in [Purchases.monthlyID, Purchases.annualID] {
+      let cold = try launch(id, now.addingTimeInterval(120))
+      XCTAssertTrue(cold.entitled)
+      XCTAssertEqual(cold.entitledProduct, id)
+      XCTAssertNil(cold.proof)
+      XCTAssertFalse(try launch(id, now).entitled)
+      XCTAssertFalse(try launch(id, now.addingTimeInterval(-1)).entitled)
+      XCTAssertFalse(try launch(id, nil).entitled)
+    }
+    XCTAssertTrue(try launch(Purchases.lifetimeID, nil).entitled)
+    XCTAssertFalse(try launch("unknown", nil).entitled)
+    defaults.set(Data([1,2,3]), forKey: Purchases.cacheKey)
+    XCTAssertFalse(Purchases(defaults: defaults).entitled)
+    defaults.set(Data(), forKey: Purchases.cacheKey)
+    XCTAssertFalse(Purchases(defaults: defaults).checkingSavedLook)
+  }
+
+  @MainActor func testFirstPaintAndReactivationKeepCustomColorsAndSparks() throws {
+    let name = "pro-paint-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    let user = UserDefaults.standard
+    let saved = ["controller-skin","controller-look","controller-pixel-fx"].map { ($0, user.object(forKey: $0)) }
+    let preview = Purchases.previewOff
+    defer {
+      defaults.removePersistentDomain(forName: name)
+      saved.forEach { user.set($0.1, forKey: $0.0) }
+      Purchases.previewOff = preview
+    }
+    Purchases.previewOff = true
+    let controller = GameViewController()
+    let look = ControllerLook(body: "#9b5cff", buttons: "cobalt", screen: "paper", effect: "aurora")
+    XCTAssertTrue(look.valid && look.needsPro)
+    controller.lookStore.commit(look)
+    user.set("stars", forKey: "controller-pixel-fx")
+    let legacy = Purchases(defaults: defaults)
+    controller.applySavedSkin(using: legacy)
+    XCTAssertEqual(controller.pad.look, look)
+    XCTAssertFalse(legacy.available, "An old saved finish cannot grant Pro")
+    for paid in [true, false, true] {
+      let store = Purchases.CachedPlan(product: Purchases.lifetimeID, expires: nil)
+      let record = try JSONEncoder().encode(store)
+      defaults.set(paid ? record : Data(), forKey: Purchases.cacheKey)
+      let cold = Purchases(defaults: defaults)
+      controller.applySavedSkin(using: cold)
+      XCTAssertEqual(controller.pad.look, paid ? look : .matched("classic"))
+      XCTAssertEqual(controller.pad.pixelFX, paid ? .stars : .off)
+      XCTAssertEqual(controller.lookStore.committed, look)
+      XCTAssertEqual(user.string(forKey: "controller-pixel-fx"), "stars")
+      XCTAssertNil(cold.proof)
+    }
+    controller.session.close()
+  }
+
+  @MainActor func testCancelledCheckLeavesCachedAccessAndSoundChoiceIntact() async throws {
+    let name = "pro-launch-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    let previous = UserDefaults.standard.object(forKey: "press.sound")
+    defer {
+      defaults.removePersistentDomain(forName: name)
+      UserDefaults.standard.set(previous, forKey: "press.sound")
+    }
+    let plan = Purchases.CachedPlan(product: Purchases.lifetimeID, expires: nil)
+    defaults.set(try JSONEncoder().encode(plan), forKey: Purchases.cacheKey)
+    let access = Purchases(defaults: defaults)
+    var changes = 0
+    access.onChanged = { changes += 1 }
+    let check = Task { @MainActor in await access.restoreState() }
+    check.cancel()
+    await check.value
+    XCTAssertEqual(changes, 0)
+    XCTAssertNil(access.proof)
+    XCTAssertTrue(Purchases(defaults: defaults).entitled)
+    PressFeedback.sound = .chime
+    XCTAssertEqual(PressFeedback.effectiveSound(pro: false), .click)
+    XCTAssertEqual(PressFeedback.effectiveSound(pro: true), .chime)
+    XCTAssertEqual(PressFeedback.sound, .chime)
   }
 }

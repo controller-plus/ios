@@ -19,6 +19,10 @@ enum PressFeedback {
     get { Sound(rawValue: UserDefaults.standard.string(forKey: "press.sound") ?? "") ?? .click }
     set { UserDefaults.standard.set(newValue.rawValue, forKey: "press.sound") }
   }
+  static func effectiveSound(pro: Bool) -> Sound {
+    let selected = sound
+    return selected.pro && !pro ? .click : selected
+  }
   /// 0 off, 1 light, 2 normal, 3 strong. Before this setting existed one Vibration setting
   /// covered presses and rumble; a phone that had it off starts with button haptics off too.
   static var haptics: Int {
@@ -81,11 +85,11 @@ enum PressFeedback {
       players.forEach { $0.play() }
     } catch {}
   }
-  func play(_ kind: Haptics.Kind) {
+  func play(_ kind: Haptics.Kind, preview: PressFeedback.Sound? = nil) {
     #if DEBUG && targetEnvironment(simulator)
     if ProcessInfo.processInfo.arguments.contains("--capture") { return }
     #endif
-    let style = PressFeedback.sound
+    let style = preview ?? PressFeedback.effectiveSound(pro: Purchases.shared.available)
     guard style != .off else { return }
     if !built || !engine.isRunning { prepare() }
     let name: String

@@ -12,14 +12,38 @@ import StoreKit
   /// The plans in the order the Pro page shows them.
   nonisolated static let productIDs = [monthlyID, annualID, lifetimeID]
   var onChanged: (() -> Void)?
-  /// Posted (on the main actor) every time the entitlement is checked again: a purchase, a
-  /// restore, a refund, an expiry, an Ask to Buy approval, launch or a return to the app. Every
-  /// screen that shows Pro (an open Pro page, the console's Pro key) follows it at once.
+  /// UI notifications follow changes of plan. Refreshing a receipt alone leaves the controls alone.
   static let changed = Notification.Name("ControllerPlus.Purchases.changed")
-  private(set) var entitled = false
-  /// The product that makes this phone Pro (the lifetime one wins over a subscription).
+  /// The first frame can use local access. Only a fresh, verified transaction supplies relay proof.
+  struct CachedPlan: Codable, Equatable {
+    let product: String
+    let expires: Date?
+    func active(at now: Date) -> Bool {
+      switch product {
+      case Purchases.lifetimeID: return expires == nil
+      case Purchases.monthlyID, Purchases.annualID: return expires.map { $0 > now } == true
+      default: return false
+      }
+    }
+  }
+  private let defaults: UserDefaults
+  static let cacheKey = "purchases.localPlan.v1"
   private(set) var entitledProduct: String?
+  var entitled: Bool { entitledProduct != nil }
   private(set) var proof: String?
+  var onProofChanged: ((String) -> Void)?
+  /// On upgrade there may be a saved paid look but no cache yet. Only paint that look
+  /// while checking. It cannot confer Pro, unlock editing, or authorize a relay.
+  private(set) var checkingSavedLook: Bool
+  private var revision = 0
+  init(defaults: UserDefaults = .standard, now: Date = Date()) {
+    self.defaults = defaults
+    let bytes = defaults.data(forKey: Self.cacheKey)
+    let cached = bytes.flatMap { try? JSONDecoder().decode(CachedPlan.self, from: $0) }
+    let active = cached?.active(at: now) == true
+    entitledProduct = active ? cached?.product : nil
+    checkingSavedLook = bytes == nil || (!active && cached?.expires != nil)
+  }
   private(set) var products: [String: Product] = [:]
   /// The plans the store returned, in page order.
   var plans: [Product] { Self.productIDs.compactMap { products[$0] } }
@@ -61,17 +85,46 @@ import StoreKit
     await restoreState()
   }
   func restoreState() async {
-    var best: (product: String, jws: String)?
+    revision += 1
+    let request = revision
+    var best: (plan: CachedPlan, jws: String)?
+    var uncertain = false
     for await result in Transaction.currentEntitlements {
-      guard case .verified(let tx) = result, Self.productIDs.contains(tx.productID), tx.revocationDate == nil else { continue }
-      if let expires = tx.expirationDate, expires < Date() { continue }
-      if best == nil || tx.productID == Self.lifetimeID { best = (tx.productID, result.jwsRepresentation) }
+      guard case .verified(let tx) = result else {
+        // An unverified result cannot grant access or erase a still-valid local choice.
+        if result.unsafePayloadValue.productID == entitledProduct { uncertain = true }
+        continue
+      }
+      guard Self.productIDs.contains(tx.productID), tx.revocationDate == nil, !tx.isUpgraded else { continue }
+      // A verified billing grace period can outlast the original paid term.
+      var expires = tx.expirationDate
+      if let end = expires, end <= Date() {
+        guard let status = await tx.subscriptionStatus, status.state == .inGracePeriod,
+              case .verified(let renewal) = status.renewalInfo,
+              let grace = renewal.gracePeriodExpirationDate, grace > Date() else { continue }
+        expires = grace
+      }
+      let plan = CachedPlan(product: tx.productID, expires: expires)
+      guard plan.active(at: Date()) else { continue }
+      if best == nil || tx.productID == Self.lifetimeID { best = (plan, result.jwsRepresentation) }
     }
-    entitled = best != nil
-    entitledProduct = best?.product
-    proof = best.map { "{\"provider\":\"apple\",\"jws\":\"" + $0.jws + "\"}" }
-    onChanged?()
-    NotificationCenter.default.post(name: Self.changed, object: self)
+    guard !Task.isCancelled, request == revision, best != nil || !uncertain else { return }
+    applyVerifiedInventory(best?.plan, jws: best?.jws)
+  }
+  private func applyVerifiedInventory(_ plan: CachedPlan?, jws: String?) {
+    let changed = checkingSavedLook || entitledProduct != plan?.product
+    let previousProof = proof
+    // Empty data marks a completed free inventory, distinct from the first launch after update.
+    let bytes = plan.flatMap { try? JSONEncoder().encode($0) } ?? Data()
+    if bytes != defaults.data(forKey: Self.cacheKey) { defaults.set(bytes, forKey: Self.cacheKey) }
+    checkingSavedLook = false
+    entitledProduct = plan?.product
+    proof = jws.map { "{\"provider\":\"apple\",\"jws\":\"" + $0 + "\"}" }
+    if let proof, previousProof != proof { onProofChanged?(proof) }
+    if changed {
+      onChanged?()
+      NotificationCenter.default.post(name: Self.changed, object: self)
+    }
   }
   /// How a Buy ended. Only `active` means a verified purchase made this phone Pro.
   enum Outcome: Equatable {

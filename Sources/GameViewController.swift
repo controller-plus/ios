@@ -221,10 +221,11 @@ import UIKit
     session.settings.rows = { [weak self] in self?.controllerSettings().compactMap(\.report) ?? [] }
     session.settings.apply = { [weak self] in self?.applyControllerSettings($0) }
     session.settings.onConsentNeeded = { [weak self] in self?.askSettingsConsent($0) }
-    applySavedSkin()
+    applySavedSkin(using: .shared)
     showEntry()
     // The open settings list follows Pro too (its Get Pro row becomes Pro is active, and back).
-    Purchases.shared.onChanged = { [weak self] in self?.proArrived(); self?.applySavedSkin(); self?.session.submitEntitlement(Purchases.shared.proof); self?.session.settings.changed(); self?.refreshSettingsMenu() }
+    Purchases.shared.onChanged = { [weak self] in self?.proArrived(); self?.applySavedSkin(using: .shared); self?.session.settings.changed(); self?.refreshSettingsMenu() }
+    Purchases.shared.onProofChanged = { [weak self] proof in self?.session.submitEntitlement(proof) }
     Purchases.shared.listen()
     Task { await Purchases.shared.restoreState() }
     NotificationCenter.default.addObserver(
@@ -1663,11 +1664,13 @@ import UIKit
     present(panel,animated:true)
   }
 
-  private func applySavedSkin() {
+  func applySavedSkin(using purchases: Purchases) {
     defer { gameSurface?.theme = pad.theme }
     pad.animation = UserDefaults.standard.object(forKey: "controller-effects") as? Bool ?? true
     let launch = ProcessInfo.processInfo.arguments
-    if Purchases.shared.available { pad.pixelFX = PixelFX(rawValue: UserDefaults.standard.string(forKey: "controller-pixel-fx") ?? "") ?? .off }
+    if purchases.available {
+      pad.pixelFX = PixelFX(rawValue: UserDefaults.standard.string(forKey: "controller-pixel-fx") ?? "") ?? .off
+    } else if !previewPixels { pad.pixelFX = .off }
     if let at = launch.firstIndex(of: "--pixel"), launch.count > at + 1 { pad.pixelFX = PixelFX(rawValue: launch[at + 1]) ?? .off }
     #if DEBUG
     // Captures of Button sparks: keep pressing keys so a screenshot catches the bits in the air.
@@ -1685,14 +1688,17 @@ import UIKit
     }
     #endif
     if let at = launch.firstIndex(of: "--skin"), launch.count > at + 1 { pad.skinName = PadTheme.named(launch[at + 1]).id; return }
-    if !previewingLook { pad.look = keptLook }
+    if !previewingLook {
+      pad.look = savedLook(allowed: purchases.available || purchases.checkingSavedLook)
+    }
     // The finish list keeps showing its highlighted finish (Pro bought from its own Pro page).
     if let menu = settingsMenu { menu.onHighlight?(menu.cursor) }
   }
   /// The look this phone keeps: the saved one, or Classic while a saved Pro look has no Pro.
-  private var keptLook: ControllerLook {
+  private var keptLook: ControllerLook { savedLook(allowed: Purchases.shared.available) }
+  private func savedLook(allowed: Bool) -> ControllerLook {
     let saved = lookStore.committed
-    return saved.needsPro && !Purchases.shared.available ? .matched("classic") : saved
+    return saved.needsPro && !allowed ? .matched("classic") : saved
   }
   /// Paints a look on the controller without saving it.
   private func show(look: ControllerLook) {
@@ -1853,15 +1859,12 @@ import UIKit
     rows.append(pixels)
     // Sound packs: Click and Retro are free; the others are Pro and can be tried here.
     var sound = choice("button-sound", "Button sound", "A sound on every press. Silent mode mutes it. Extra sound packs need Pro on this phone.",
-      PressFeedback.Sound.allCases.map { [$0.rawValue, $0.title] }, read: { [weak self] in self?.previewSound?.rawValue ?? PressFeedback.sound.rawValue },
+      PressFeedback.Sound.allCases.map { [$0.rawValue, $0.title] }, read: { [weak self] in (self?.previewSound ?? PressFeedback.effectiveSound(pro: pro())).rawValue },
       write: { [weak self] next in
         guard let self, let pack = PressFeedback.Sound(rawValue: next) else { return }
         if pack.pro && !pro() {
           previewSound = pack
-          let saved = PressFeedback.sound
-          PressFeedback.sound = pack
-          KeySounds.shared.play(.button)
-          PressFeedback.sound = saved
+          KeySounds.shared.play(.button, preview: pack)
         } else {
           previewSound = nil
           PressFeedback.sound = pack
@@ -1870,7 +1873,7 @@ import UIKit
       })
     sound.permitted = { !(PressFeedback.Sound(rawValue: $0)?.pro ?? false) || pro() }
     sound.display = { [weak self] in
-      let pack = self?.previewSound ?? PressFeedback.sound
+      let pack = self?.previewSound ?? PressFeedback.effectiveSound(pro: pro())
       return tr(pack.title) + (pack.pro && !pro() ? " *" : "")
     }
     rows.append(sound)

@@ -27,6 +27,10 @@ Remote adds a 3DoF motion controller beside Gamepad, Wheel and Flight. Its 3D ph
 
 The app ID is `controller.plus`. Pro uses the monthly and annual subscriptions `pro.controller.plus.monthly` and `pro.controller.plus.annual`, and the lifetime nonconsumable `pro.controller.plus`. StoreKit purchase/restoration code is implemented. Source builds contain no store/server keys and cannot grant paid hosted resources. Real purchases, signing and store review remain separate release steps.
 
+The app loads the last verified plan before drawing the first controller. A subscription is valid locally until its verified end date, including any grace period confirmed by StoreKit. A lifetime purchase has no time limit. The app checks ownership at launch, when it comes back to the foreground and when StoreKit reports a transaction. A confirmed refund or expiry turns Pro off without deleting the saved look, effects or sound. Restoring Pro brings those settings back.
+
+On the first launch after updating from an older version, an existing Pro finish can stay on screen until the store responds. A saved finish cannot unlock new paid choices. The local plan cache contains no purchase proof. Premium relay access still requires a purchase verified by the server.
+
 The local XCTest verifies pinned TLS pairing, a real button press/release at the companion, measured connection information and a game feedback response. The private test fixture is not part of this source distribution; use a development host for your own integration tests. Physical camera quality, motion accuracy and vibration feel still need real-device validation.
 
 ## Languages
