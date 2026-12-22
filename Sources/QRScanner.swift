@@ -263,6 +263,12 @@ enum Orientation {
   static func largeScreen(_ traits: UITraitCollection) -> Bool {
     traits.userInterfaceIdiom == .pad || (traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular)
   }
+  static func initialMask(for traits: UITraitCollection, device: UIDeviceOrientation) -> UIInterfaceOrientationMask {
+    if ControllerMode.saved == .remote, !largeScreen(traits) {
+      return device.isLandscape ? .landscape : .portrait
+    }
+    return mask(for: traits)
+  }
   static func mask(for traits: UITraitCollection) -> UIInterfaceOrientationMask {
     if ControllerMode.saved == .remote { return largeScreen(traits) ? .all : .allButUpsideDown }
     return largeScreen(traits) && followsDevice ? .all : .landscape

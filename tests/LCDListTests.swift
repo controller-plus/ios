@@ -93,10 +93,33 @@ extension LCDListTests {
 }
 
 extension LCDListTests {
+  @MainActor func testInitialOrientationRespectsTheSavedControllerAndTabletSetting() {
+    let previous = ControllerMode.own, game = ControllerMode.game, follows = Orientation.followsDevice
+    defer { ControllerMode.own = previous; ControllerMode.game = game; Orientation.followsDevice = follows }
+    let phone = UITraitCollection(userInterfaceIdiom: .phone)
+    let tablet = UITraitCollection(userInterfaceIdiom: .pad)
+    for mode in [ControllerMode.gamepad, .wheel, .flight] {
+      ControllerMode.saved = mode
+      Orientation.followsDevice = true
+      XCTAssertEqual(Orientation.initialMask(for: phone, device: .portrait), .landscape)
+      XCTAssertEqual(Orientation.initialMask(for: tablet, device: .portrait), .all)
+      Orientation.followsDevice = false
+      XCTAssertEqual(Orientation.initialMask(for: tablet, device: .portrait), .landscape)
+    }
+    ControllerMode.saved = .remote
+    XCTAssertEqual(Orientation.initialMask(for: phone, device: .portrait), .portrait)
+    XCTAssertEqual(Orientation.initialMask(for: phone, device: .landscapeLeft), .landscape)
+    XCTAssertEqual(Orientation.mask(for: phone), .allButUpsideDown)
+    XCTAssertEqual(Orientation.initialMask(for: tablet, device: .portrait), .all)
+  }
+
   @MainActor func testLaunchAndPracticeState() throws {
     let launch=try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey:"UILaunchScreen") as? [String:Any])
     XCTAssertEqual(launch["UIColorName"] as? String,"LaunchBlack")
-    XCTAssertNotNil(UIImage(named:"LaunchOutline"))
+    XCTAssertNil(launch["UIImageName"], "The first controller comes from the live view.")
+    let phone = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey:"UISupportedInterfaceOrientations") as? [String])
+    XCTAssertEqual(Set(phone), ["UIInterfaceOrientationLandscapeRight", "UIInterfaceOrientationLandscapeLeft"])
+    XCTAssertNil(UIImage(named:"LaunchOutline"))
     let color=try XCTUnwrap(UIColor(named:"LaunchBlack"))
     var r:CGFloat=1,g:CGFloat=1,b:CGFloat=1,a:CGFloat=0
     color.getRed(&r,green:&g,blue:&b,alpha:&a)

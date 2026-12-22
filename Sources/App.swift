@@ -31,6 +31,13 @@ import UIKit
 }
 @MainActor final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+
+  // The launch snapshot is landscape on phones. Once there is a scene, the
+  // saved Remote and a tablet's Follow device setting can still use portrait.
+  @available(iOS 27.0, *)
+  func supportedInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
+    Orientation.mask(for: windowScene.traitCollection)
+  }
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
@@ -39,8 +46,9 @@ import UIKit
     let controller = GameViewController()
     window.backgroundColor = .black
     window.rootViewController = controller
-    window.makeKeyAndVisible()
     self.window = window
+    window.makeKeyAndVisible()
+    controller.prepareFirstLayout(in: scene)
     // Opened by a link while the app was not running.
     if !open(options.userActivities), let url = options.urlContexts.first?.url,
       let link = JoinLink.invitation(url.absoluteString), let incoming = URL(string: link) {

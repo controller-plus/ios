@@ -302,7 +302,12 @@ import UIKit
   override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    applyOrientation()
+    // A restored controller can change the allowed orientations while a sheet is
+    // open. Request a correction only if this scene actually needs it.
+    if let orientation = view.window?.windowScene?.effectiveGeometry.interfaceOrientation,
+       !supportedInterfaceOrientations.contains(UIInterfaceOrientationMask(rawValue: 1 << orientation.rawValue)) {
+      applyOrientation()
+    }
     presentJoinNameIfNeeded()
     scheduleViewResult()
     // Captures of the island on the other edge.
@@ -381,6 +386,27 @@ import UIKit
     }
     #endif
   }
+  // The launch orientation is fixed before iOS can read the saved mode. Only
+  // a different first layout needs to wait for UIKit to finish turning the scene.
+  private var awaitingLaunchLayout = false
+  func prepareFirstLayout(in scene: UIWindowScene) {
+    let target = Orientation.initialMask(for: scene.traitCollection, device: UIDevice.current.orientation)
+    let current = scene.effectiveGeometry.interfaceOrientation
+    guard target != .all, !target.contains(UIInterfaceOrientationMask(rawValue: 1 << current.rawValue)) else { return }
+    awaitingLaunchLayout = true
+    view.alpha = 0
+    setNeedsUpdateOfSupportedInterfaceOrientations()
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { [weak self] _ in
+      self?.showFirstLayout()
+    }
+    // Constrained windows can ignore a geometry request without a transition.
+    DispatchQueue.main.asyncAfter(deadline: .now()+0.65) { [weak self] in self?.showFirstLayout() }
+  }
+  private func showFirstLayout() {
+    guard awaitingLaunchLayout else { return }
+    awaitingLaunchLayout = false
+    UIView.performWithoutAnimation { view.layoutIfNeeded(); view.alpha = 1 }
+  }
   /// Turning the phone over moves the Dynamic Island to the other edge at the same size.
   override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
     super.viewWillTransition(to: size, with: coordinator)
@@ -389,6 +415,7 @@ import UIKit
       self?.pad.orientationChanged()
       self?.gameSurface?.setNeedsLayout()
       (self?.surface as? DrawnSurface)?.orientationChanged()
+      self?.showFirstLayout()
     }
   }
   private func applyOrientation() {
