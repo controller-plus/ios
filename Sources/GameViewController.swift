@@ -2823,6 +2823,9 @@ import UIKit
   private func showSupport(_ page: SupportController.Page, mailUnavailable: Bool = false) {
     session.neutral(); surface?.reset(); pad.reset()
     let controller = SupportController(page: page, report: problemReport())
+    if page == .details, session.canRetryDirect {
+      controller.onRetryDirect = { [weak self] in self?.session.retryDirect() }
+    }
     controller.mailUnavailable = mailUnavailable
     controller.onReport = { [weak self] in self?.showReport() }
     controller.modalPresentationStyle = .fullScreen

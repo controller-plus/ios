@@ -45,7 +45,7 @@ final class LinkStatusTests: XCTestCase {
     let samples: [(Double?, Int, ControllerLinkStatus.State)] = [
       (nil, 2, .connected), (0, 3, .connected), (40, 3, .connected),
       (40.01, 2, .connected), (70, 2, .connected), (100, 2, .connected),
-      (100.01, 1, .connected), (249.99, 1, .connected), (250, 1, .slow), (900, 1, .slow)
+      (100.01, 1, .connected), (119.99, 1, .connected), (120, 1, .slow), (137, 1, .slow), (200, 1, .slow), (900, 1, .slow)
     ]
     for (ms, dots, light) in samples {
       let status = ControllerLinkStatus(state: .connected, roundTrip: ms)

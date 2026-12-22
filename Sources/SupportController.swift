@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
   let report: ProblemReport
   var screenshot: UIImage?
   var onReport: (() -> Void)?
+  var onRetryDirect: (() -> Void)?
   var notice: ConnectionIssue?
   var noticeTitle: String?
   /// Opened because a tap on the address found no mail app: the page says so over the address.
@@ -156,6 +157,9 @@ import UniformTypeIdentifiers
           add(tr("REPORT"),id:page == .contact ? "contact-report" : "support-report",style:.dark) { [weak self] in
             guard let self else { return }; dismiss(animated:true) { self.onReport?() }
           }
+        }
+        if page == .details, notice == nil, let retry = onRetryDirect {
+          add(tr("RETRY"),id:"support-retry") { [weak self] in retry(); self?.dismiss(animated:true) }
         }
         if page == .contact {
           add(tr("DOWNLOADS"),id:"desktop-downloads") { UIApplication.shared.open(URL(string:"https://controller.plus/downloads")!) }

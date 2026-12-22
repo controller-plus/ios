@@ -30,6 +30,101 @@ private final class LifecycleSocket: SessionCandidate, @unchecked Sendable {
 }
 
 final class ConnectionLifecycleTests: XCTestCase {
+  @MainActor private final class Trial: NegotiatingPeer {
+    let id: String
+    init(_ id: String) { self.id = id }
+    var route: String? { isOpen ? "lan" : nil }
+    var state: PeerLink.State = .connecting
+    var isOpen: Bool { state == .open }
+    var onSignal: (([String: Any]) -> Void)?
+    var onInput: ((Data) -> Void)?
+    var onControl: (([String: Any]) -> Void)?
+    var onState: ((PeerLink.State) -> Void)?
+    func start() {}
+    func receive(_ data: [String: Any]) {}
+    func sendInput(_ bytes: Data) -> Bool { isOpen }
+    func sendReliable(_ bytes: Data) -> Bool { isOpen }
+    func signal(_ value: PeerLink.State) { state = value; onState?(value) }
+    func close(notify: Bool) { signal(.closed) }
+  }
+
+  @MainActor func testBrowserGameRecoveryKeepsTheRelayAndTheSeat() async throws {
+    let s = ControllerSession(observeNetwork: false, automaticHeartbeat: false)
+    let socket = LifecycleSocket()
+    s.pairing = try Pairing("https://controller.plus/join#v=1&room=TEST&token=" + String(repeating:"t",count:24))
+    s.socketFactory = { _, _ in socket }
+    var peers: [Trial] = []
+    s.peerFactory = { ice in
+      XCTAssertTrue(ice.isEmpty)
+      let trial = Trial("trial" + String(peers.count))
+      peers.append(trial)
+      return trial
+    }
+    var now = 10000.0
+    s.clock = { now }
+    s.closed = false
+    s.open()
+    defer { s.close() }
+    socket.incoming = [#"{"v":1,"type":"welcome","role":"player","playerId":"p1","wire":1,"connection":{"route":"relay"},"peer":{"ice":[]}}"#]
+    try await until { s.ready && peers.count == 1 }
+    s.networkPathChanged("wifi", available:true)
+    func advance(_ elapsed: Double) async throws {
+      now += elapsed
+      socket.incoming.append(#"{"v":1,"type":"ping","at":1}"#)
+      try await until { socket.incoming.isEmpty }
+      s.tick()
+    }
+    try await advance(7000)
+    peers.first?.signal(.failed)
+    socket.incoming.append(#"{"v":1,"type":"ice","iceServers":[]}"#)
+    try await until { socket.incoming.isEmpty }
+    try await advance(1999)
+    XCTAssertEqual(peers.count, 1)
+    try await advance(1)
+    XCTAssertEqual(peers.count, 2)
+    s.retryDirect()
+    try await advance(2001)
+    XCTAssertEqual(peers.count, 2)
+    peers.last?.signal(.failed)
+    try await advance(2500)
+    XCTAssertEqual(peers.count, 2)
+    s.networkPathChanged("cellular",available:true)
+    s.networkPathChanged("wifi",available:true)
+    try await advance(1)
+    XCTAssertEqual(peers.count, 3)
+    peers.last?.signal(.open)
+    peers.first?.signal(.closed)
+    socket.incoming.append(#"{"v":1,"type":"ice","iceServers":[{"urls":["turn:unused.example"]}]}"#)
+    try await advance(1)
+    XCTAssertTrue(s.inputOnPeer)
+    XCTAssertFalse(s.canRetryDirect)
+    XCTAssertEqual(peers.count, 3)
+    peers.last?.signal(.interrupted)
+    try await advance(3001)
+    try await advance(2001)
+    XCTAssertEqual(peers.count, 4)
+    peers.last?.signal(.failed)
+    try await advance(2001)
+    s.retryDirect()
+    try await advance(1)
+    XCTAssertEqual(peers.count, 5)
+    XCTAssertEqual(s.playerID, "p1")
+    XCTAssertFalse(socket.closed)
+    XCTAssertEqual(socket.sent.compactMap { if case .string(let line) = $0 { return line }; return nil }
+      .filter { $0.contains("\"ice\"") }.count, 1)
+    socket.incoming.append(#"{"v":1,"type":"peer","available":false}"#)
+    try await advance(60000)
+    XCTAssertFalse(s.canRetryDirect)
+    XCTAssertEqual(peers.count, 5)
+    socket.incoming.append(#"{"v":1,"type":"peer","ice":[]}"#)
+    try await until { peers.count == 6 }
+    s.suspend()
+    now += 60000
+    s.tick()
+    XCTAssertFalse(s.canRetryDirect)
+    XCTAssertEqual(peers.count, 6)
+  }
+
   @MainActor private final class Fixture {
     let session = ControllerSession()
     let computer = RememberedComputer(id: "lifecycle-" + UUID().uuidString, name: "Review", os: "macOS", host: "127.0.0.1", port: 49639,

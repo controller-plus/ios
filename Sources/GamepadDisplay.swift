@@ -178,7 +178,8 @@ struct ControllerLinkStatus: Equatable {
     self.roundTrip = roundTrip.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
     self.cellular = cellular
   }
-  var light: State { state == .connected && (roundTrip ?? 0) >= 250 ? .slow : state }
+  static let slowMs = 120.0
+  var light: State { state == .connected && (roundTrip ?? 0) >= Self.slowMs ? .slow : state }
   var quality: Int {
     if state == .slow { return 1 }
     guard state == .connected else { return 0 }

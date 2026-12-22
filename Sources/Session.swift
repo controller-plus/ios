@@ -257,7 +257,15 @@ extension URLSessionWebSocketTask: SessionCandidate {}
   @discardableResult func sendReliable(_ bytes: Data) -> Bool
   func close(notify: Bool)
 }
-extension PeerLink: SessionPeer {}
+@MainActor protocol NegotiatingPeer: SessionPeer {
+  var state: PeerLink.State { get }
+  var onSignal: (([String: Any]) -> Void)? { get set }
+  var onInput: ((Data) -> Void)? { get set }
+  var onControl: (([String: Any]) -> Void)? { get set }
+  var onState: ((PeerLink.State) -> Void)? { get set }
+  func start()
+}
+extension PeerLink: NegotiatingPeer {}
 
 @MainActor final class ControllerSession {
   static let supportedFeatures = ["input-time", "surface-patch", "motion-state", "view-result", "relay-drain", "peer-drain", "surface-quick", "surface-keyboard-live", "surface-icons-2"]
@@ -525,6 +533,12 @@ extension PeerLink: SessionPeer {}
   var wire = false
   let pacer = InputPacer()
   var peer: SessionPeer?
+  var peerFactory: ([[String: Any]]) -> NegotiatingPeer = { PeerLink(iceServers: $0) }
+  // Only cache the original host offer. TURN credentials apply to one attempt.
+  private var peerOffer: [[String: Any]]?
+  private var awaitingIce = false, peerFailures = 0, slowReplies = 0
+  private var peerRetryAt = Double.infinity, peerDeadline = Double.infinity
+  private var lastPeerStart = -Double.infinity
   private var answeredPeerID: String?
   private var answeredPeerNumbered = false
   let peerDrain = PeerInputDrain()
@@ -587,6 +601,7 @@ extension PeerLink: SessionPeer {}
     suspended = next == .suspended
     ready = false
     if next == .connecting || next == .retrying { pauseDirectUpgrade() } else { stopDirectUpgrade() }
+    clearPeerOffer()
     stopPeer(notify: false)
     pacer.reset()
     controls = Controls()
@@ -607,6 +622,7 @@ extension PeerLink: SessionPeer {}
     directHint = nil; directSeatHint = nil; rememberedDirectAddress = nil
     pings.removeAll(); peerPings.removeAll()
     lastHeard = 0; lastPeerHeard = 0; lastPing = 0; roundTrip = nil
+    slowReplies = 0
     seq = 0; lastRelaySequence = 0
     submittedProof = nil; keyChallengeNonce = nil
   }
@@ -649,6 +665,7 @@ extension PeerLink: SessionPeer {}
     let kind = ProcessInfo.processInfo.arguments.contains("--fake-cellular") ? "cellular" : kind
     guard kind != network else { return }
     directUpgrade.networkChanged(now: uptimeMs / 1000)
+    if kind != "unknown" { expeditePeer() }
     network = kind
     record("Network: " + (kind == "unknown" ? "none" : kind))
     if !closed, !networkAvailable, !ready { showIssue(.make("N1")) }
@@ -868,7 +885,7 @@ extension PeerLink: SessionPeer {}
           updateConnection()
           if pairing?.viaRelay == true, localDenied { showIssue(.make("L1", computer: computerName)) }
           else if pairing?.viaRelay == true, network == "cellular" { showIssue(.make("L4", computer: computerName)) }
-          if let offer = frame["peer"] as? [String: Any] { startPeer(offer["ice"] as? [[String: Any]] ?? []) }
+          if let offer = frame["peer"] as? [String: Any] { offerPeer(offer) }
           if returning { onWelcomeBack?(name) }
         }
         if type == "surface-patch", !features.contains("surface-patch") {
@@ -887,13 +904,14 @@ extension PeerLink: SessionPeer {}
         if type == "settings", ready { settings.receive(frame["set"]) }
         if type == "peer" || type == "signal" || type == "ice" {
           if type == "peer" {
-            if frame["available"] as? Bool == false { stopPeer(notify: false) } else { startPeer(frame["ice"] as? [[String: Any]] ?? []) }
+            offerPeer(frame)
           } else if type == "signal", let link = peer, frame["link"] as? String == link.id, let data = frame["data"] as? [String: Any] {
             receivePeerSignal(data, on: link)
-          } else if type == "ice" {
+          } else if type == "ice", awaitingIce, peerOffer != nil {
+            awaitingIce = false
             // The service picked a relay for a link that could not connect directly.
             let servers = frame["iceServers"] as? [[String: Any]] ?? []
-            if servers.isEmpty { stopPeer(notify: true) } else { startPeer(servers) }
+            if servers.isEmpty { schedulePeerRetry() } else { startPeer(servers) }
           }
           receive(task, current)
           return
@@ -905,7 +923,7 @@ extension PeerLink: SessionPeer {}
           let start = pings.removeValue(forKey: at)
         {
           let sample = max(0, ProcessInfo.processInfo.systemUptime * 1000 - start)
-          roundTrip = roundTrip.map { $0 * 0.7 + sample * 0.3 } ?? sample
+          samplePing(sample)
           setLinkState(.connected)
           updateConnection()
           onRoundTrip?(sample)
@@ -1418,6 +1436,7 @@ extension PeerLink: SessionPeer {}
     onPlayer?(playerID)
     upgradeSocket = nil
     upgradeTransport = nil
+    clearPeerOffer()
     let previousPeer = peer
     peer = nil
     inputOnPeer = false
@@ -1427,6 +1446,7 @@ extension PeerLink: SessionPeer {}
     peerPings.removeAll()
     pings.removeAll()
     roundTrip = nil
+    slowReplies = 0
     lastPing = 0
     lastHeard = uptimeMs
     resume = frame["resume"] as? String
@@ -1621,11 +1641,12 @@ extension PeerLink: SessionPeer {}
     let quiet = max(6500, pacer.pacing.ping * 3200)
     if inputOnPeer, now - lastPeerHeard > quiet {
       // The direct link went silent: carry on over the game's or computer's connection.
-      stopPeer(notify: false)
+      failedPeer("Link went quiet.")
       lastHeard = now
       return
     }
     if lastHeard > 0, now - lastHeard > quiet { return connectionLost() }
+    pollPeer(now)
     if now - lastPing > pacer.pacing.ping * 1000 {
       lastPing = now
       if inputOnPeer, let peer, peer.isOpen {
@@ -1654,10 +1675,78 @@ extension PeerLink: SessionPeer {}
     }) { return }
     retryConnection()
   }
+  private func clearPeerOffer() {
+    peerOffer = nil
+    peerFailures = 0
+    awaitingIce = false
+    peerRetryAt = .infinity
+    peerDeadline = .infinity
+    lastPeerStart = -.infinity
+  }
+
+  private func offerPeer(_ frame: [String: Any]) {
+    if frame["retry"] as? Bool == true { retryDirect(); return }
+    clearPeerOffer()
+    if frame["available"] as? Bool == false { stopPeer(notify: false); return }
+    let offer = frame["ice"] as? [[String: Any]] ?? []
+    peerOffer = offer
+    startPeer(offer)
+  }
+
+  // Keep the seat and input on the current socket. Never replace a working peer
+  // or interrupt the pinned desktop connection while testing a new path.
+  var canRetryDirect: Bool {
+    ready && !closed && !suspended && route == "relay" && (!inputOnPeer || peer?.route == "turn") &&
+      (directUpgrade.address != nil || peerOffer != nil && !inputOnPeer)
+  }
+
+  func retryDirect() {
+    guard canRetryDirect else { return }
+    directUpgrade.networkChanged(now: uptimeMs / 1000)
+    expeditePeer()
+  }
+
+  private func expeditePeer() {
+    if peerOffer != nil, !inputOnPeer, peer == nil, !awaitingIce {
+      peerRetryAt = max(uptimeMs, lastPeerStart + 2000)
+    }
+  }
+
+  private func schedulePeerRetry() {
+    awaitingIce = false
+    peerDeadline = .infinity
+    guard peerOffer != nil, ready, route == "relay" else { return }
+    peerRetryAt = uptimeMs + [2000.0, 6000, 15000, 30000][peerFailures]
+    peerFailures = min(3, peerFailures + 1)
+  }
+
+  private func failedPeer(_ reason: String, ask: Bool = false) {
+    record("Peer: " + reason)
+    stopPeer(notify: true)
+    if ask, !relayAsked, route == "relay", peerOffer != nil {
+      relayAsked = true
+      awaitingIce = true
+      peerDeadline = uptimeMs + 5000
+      sendRaw(["v": 1, "type": "ice"])
+    } else { schedulePeerRetry() }
+  }
+
+  private func pollPeer(_ now: Double) {
+    guard let offer = peerOffer, !inputOnPeer, !suspended, networkAvailable, route == "relay" else { return }
+    if now >= peerDeadline {
+      if awaitingIce { schedulePeerRetry() } else { failedPeer("Handshake timed out.", ask: true) }
+    }
+    if now >= peerRetryAt, peer == nil, !awaitingIce, directUpgrade.attempt == nil { startPeer(offer) }
+  }
+
   private func startPeer(_ ice: [[String: Any]]) {
-    guard ready, !closed else { return }
+    guard ready, !closed, !suspended else { return }
     stopPeer(notify: false)
-    let link = PeerLink(iceServers: ice)
+    lastPeerStart = uptimeMs
+    peerRetryAt = .infinity
+    peerDeadline = lastPeerStart + 10000
+    record(peerFailures == 0 ? "Peer: trying a connection." : "Peer: retrying a direct connection.")
+    let link = peerFactory(ice)
     peer = link
     link.onSignal = { [weak self, weak link] data in
       guard let self, let link, link === self.peer || data["bye"] != nil else { return }
@@ -1673,7 +1762,7 @@ extension PeerLink: SessionPeer {}
       self.lastHeard = self.lastPeerHeard
       if let id = Wire.id(bytes, kind: Wire.pong), let start = self.peerPings.removeValue(forKey: id) {
         let sample = max(0, ProcessInfo.processInfo.systemUptime * 1000 - start)
-        self.roundTrip = self.roundTrip.map { $0 * 0.7 + sample * 0.3 } ?? sample
+        self.samplePing(sample)
         self.setLinkState(.connected)
         self.updateConnection()
         self.onRoundTrip?(sample)
@@ -1702,19 +1791,15 @@ extension PeerLink: SessionPeer {}
       guard link === self.peer else { return }
       switch state {
       case .open: self.usePeer(true)
-      case .interrupted, .connecting: self.usePeer(false)
+      case .interrupted, .connecting:
+        self.usePeer(false)
+        if !self.peerDeadline.isFinite { self.peerDeadline = self.uptimeMs + 3000 }
       case .failed:
-        self.usePeer(false)
-        // Ask the service once which relay should carry the link; it may say none.
-        if !self.relayAsked && self.route == "relay" {
-          self.relayAsked = true
-          self.sendRaw(["v": 1, "type": "ice"])
-        } else { self.stopPeer(notify: true) }
-      case .closed:
-        self.usePeer(false)
-        self.peer = nil
+        self.failedPeer(self.answeredPeerID == link.id ? "No working path after answer." : "No answer from game.", ask: true)
+      case .closed: self.failedPeer("Link closed.")
       }
     }
+    if link.state == .failed { failedPeer("Transport unavailable."); return }
     link.start()
   }
   private func stopPeer(notify: Bool) {
@@ -1735,6 +1820,7 @@ extension PeerLink: SessionPeer {}
       // Peer replacement keeps this socket's contract. Only a new socket
       // incarnation may reset its numbered history and negotiate a downgrade.
       if peerDrain.negotiated, !numbered { return }
+      if answeredPeerID != link.id { record("Peer: game answered.") }
       answeredPeerID = link.id; answeredPeerNumbered = numbered
       peerDrain.negotiated = numbered
       if peerDrain.negotiated, !peerDrain.activated {
@@ -1752,12 +1838,18 @@ extension PeerLink: SessionPeer {}
   func usePeer(_ on: Bool, replay: Bool = true) {
     let wanted = on && peer?.isOpen == true && (!peerDrain.negotiated || peerDrain.activated)
     guard inputOnPeer != wanted else { return }
+    if wanted {
+      peerDeadline = .infinity
+      peerFailures = 0
+      record(peer?.route == "turn" ? "Peer: connected through TURN." : "Peer: direct connection active.")
+    } else if peer != nil { peerDeadline = uptimeMs + 3000 }
     inputOnPeer = wanted
     lastPeerHeard = uptimeMs
     lastHeard = max(lastHeard, lastPeerHeard)
     peerPings.removeAll()
     pings.removeAll()
     roundTrip = nil
+    slowReplies = 0
     if ready { setLinkState(.connected) }
     lastPing = 0
     pacer.pacing = wanted ? .route(peer?.route, premium: tier == "premium") : tier == "premium" ? .socketPro : .socket
@@ -1845,6 +1937,11 @@ extension PeerLink: SessionPeer {}
     default: return label
     }
   }
+  private func samplePing(_ sample: Double) {
+    roundTrip = roundTrip.map { $0 * 0.7 + sample * 0.3 } ?? sample
+    slowReplies = sample >= ControllerLinkStatus.slowMs ? min(2, slowReplies + 1) : 0
+  }
+
   private func updateConnection() {
     guard let p = pairing else { return }
     let host = p.endpoint.host ?? ""
@@ -1869,10 +1966,10 @@ extension PeerLink: SessionPeer {}
     if label != lastRoute { record("Route: " + label + " · " + transport); lastRoute = label }
     let address = DiagnosticPrivacy.localAddress(host).map { "\nLocal address: " + $0 } ?? ""
     connectionDetails = "\(displayPlayerID.uppercased()) · \(transport)\(address)\nRoute: \(label)\nRound-trip ping: \(ping)"
-    if let roundTrip, roundTrip > 180, localIssue == nil || localIssue?.code.hasPrefix("M") == true {
+    if let roundTrip, slowReplies >= 2, roundTrip >= ControllerLinkStatus.slowMs, localIssue == nil || localIssue?.code.hasPrefix("M") == true {
       showIssue(.make("N4", ping: Int(roundTrip)))
     }
-    else if localIssue?.code == "N4", (roundTrip ?? .infinity) < 120 { showIssue(nil) }
+    else if localIssue?.code == "N4", (roundTrip ?? 0) < 100 { showIssue(nil) }
     onConnection?(Self.shownRoute(label) + " · " + (roundTrip.map { $0 < 1 ? tr("<1 ms") : tr("{0} ms", Int($0.rounded())) } ?? "—"))
   }
   /// The Pro proof goes only over TLS to a relay route on a trusted relay: controller.plus, the
