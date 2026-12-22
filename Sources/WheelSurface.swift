@@ -553,7 +553,8 @@ final class WheelView: DrawnSurface, ControlSurface {
     update()
   }
   func motion(_ g: CMAcceleration) {
-    guard !posed, MotionSettings.tiltSteering, let angle = screenAngle(g) else { return }
+    guard !posed, MotionSettings.tiltSteering, rimDrag == nil else { return }
+    guard let angle = screenAngle(g) else { loseMotion(); return }
     lastAngle = angle
     if filterLevel != MotionSettings.smoothing {
       filterLevel = MotionSettings.smoothing
@@ -568,6 +569,11 @@ final class WheelView: DrawnSurface, ControlSurface {
     let raw = max(-1, min(1, degrees / half))
     tiltSteer = abs(raw) <= dz ? 0 : (raw < 0 ? -1 : 1) * (abs(raw) - dz) / (1 - dz)
     if rimDrag == nil { steer = tiltSteer; update() }
+  }
+  func loseMotion() {
+    guard lastAngle != nil else { return }
+    lastAngle = nil; filter = MotionSettings.filter(); tiltSteer = 0
+    if rimDrag == nil { steer = 0; inDetent = true; update() }
   }
   func recenter() {
     filter = MotionSettings.filter()
@@ -586,12 +592,12 @@ final class WheelView: DrawnSurface, ControlSurface {
     update()
   }
   func reset() {
-    gas = 0; brake = 0
+    gas = 0; brake = 0; pedalLocked = [false,false]
     keyDown = [false, false, false, false]; paddleDown = [false, false]
     startDown = false; selectDown = false; menuDown = false; hubDown = false; centreDown = false
     targets = [:]
     rimDrag = nil
-    if !MotionSettings.tiltSteering { steer = 0 }
+    steer = 0; tiltSteer = 0; lastAngle = nil; filter = MotionSettings.filter()
     parts.forEach { $0.setNeedsDisplay() }
     update()
   }
@@ -613,7 +619,7 @@ final class WheelView: DrawnSurface, ControlSurface {
     } else if a < 0.94 { atLock = false }
     let q = { (v: Double) in (v * 20).rounded() / 20 }
     screen.gauges = [LCDScreen.Gauge(label: tr("STR"), value: q(steer), signed: true), LCDScreen.Gauge(label: tr("BRK"), value: q(brake)), LCDScreen.Gauge(label: tr("GAS"), value: q(gas))]
-    screen.gaugeTag = MotionSettings.tiltSteering ? (rimDrag == nil ? tr("TILT") : tr("DRAG")) : tr("DRAG")
+    screen.gaugeTag = MotionSettings.tiltSteering && lastAngle != nil ? (rimDrag == nil ? tr("TILT") : tr("DRAG")) : tr("DRAG")
     emit()
   }
   private func emit() {
@@ -649,7 +655,7 @@ final class WheelView: DrawnSurface, ControlSurface {
     let d = hypot(w.x - hub.x, w.y - hub.y)
     // Steering by tilt, the wheel ignores touches: a thumb resting on the rim must never freeze
     // the steering, and a brush of the hub must never move straight ahead.
-    if !MotionSettings.tiltSteering {
+    if !MotionSettings.tiltSteering || lastAngle == nil {
       if d < hubR + 10 { return .hub }
       if d > innerR - 30 && d < outer + 22 && w.y < outerFlatY + 18 { return .rim }
     }
@@ -659,14 +665,14 @@ final class WheelView: DrawnSurface, ControlSurface {
   }
   private func pedalValue(_ p: CGPoint, _ rect: CGRect) -> Double {
     let f = Double(min(1, max(0, (p.y - rect.minY) / rect.height)))
-    return min(1, max(0.3, 1.15 - f * 0.85))
+    return 1 - f
   }
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     touchAt = touches.map { $0.timestamp*1000 }.max()
     defer { touchAt = nil }
     for t in touches {
       let p = design(t.location(in: self))
-      guard let target = target(at: p) else { continue }
+      guard let target = target(at: p), !targets.values.contains(target) else { continue }
       targets[ObjectIdentifier(t)] = target
       switch target {
       case .key(let i): keyDown[i] = true; keyParts[i].setNeedsDisplay(); PressFeedback.press(.button); pixelBurst(keyParts[i], color: theme.buttons[colourPosition(keys[i].index)])
@@ -708,8 +714,8 @@ final class WheelView: DrawnSurface, ControlSurface {
     if changed { update() }
   }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches) }
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches) }
-  private func finish(_ touches: Set<UITouch>) {
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches, cancelled: true) }
+  private func finish(_ touches: Set<UITouch>, cancelled: Bool = false) {
     touchAt = touches.map { $0.timestamp*1000 }.max()
     defer { touchAt = nil }
     for t in touches {
@@ -722,15 +728,15 @@ final class WheelView: DrawnSurface, ControlSurface {
       case .centre:
         centreDown = false
         centrePart.setNeedsDisplay()
-        recenter()
+        if !cancelled { recenter() }
       case .menu:
         menuDown = false
         menuPart.setNeedsDisplay()
-        onMenu?()
+        if !cancelled { onMenu?() }
       case .hub:
         hubDown = false
         rimPart.setNeedsDisplay()
-        recenter()
+        if !cancelled { recenter() }
       case .rim:
         if rimDrag?.touch == ObjectIdentifier(t) {
           rimDrag = nil
@@ -747,11 +753,17 @@ final class WheelView: DrawnSurface, ControlSurface {
     }
     update()
   }
+  private var pedalLocked = [false,false]
   private func setPedal(gas isGas: Bool, _ value: Double) {
     let old = isGas ? gas : brake
     if isGas { gas = value } else { brake = value }
     if (old == 0) != (value == 0) { if value == 0 { Haptics.shared.play(.release) } else { PressFeedback.press(.shoulder) } }
-    if old < 0.99 && value >= 0.99 { Haptics.shared.play(.edge) }
+    let index = isGas ? 1 : 0
+    if value < 0.94 { pedalLocked[index] = false }
+    if !pedalLocked[index] && value >= 0.99 {
+      if old > 0 { Haptics.shared.play(.edge) }
+      pedalLocked[index] = true
+    }
     (isGas ? gasPart : brakePart)?.setNeedsDisplay()
     if isGas { lamps.setNeedsDisplay() }
   }

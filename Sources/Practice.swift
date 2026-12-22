@@ -109,7 +109,10 @@ import UIKit
       case .shape(let shape): Pix.fill(ctx, FaceShapePath.outline(shape, center: CGPoint(x: cell.midX, y: cell.midY), unit: s * 0.5, stroke: max(1, s * 0.08)), mark)
       }
     }
-    Pix.text(ctx, tr("SCORE {0}  BEST {1}", score, best), CGRect(x: r.minX, y: r.minY + h * 0.84, width: w * 0.62, height: h * 0.14), size: h * 0.075, ink: ink, glow: glow)
+    let left = Int((min(1,hypot(c.axes[0],c.axes[1]))*100).rounded())
+    let right = Int((min(1,hypot(c.axes[2],c.axes[3]))*100).rounded())
+    let readout = left + right > 0 ? "L \(left)%   R \(right)%" : tr("SCORE {0}  BEST {1}", score, best)
+    Pix.text(ctx, readout, CGRect(x: r.minX, y: r.minY + h * 0.84, width: w * 0.62, height: h * 0.14), size: h * 0.075, ink: ink, glow: glow)
     Pix.text(ctx, tr("CLOSE: EXIT"), CGRect(x: r.minX + w * 0.5, y: r.minY + h * 0.84, width: w * 0.5, height: h * 0.14), size: h * 0.065, ink: ink.withAlphaComponent(0.7), align: .right, glow: false)
   }
 }

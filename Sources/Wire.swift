@@ -160,7 +160,16 @@ enum Wire {
     if let sent, key(probe) == key(sent) { return }
     let buttonsChanged = sent.map { $0[4] != probe[4] || $0[5] != probe[5] } ?? true
     let wait = (Wire.jitterOnly(probe, sent.map(untimed)) ? pacing.settle : pacing.minInterval) - (now - lastSentAt)
-    if buttonsChanged || wait <= 0 { return sendNow() }
+    // Release a stick or pedal independently of other held controls.
+    let urgent = (snapshot.motion != nil && controls.motion == nil)
+      || [0,2].contains { i in controls.axes[i] == 0 && controls.axes[i+1] == 0 &&
+        (snapshot.axes[i] != 0 || snapshot.axes[i+1] != 0) }
+      || [6,7].contains { controls.buttons[$0] == 0 && snapshot.buttons[$0] > 0 }
+      || (0..<4).contains { i in
+        let a = controls.axes[i], b = snapshot.axes[i]
+        return a*b < 0 && min(abs(a),abs(b)) >= 0.08
+      }
+    if buttonsChanged || urgent || wait <= 0 { return sendNow() }
     // A real move never waits behind a jitter hold-back that is already pending.
     if let item = pending, pendingAt > now + wait + 0.001 {
       item.cancel()

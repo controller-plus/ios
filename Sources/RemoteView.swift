@@ -397,11 +397,9 @@ final class RemoteStick: UIControl {
     if let zone, zone.contains(point) { return true }
     return super.point(inside: point, with: event)
   }
-  /// A push of a third of the well is the whole way; the cap moves as far as its well lets it.
   private func move(_ touch: UITouch) {
-    let p = touch.location(in: self), radius = bounds.width*0.32, travel = bounds.width*0.2
-    let dx = max(-1,min(1,(p.x-bounds.midX)/radius)), dy = max(-1,min(1,(p.y-bounds.midY)/radius))
-    let scale = max(1, hypot(dx,dy)), x = dx/scale, y = dy/scale
+    let vector = TouchStick.vector(touch.location(in: self), center: CGPoint(x: bounds.midX, y: bounds.midY), radius: bounds.width/2)
+    let x = vector.x, y = vector.y, travel = bounds.width * 0.2
     nub.center = CGPoint(x: bounds.midX+x*travel, y: bounds.midY+y*travel)
     change?([Double(x), Double(y)], touch.timestamp*1000)
   }

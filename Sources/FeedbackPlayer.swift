@@ -162,9 +162,18 @@ struct GameRumbleGate {
     return (1...2).contains(channels) && (8000...48000).contains(rate) && block == channels*2 && bytes >= 0 && bytes%max(1,block) == 0 && bytes <= rate*block*5
   }
   private func haptic(_ events: [[String: Double]]) -> Bool {
-    guard vibration, CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return false }
+    // Empty patterns are audio-only and must never interrupt an active motor.
+    guard vibration, events.contains(where: { ($0["intensity"] ?? 0) > 0 }),
+      CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return false }
     do { if engine == nil { engine = try CHHapticEngine(); engine?.resetHandler = { [weak self] in Task { @MainActor in self?.engine = nil } }; engine?.stoppedHandler = { [weak self] _ in Task { @MainActor in self?.motor = nil } } }; try engine?.start(); try? motor?.stop(atTime: CHHapticTimeImmediate)
-      let sequence = events.map { e in CHHapticEvent(eventType: .hapticContinuous, parameters: [.init(parameterID: .hapticIntensity, value: Float(e["intensity"] ?? 0)), .init(parameterID: .hapticSharpness, value: Float(e["sharpness"] ?? 0.5))], relativeTime: (e["atMs"] ?? 0)/1000, duration: (e["durationMs"] ?? 1)/1000) }
+      let sequence = events.map { e -> CHHapticEvent in
+        let duration = e["durationMs"] ?? 1
+        let parameters = [CHHapticEventParameter(parameterID: .hapticIntensity, value: Float(e["intensity"] ?? 0)),
+                          CHHapticEventParameter(parameterID: .hapticSharpness, value: Float(e["sharpness"] ?? 0.5))]
+        let time = (e["atMs"] ?? 0)/1000
+        if duration <= 45 { return CHHapticEvent(eventType: .hapticTransient, parameters: parameters, relativeTime: time) }
+        return CHHapticEvent(eventType: .hapticContinuous, parameters: parameters, relativeTime: time, duration: duration/1000)
+      }
       motor = try engine?.makePlayer(with: CHHapticPattern(events: sequence, parameters: [])); try motor?.start(atTime: CHHapticTimeImmediate); return true
     } catch { return false }
   }
@@ -203,7 +212,6 @@ struct GameRumbleGate {
         report("rate_limited"); return
       }
       tokens -= 1
-      try? motor?.stop(atTime: CHHapticTimeImmediate)
       let played = haptic([["atMs": 0, "durationMs": ms, "intensity": strength, "sharpness": high]])
       report(played ? "played" : "unavailable")
       return

@@ -25,7 +25,7 @@ final class ControllerSettingsTests: XCTestCase {
   }
   private let keys = ["controller-mode", "controller.layout", "controller.triggers", "controller-skin", "controller-look", "controller-looks", "controller-effects", "controller-labels",
     "press.sound", "press.haptics", "feedback.sound", "feedback.vibration", "feedback.strength", "wheel.tilt", "wheel.range",
-    "motion.smoothing.v2", "wheel.deadzone", "flight.tilt", "flight.invert", "flight.range"]
+    "motion.smoothing.v2", "wheel.deadzone", "flight.tilt", "flight.invert", "flight.range", "flight.trigger", "stick.relative", "stick.tick", "trigger.drag"]
   private var saved: [String: Any] = [:]
   override func setUp() {
     super.setUp()
@@ -48,12 +48,26 @@ final class ControllerSettingsTests: XCTestCase {
       ![.control,.format,.surrogate,.privateUse,.unassigned].contains($0.properties.generalCategory)
     }
   }
+  @MainActor func testOptionalStickAndTriggerSettings() {
+    let controller = GameViewController()
+    defer { controller.session.close() }
+    controller.applyControllerSettings(["stick-origin":"relative","stick-tick":"on","trigger-drag":"on"])
+    XCTAssertTrue(MotionSettings.relativeStick && MotionSettings.centerTick && MotionSettings.analogTrigger)
+    controller.applyControllerSettings(["mode":"flight","flight-trigger":"off"])
+    XCTAssertFalse(MotionSettings.triggerThrottle)
+    let flight = FlightView()
+    var input = Controls()
+    flight.onInput = { input = $0 }
+    flight.restoreThrottle(0.7)
+    XCTAssertEqual(input.axes[3],-0.7)
+    XCTAssertEqual(input.buttons[7],0)
+  }
   @MainActor func testDefaultRowsMatchMenuAndDesktopLimits() throws {
     let controller = GameViewController()
     defer { controller.session.close() }
     let choices = controller.controllerSettings(proAvailable:false), rows = choices.compactMap(\.report)
     let expected = ["mode":"gamepad", "layout":"auto", "finish":"classic", "effects":"on", "labels":"auto",
-      "button-sound":"click", "button-haptics":"2", "game-rumble":"on", "game-sounds":"on", "steering":"off", "pixel-fx":"off",
+      "button-sound":"click", "button-haptics":"2", "game-rumble":"on", "game-sounds":"on", "steering":"off", "pixel-fx":"off", "stick-origin":"fixed", "stick-tick":"off", "trigger-drag":"off",
       "look-body":"classic", "look-buttons":"classic", "look-screen":"finish:classic", "look-effect":"none", "look-surprise":"random", "look-save":"save",
       // Build your own controller: the parts the pad shows (Follow the game, no game: the D-pad layout).
       "part-left":"dpad", "part-right":"buttons-4", "part-shoulders":"lr"]

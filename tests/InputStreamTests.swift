@@ -1,7 +1,88 @@
+import UIKit
+import CoreMotion
 import XCTest
 @testable import ControllerPlus
 
 final class InputStreamTests: XCTestCase {
+  private final class Finger: UITouch {
+    var position = CGPoint.zero
+    var stamp = 0.0
+    override var timestamp: TimeInterval { stamp }
+    override func location(in view: UIView?) -> CGPoint { position }
+  }
+  @MainActor func testStickContactOwnershipAndClicks() throws {
+    let pad = ControllerPad(frame:CGRect(x:0,y:0,width:1000,height:450))
+    pad.completeControls = true; pad.layoutIfNeeded()
+    let center = try XCTUnwrap(pad.layout.leftStick)
+    let scale = pad.drawnRect.width / pad.layout.size.width
+    let f = Finger(), other = Finger()
+    var state = Controls()
+    pad.onInput = { state = $0 }
+    func point(_ x:CGFloat) -> CGPoint {
+      CGPoint(x: (center.x + x)*scale, y: center.y*scale+pad.drawnRect.minY)
+    }
+    for count in [3,6,12,24] {
+      f.stamp += 1; f.position = point(0)
+      pad.touchesBegan([f],with:nil)
+      for i in 1...count {
+        f.stamp += 0.1/Double(count); f.position = point(72*CGFloat(i)/CGFloat(count))
+        pad.touchesMoved([f],with:nil)
+      }
+      XCTAssertGreaterThan(state.axes[0],0.7)
+      other.position = point(-30); pad.touchesBegan([other],with:nil)
+      pad.touchesEnded([other],with:nil)
+      XCTAssertGreaterThan(state.axes[0],0.7)
+      pad.touchesEnded([f],with:nil)
+      XCTAssertEqual(state.axes[0],0); XCTAssertEqual(state.buttons[10],0)
+    }
+    f.position = point(10); f.stamp += 1; pad.touchesBegan([f],with:nil)
+    XCTAssertEqual(state.axes[0],0)
+    pad.touchesCancelled([f],with:nil); XCTAssertEqual(state.buttons[10],0)
+    f.stamp += 1; pad.touchesBegan([f],with:nil)
+    f.stamp += 0.06; pad.touchesEnded([f],with:nil); XCTAssertEqual(state.buttons[10],1)
+    f.stamp += 0.15; pad.touchesBegan([f],with:nil)
+    f.position = point(72); pad.touchesMoved([f],with:nil)
+    XCTAssertGreaterThan(state.axes[0],0.7); XCTAssertEqual(state.buttons[10],1)
+    pad.touchesEnded([f],with:nil); XCTAssertEqual(state.buttons[10],0)
+  }
+
+  @MainActor func testPartialReleaseAndFastReversalDoNotWait() {
+    let pacer = InputPacer()
+    defer { pacer.stop() }
+    pacer.clock = { 1 }
+    pacer.pacing = .turn
+    var sent = 0
+    pacer.send = { _,_,_ in sent += 1 }
+    var controls = Controls()
+    controls.axes = [0.6,0,0.2,0]
+    controls.buttons[0] = 1; controls.buttons[7] = 0.25
+    pacer.update(controls)
+    controls.axes[0] = -0.6; pacer.update(controls)
+    controls.axes[0] = 0; pacer.update(controls)
+    controls.buttons[7] = 0; pacer.update(controls)
+    XCTAssertEqual(sent, 4)
+    XCTAssertEqual(pacer.snapshot.buttons[0],1)
+    XCTAssertEqual(pacer.snapshot.axes[2],0.2)
+  }
+
+  @MainActor func testLossOfTiltKeepsPedalsAndFlightThrottle() {
+    let g = CMAcceleration(x:0.5,y:-0.8,z:-0.2)
+    let bad = CMAcceleration(x:0,y:0,z:-1)
+    let wheel = WheelView(frame:CGRect(x:0,y:0,width:844,height:390))
+    var sent = Controls()
+    wheel.onInput = { sent = $0 }
+    wheel.motion(g)
+    XCTAssertNotEqual(sent.axes[0],0)
+    wheel.motion(bad)
+    XCTAssertEqual(sent.axes[0],0)
+    let plane = FlightView(frame:wheel.bounds)
+    plane.onInput = { sent = $0 }
+    plane.restoreThrottle(0.75)
+    plane.motion(g); plane.loseMotion()
+    XCTAssertEqual(sent.axes,[0,0,0,-0.75])
+    XCTAssertEqual(sent.buttons[7],0.75)
+  }
+
   @MainActor func testAnalogSweepToDesktopPeer() throws {
     let (session, _, peer, _) = try fixture()
     for radius in [84.0, 122, 126] {

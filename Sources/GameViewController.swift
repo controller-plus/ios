@@ -45,7 +45,7 @@ import UIKit
   private let originStrip = SurfaceOriginStrip()
   /// True while the app is not in front (Control Center, Siri, the app switcher): input pauses.
   private var inputPaused = false, playing = false, cellularHinted = false, joinPending = false
-  private var joinField = UITextField(), nameField = UITextField(), tilt = false, tiltBase: Double?,
+  private var joinField = UITextField(), nameField = UITextField(), tilt = false, tiltValue: Double?,
     controlsTimer: Timer?
   private var pendingNameJoin: (raw: String, method: String)?
   private var temporaryNotice: LCDNotice?
@@ -159,6 +159,7 @@ import UIKit
       guard let outbound else { return }
       menuPrevious = c
       session.controls.axes = outbound.axes
+      if tilt, let tiltValue { session.controls.axes[0] = tiltValue }
       session.controls.buttons = outbound.buttons
       session.sendInput(at:c.at)
     }
@@ -1279,6 +1280,8 @@ import UIKit
       motion.startDeviceMotionUpdates(to:motionQueue) { [weak samples] data,error in samples?.update(data,error) }
     }
     let began = CACurrentMediaTime()
+    // Reusing an old display sample must not keep a turn alive.
+    var usedStamp = -Double.infinity
     motionLink = FrameLink(fps: 120) { [weak self] now in
       guard let self, let surface = self.surface, !self.inputPaused, self.settingsMenu == nil else { return }
       if fake {
@@ -1286,10 +1289,15 @@ import UIKit
         let level = levelAngle(self.view.window?.windowScene?.interfaceOrientation ?? .landscapeRight) * .pi / 180
         let t = now - began, a = level + sin(t * 0.9) * 0.45, up = 0.55 + sin(t * 0.6) * 0.2
         surface.motion(CMAcceleration(x: cos(a) * 0.8, y: sin(a) * 0.8, z: -up))
-      } else if let sample = self.motionSamples.latest.data {
+      } else if let sample = self.motionSamples.latest.data, ProcessInfo.processInfo.systemUptime - sample.timestamp < 0.4 {
+        guard sample.timestamp > usedStamp else { return }
+        usedStamp = sample.timestamp
         (surface as? DrawnSurface)?.touchAt = sample.timestamp*1000
         surface.motion(sample.gravity)
         (surface as? DrawnSurface)?.touchAt = nil
+      } else {
+        (surface as? WheelView)?.loseMotion()
+        (surface as? FlightView)?.loseMotion()
       }
     }
   }
@@ -1913,6 +1921,8 @@ import UIKit
       rows.append(choice("sensitivity", "Sensitivity", "How far you tilt for a full turn.", [["60", "Low"], ["40", "Normal"], ["25", "High"]],
         read: { String(Int(MotionSettings.flightRange)) }, write: { MotionSettings.flightRange = Double($0)! }))
       rows.append(smoothing)
+      rows.append(choice("flight-trigger", tr("Throttle") + " R2", "R2", onOff,
+        read: { MotionSettings.triggerThrottle ? "on" : "off" }, write: { MotionSettings.triggerThrottle = $0 == "on" }))
     case .remote:
       rows.append(choice("remote-motion", "Motion", "Turn motion on or off. MOTION on the controller also retries stopped readings. Drag on the glass to aim.",
         onOff, read: { RemoteSettings.motionEnabled ? "on" : "off" }, write: { RemoteSettings.motionEnabled = $0 == "on" }))
@@ -1929,6 +1939,12 @@ import UIKit
       stick.shownHelp = tr("Add a thumbstick beside {0} and {1}.", shownKeys.a, shownKeys.b)
       rows.append(stick)
     case .gamepad:
+      rows.append(choice("stick-origin", "Left stick", "Left stick", [["fixed","Normal"],["relative","Drag"]],
+        read: { MotionSettings.relativeStick ? "relative" : "fixed" }, write: { MotionSettings.relativeStick = $0 == "relative" }))
+      rows.append(choice("stick-tick", tr("Center") + " · " + tr("Button vibration"), "Center", onOff,
+        read: { MotionSettings.centerTick ? "on" : "off" }, write: { MotionSettings.centerTick = $0 == "on" }))
+      rows.append(choice("trigger-drag", "L2 / R2 · " + tr("Drag"), "L2 / R2", onOff,
+        read: { MotionSettings.analogTrigger ? "on" : "off" }, write: { MotionSettings.analogTrigger = $0 == "on" }))
       rows.append(choice("steering", "Tilt steering", "Tilt the phone to move the left stick.", onOff,
         read: { [weak self] in self?.tilt == true ? "on" : "off" },
         write: { [weak self] value in
@@ -1969,6 +1985,7 @@ import UIKit
     }
     // Mode and layout may expose further choices in this same update.
     let order = ["mode", "layout", "part-left", "part-right", "part-shoulders", "triggers", "effects", "button-sound", "button-haptics", "game-rumble", "game-sounds", "labels",
+      "stick-origin", "stick-tick", "trigger-drag", "flight-trigger",
       "steering", "wheel-turn", "flying", "pitch", "sensitivity", "smoothing", "dead-zone", "hand", "buttons", "stick", "remote-motion", "look-surprise", "look-save"]
     for id in order {
       guard let value = set[id], let row = controllerSettings().first(where: { $0.id == id }) else { continue }
@@ -1993,7 +2010,12 @@ import UIKit
       remoteMotion.setAutoCentre(latestView["kind"] as? String == "remote" && latestView["autoCentre"] as? Bool == true)
       if id == "hand" { reportControlMode() }
     case "finish", "look-body", "look-buttons", "look-screen", "look-effect": gameSurface?.theme = pad.theme; view.setNeedsLayout()
-    case "steering", "flying", "remote-motion": if surface != nil { startSurfaceMotion() }
+    case "steering", "flying", "remote-motion":
+      (surface as? WheelView)?.loseMotion()
+      (surface as? FlightView)?.loseMotion()
+      if surface != nil { startSurfaceMotion() }
+    case "flight-trigger":
+      if let flight = surface as? FlightView { flight.restoreThrottle(flight.throttle) }
     default: break
     }
     lcd.setNeedsDisplay()
@@ -2524,13 +2546,22 @@ import UIKit
     if let error = latest.error, error.domain == CMErrorDomain,
       [Int(CMErrorNotAuthorized.rawValue),Int(CMErrorMotionActivityNotAuthorized.rawValue)].contains(error.code) { motionDenied = true }
     let state: String = !enabled ? "off" : motionDenied ? "denied" : !motion.isDeviceMotionAvailable ? "unavailable" : "on"
-    let receiving = state == "on" && !inputPaused && motion.isDeviceMotionActive && latest.data.map { ProcessInfo.processInfo.systemUptime-$0.timestamp < 1.2 } == true
+    let remoteMode = surface?.mode == .remote
+    let receiving = state == "on" && !inputPaused && motion.isDeviceMotionActive && latest.data.map {
+      ProcessInfo.processInfo.systemUptime-$0.timestamp < (remoteMode ? 1.2 : 0.4) && (remoteMode || screenAngle($0.gravity) != nil)
+    } == true
+    if surface == nil, tilt, !receiving, tiltValue != nil {
+      tiltValue = nil
+      if !inputPaused, settingsMenu == nil, gameSurface == nil {
+        session.controls.axes[0] = 0; session.sendInput(force:true)
+      }
+    }
     session.reportMotion(MotionState(tilt:state,receiving:receiving))
     if let remote = surface as? RemoteView {
       remote.motionStatus = receiving ? .live : state == "off" ? .off : motionDenied ? .denied : state == "unavailable" ? .unavailable
         : ProcessInfo.processInfo.systemUptime-remoteMotionBegan > 1.2 ? .stale : .waiting
       if !receiving, session.controls.motion != nil {
-        session.controls.motion = nil; session.sendInput(force: true)
+        session.controls.motion = nil; session.controls.axes[2] = 0; session.controls.axes[3] = 0; session.sendInput(force: true)
       }
       if motionDenied, session.issue == nil || session.issue?.code.hasPrefix("M") == true { session.showIssue(.make("M2", keys: remoteKeyNames)) }
       else if state == "unavailable", session.issue == nil { session.showIssue(.make("M3", keys: remoteKeyNames)) }
@@ -2600,13 +2631,14 @@ import UIKit
     releaseLookMotion()
     defer { refreshLookTilt() }
     tilt.toggle()
-    tiltBase = nil
+    tiltValue = nil
     motionSamples = MotionSamples()
     motionDenied = false
     defer { reportMotionState() }
     if !tilt {
       motion.stopDeviceMotionUpdates()
       session.controls.axes[0] = 0
+      if !inputPaused, settingsMenu == nil { session.sendInput(force:true) }
       return
     }
     guard motion.isDeviceMotionAvailable else {
@@ -2621,8 +2653,15 @@ import UIKit
       guard let data else { return }
       if lookFollows { lookTilt.feed(data.gravity) }
       guard !inputPaused, settingsMenu == nil, presentedViewController == nil else { return }
-      if tiltBase == nil { tiltBase = data.attitude.roll }
-      session.controls.axes[0] = max(-1, min(1, (data.attitude.roll - (tiltBase ?? 0)) / 0.6))
+      guard tilt, surface == nil, gameSurface == nil,
+        ProcessInfo.processInfo.systemUptime-data.timestamp < 0.4, let angle = screenAngle(data.gravity) else { return }
+      let level = levelAngle(view.window?.windowScene?.interfaceOrientation ?? .landscapeRight)
+      let degrees = wrapDegrees(angle-level-MotionSettings.wheelCentre)
+      let raw = max(-1, min(1, degrees / max(10, MotionSettings.wheelRange/2)))
+      let dz = MotionSettings.deadzone
+      let value = abs(raw) <= dz ? 0 : (raw < 0 ? -1 : 1) * (abs(raw)-dz)/(1-dz)
+      tiltValue = value
+      session.controls.axes[0] = value
       session.sendInput(at:data.timestamp*1000)
     }
   }
@@ -2873,7 +2912,7 @@ import UIKit
           self.remoteMotion.pause()
           remote.motionStatus = .stale
           if self.session.controls.motion != nil {
-            self.session.controls.motion = nil; self.session.sendInput(force:true)
+            self.session.controls.motion = nil; self.session.controls.axes[2] = 0; self.session.controls.axes[3] = 0; self.session.sendInput(force:true)
           }
         }
         return

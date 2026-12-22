@@ -475,7 +475,8 @@ final class FlightView: DrawnSurface, ControlSurface {
     update()
   }
   func motion(_ g: CMAcceleration) {
-    guard !posed, MotionSettings.tiltFlight, let r = screenAngle(g) else { return }
+    guard !posed, MotionSettings.tiltFlight, held == nil else { return }
+    guard let r = screenAngle(g) else { loseMotion(); return }
     let p = faceUpAngle(g), level = levelAngle(interfaceOrientation)
     last = (r, p)
     if MotionSettings.flightLevel == nil { MotionSettings.flightLevel = (0, p) }
@@ -494,8 +495,14 @@ final class FlightView: DrawnSurface, ControlSurface {
     tilt = (rr, max(-1, min(1, MotionSettings.invertPitch ? forward : -forward)))
     if held == nil { roll = tilt.roll; pitch = tilt.pitch; update() }
   }
+  func loseMotion() {
+    guard last != nil else { return }
+    last = nil; rollFilter = MotionSettings.filter(); pitchFilter = MotionSettings.filter()
+    tilt = (0,0)
+    if held == nil { roll = 0; pitch = 0; update() }
+  }
   func recenter() {
-    if let last {
+    if MotionSettings.tiltFlight, let last {
       let r = wrapDegrees(last.roll - levelAngle(interfaceOrientation))
       MotionSettings.flightLevel = (abs(r) < 4 ? 0 : r, last.pitch)
     }
@@ -518,7 +525,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     startDown = false
     held = nil
     targets = [:]
-    if !MotionSettings.tiltFlight { roll = 0; pitch = 0 }
+    roll = 0; pitch = 0; tilt = (0,0); last = nil; rollFilter = MotionSettings.filter(); pitchFilter = MotionSettings.filter()
     parts.forEach { $0.setNeedsDisplay() }
     update()
   }
@@ -535,7 +542,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     applyAttitude()
     let q = { (v: Double) in (v * 20).rounded() / 20 }
     screen.gauges = [LCDScreen.Gauge(label: tr("ROLL"), value: q(roll), signed: true), LCDScreen.Gauge(label: tr("PTCH"), value: q(-pitch), signed: true), LCDScreen.Gauge(label: tr("THR"), value: q(throttle))]
-    screen.gaugeTag = throttle >= 0.9 ? "AB" : (MotionSettings.tiltFlight && held == nil ? tr("TILT") : tr("DRAG"))
+    screen.gaugeTag = throttle >= 0.9 ? "AB" : (MotionSettings.tiltFlight && last != nil && held == nil ? tr("TILT") : tr("DRAG"))
     lamps.setNeedsDisplay()
     emit()
   }
@@ -544,7 +551,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     c.axes[0] = roll
     c.axes[1] = pitch
     c.axes[3] = -throttle  // Full throttle is the right stick pushed up.
-    c.buttons[7] = throttle
+    c.buttons[7] = MotionSettings.triggerThrottle ? throttle : 0
     c.buttons[0] = fireDown ? 1 : 0
     for (i, k) in keys.enumerated() { c.buttons[k.index] = keyDown[i] ? 1 : 0 }
     c.buttons[8] = selectDown ? 1 : 0
@@ -563,14 +570,14 @@ final class FlightView: DrawnSurface, ControlSurface {
     if dashHits[1].contains(p) { return .select }
     if dashHits[2].contains(p) { return .start }
     if CGRect(x: track.minX - 90, y: track.minY - 50, width: 230, height: track.height + 100).contains(p) { return .throttle }
-    if !MotionSettings.tiltFlight, hypot(p.x - centre.x, p.y - centre.y) < ball + 16 { return .instrument }
+    if !MotionSettings.tiltFlight || last == nil, hypot(p.x - centre.x, p.y - centre.y) < ball + 16 { return .instrument }
     return nil
   }
   private func setThrottle(_ y: CGFloat) {
     let v = Double(min(1, max(0, (track.maxY - y) / track.height)))
-    let step = Int(v * 10)
-    if step != lastStep { Haptics.shared.tick() }
+    let step = Int(min(10, max(0, v * 10 + (v*10 < Double(lastStep) ? 0.15 : 0))))
     if lastStep < 9 && step >= 9 { Haptics.shared.play(.edge) }
+    else if step != lastStep { Haptics.shared.tick() }
     lastStep = step
     throttle = v
     leverPart.setNeedsDisplay()
@@ -580,7 +587,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     defer { touchAt = nil }
     for t in touches {
       let p = design(t.location(in: self))
-      guard let target = target(at: p) else { continue }
+      guard let target = target(at: p), !targets.values.contains(target) else { continue }
       targets[ObjectIdentifier(t)] = target
       switch target {
       case .fire: fireDown = true; firePart.setNeedsDisplay(); PressFeedback.press(.button); pixelBurst(firePart, color: theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1])
@@ -616,8 +623,8 @@ final class FlightView: DrawnSurface, ControlSurface {
     if changed { update() }
   }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches) }
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches) }
-  private func finish(_ touches: Set<UITouch>) {
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { finish(touches, cancelled: true) }
+  private func finish(_ touches: Set<UITouch>, cancelled: Bool = false) {
     touchAt = touches.map { $0.timestamp*1000 }.max()
     defer { touchAt = nil }
     for t in touches {
@@ -625,8 +632,8 @@ final class FlightView: DrawnSurface, ControlSurface {
       switch target {
       case .fire: fireDown = false; firePart.setNeedsDisplay(); Haptics.shared.play(.release)
       case .key(let i): keyDown[i] = false; keyParts[i].setNeedsDisplay(); Haptics.shared.play(.release)
-      case .level: levelDown = false; levelPart.setNeedsDisplay(); recenter()
-      case .menu: menuDown = false; menuPart.setNeedsDisplay(); onMenu?()
+      case .level: levelDown = false; levelPart.setNeedsDisplay(); if !cancelled { recenter() }
+      case .menu: menuDown = false; menuPart.setNeedsDisplay(); if !cancelled { onMenu?() }
       case .select: selectDown = false; selectPart.setNeedsDisplay()
       case .start: startDown = false; startPart.setNeedsDisplay()
       case .throttle: break  // The lever stays where it was left.

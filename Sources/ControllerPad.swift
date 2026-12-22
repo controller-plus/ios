@@ -321,8 +321,14 @@ final class ControllerPad: UIView {
   private var dpadDirections = Set<Int>()
 
   private enum Target: Equatable { case button(Int), dpad, stick(Int), menu, language, pro, part(String), website, share, contact }
-  private struct Touch { var target: Target; var point: CGPoint; var began: CFTimeInterval; var travelled: CGFloat; var vertical = false }
+  private struct Touch { var target: Target; var point: CGPoint; var began: CFTimeInterval; var click: Int? = nil; var held = false; var sector: Int? = nil; var vertical = false; var landing: CGPoint?; var slop: CGFloat = 0
+    func quiet(_ point: CGPoint) -> Bool {
+      guard let landing else { return false }
+      return hypot(point.x-landing.x,point.y-landing.y) <= slop
+    }
+    var origin: CGPoint?; var triggerY: CGFloat?; var away = false; var tick = false }
   private var touches: [ObjectIdentifier: Touch] = [:]
+  private var lastTap = [Int: Double]()
   private var pulses: [Int: CFTimeInterval] = [:]
   /// Accessibility presses of part buttons that send no gamepad button, and the part D-pads' arms.
   private var extraPulses: [String: CFTimeInterval] = [:]
@@ -797,10 +803,18 @@ final class ControllerPad: UIView {
       if partDrawn[c.id] != look { partDrawn[c.id] = look; partLayers[c.id]?.setNeedsDisplay() }
     }
   }
-  private func partDpadSet(_ c: PlacedPartControl, _ point: CGPoint) -> Set<Int> {
-    let p = design(point), dx = p.x - c.center.x, dy = p.y - c.center.y
-    guard hypot(dx, dy) > c.arm * (layout.kind == .compact ? 0.2 : 0.16) else { return [] }
-    return Self.dpadDirections(angle: atan2(dy, dx) * 180 / .pi, console: false)
+  private func directions(_ point: CGPoint, center: CGPoint, arm: CGFloat, owner: ObjectIdentifier) -> Set<Int> {
+    let p = design(point), x = p.x-center.x, y = p.y-center.y
+    let sector = touches[owner]?.sector
+    let threshold: CGFloat = sector != nil ? 0.14 : (layout.kind == .compact ? 0.2 : 0.16)
+    guard hypot(x,y) > arm * threshold else { touches[owner]?.sector = nil; return [] }
+    let angle = atan2(y,x) * 180 / .pi
+    if console { return Self.dpadDirections(angle: angle, console: true) }
+    if let sector, abs(wrapDegrees(Double(angle) - Double(sector)*45)) <= 26 {
+      return Self.dpadDirections(angle: CGFloat(sector)*45, console: false)
+    }
+    touches[owner]?.sector = Int((angle / 45).rounded())
+    return Self.dpadDirections(angle: angle, console: false)
   }
   private func partStick(_ c: PlacedPartControl, _ point: CGPoint) -> CGPoint {
     TouchStick.vector(design(point), center: c.center, radius: c.radius ?? 0)
@@ -822,7 +836,7 @@ final class ControllerPad: UIView {
     for (o, p) in zip(simulated, points) {
       let at = p.applying(mapping)
       guard let t = target(at) else { continue }
-      touches[ObjectIdentifier(o)] = Touch(target: t, point: at, began: CACurrentMediaTime(), travelled: 0)
+      touches[ObjectIdentifier(o)] = Touch(target: t, point: at, began: CACurrentMediaTime())
     }
     update(at: ProcessInfo.processInfo.systemUptime * 1000)
   }
@@ -1548,11 +1562,6 @@ final class ControllerPad: UIView {
     }
     return nil
   }
-  private func dpadSet(_ point: CGPoint) -> Set<Int> {
-    let p = design(point), dx = p.x - layout.dpad.x, dy = p.y - layout.dpad.y
-    guard hypot(dx, dy) > layout.dpadArm * (layout.kind == .compact ? 0.2 : 0.16) else { return [] }
-    return Self.dpadDirections(angle: atan2(dy, dx) * 180 / .pi, console: console)
-  }
   /// The D-pad buttons (12 up, 13 down, 14 left, 15 right) for a touch at `angle` degrees from the
   /// centre (0 right, 90 down): eight directions in play; four in menus (the console shape),
   /// where a diagonal would also press left or right, which changes a setting.
@@ -1570,6 +1579,19 @@ final class ControllerPad: UIView {
   private func stick(_ i: Int, _ point: CGPoint) -> CGPoint {
     guard let c = i == 0 ? layout.leftStick : layout.rightStick else { return .zero }
     return TouchStick.vector(design(point), center: c, radius: layout.stickWell)
+  }
+  // A slightly off-center landing can click. Any real movement cancels that
+  // possibility permanently, even if the thumb returns to its starting point.
+  private func clickGeometry(_ target: Target) -> (Int,CGPoint,CGFloat)? {
+    switch target {
+    case .stick(let i) where layout.kind != .compact:
+      guard let center = i == 0 ? layout.leftStick : layout.rightStick else { return nil }
+      return (10+i,center,layout.stickWell)
+    case .part(let id):
+      guard let pc = layout.partControl(id), pc.kind == .stick, let i = StandardControls.index(pc.control.press) else { return nil }
+      return (i,pc.center,pc.radius ?? 0)
+    default: return nil
+    }
   }
   override func touchesBegan(_ list: Set<UITouch>, with event: UIEvent?) {
     for t in list {
@@ -1591,7 +1613,35 @@ final class ControllerPad: UIView {
         if target == .website { websiteDown = true; websitePart?.setNeedsDisplay() } else { shareDown = true; sharePart?.setNeedsDisplay() }
         PressFeedback.press(.small)
       }
-      touches[ObjectIdentifier(t)] = Touch(target: target, point: p, began: CACurrentMediaTime(), travelled: 0)
+      var touch = Touch(target: target, point: p, began: t.timestamp)
+      let isStick: Bool
+      switch target {
+      case .stick: isStick = true
+      case .part(let id): isStick = layout.partControl(id)?.kind == .stick
+      default: isStick = false
+      }
+      if case .button(let i) = target, (6...7).contains(i), MotionSettings.analogTrigger {
+        touch.triggerY = design(p).y
+      }
+      if isStick {
+        touch.tick = MotionSettings.centerTick
+        if target == .stick(0), MotionSettings.relativeStick, let c = layout.leftStick {
+          let at = design(p)
+          if hypot(at.x-c.x,at.y-c.y) <= layout.stickWell * 0.35 { touch.origin = at }
+        }
+        guard !touches.values.contains(where: { $0.target == target }) else { continue }
+        if let (click,c,r) = clickGeometry(target) {
+          let start = design(p), previous = lastTap.removeValue(forKey: click)
+          if touch.origin != nil || hypot(start.x-c.x,start.y-c.y) <= r * 0.20 {
+            touch.click = click; touch.landing = start; touch.slop = r * 0.04
+            if let previous, t.timestamp - previous <= 0.3 {
+              touch.held = true
+              pulses[click] = nil
+            }
+          }
+        }
+      }
+      touches[ObjectIdentifier(t)] = touch
     }
     update(at: list.map { $0.timestamp * 1000 }.max())
   }
@@ -1599,7 +1649,11 @@ final class ControllerPad: UIView {
     for t in list {
       let key = ObjectIdentifier(t), p = t.location(in: self)
       guard var touch = touches[key] else { continue }
-      touch.travelled = max(touch.travelled, hypot(p.x - touch.point.x, p.y - touch.point.y))
+      if touch.landing != nil {
+        for sample in event?.coalescedTouches(for: t) ?? [t] {
+          if !touch.quiet(design(sample.location(in:self))) { touch.landing = nil; break }
+        }
+      }
       switch touch.target {
       case .button(let i) where i < 4:
         // Roll across the face buttons; slide off to let go.
@@ -1622,7 +1676,9 @@ final class ControllerPad: UIView {
     }
     update(at: list.map { $0.timestamp * 1000 }.max())
   }
-  override func touchesEnded(_ list: Set<UITouch>, with event: UIEvent?) {
+  override func touchesEnded(_ list: Set<UITouch>, with event: UIEvent?) { finishTouches(list, cancelled: false) }
+  override func touchesCancelled(_ list: Set<UITouch>, with event: UIEvent?) { finishTouches(list, cancelled: true) }
+  private func finishTouches(_ list: Set<UITouch>, cancelled: Bool) {
     let now = CACurrentMediaTime()
     for t in list {
       let key = ObjectIdentifier(t)
@@ -1630,37 +1686,38 @@ final class ControllerPad: UIView {
       if touch.target == .menu {
         menuDown = false
         menu.setNeedsDisplay()
-        if target(t.location(in: self)) == .menu { onMenu?() }
+        if !cancelled, target(t.location(in: self)) == .menu { onMenu?() }
       }
       if touch.target == .pro {
         proDown = false
         proPart?.setNeedsDisplay()
-        if target(t.location(in: self)) == .pro { onPro?() }
+        if !cancelled, target(t.location(in: self)) == .pro { onPro?() }
       }
       if touch.target == .language {
         languageDown = false; languagePart?.setNeedsDisplay()
-        if target(t.location(in: self)) == .language { onLanguage?() }
+        if !cancelled, target(t.location(in: self)) == .language { onLanguage?() }
       }
       if touch.target == .website {
         websiteDown = false; websitePart?.setNeedsDisplay()
-        if target(t.location(in: self)) == .website { onWebsite?() }
+        if !cancelled, target(t.location(in: self)) == .website { onWebsite?() }
       }
       if touch.target == .share {
         shareDown = false; sharePart?.setNeedsDisplay()
-        if target(t.location(in: self)) == .share { onShare?(self) }
+        if !cancelled, target(t.location(in: self)) == .share { onShare?(self) }
       }
-      if touch.target == .contact, target(t.location(in: self)) == .contact { onContact?() }
-      // A quick tap on a stick clicks it (L3 / R3).
-      if case .stick(let i) = touch.target, layout.kind != .compact, now - touch.began < 0.22, touch.travelled < 12 * scale { pulses[10 + i] = now + 0.09 }
-      if case .part(let id) = touch.target, let c = layout.partControl(id), c.kind == .stick, let click = StandardControls.index(c.control.press),
-        now - touch.began < 0.22, touch.travelled < 12 * scale { pulses[click] = now + 0.09 }
+      if !cancelled, touch.target == .contact, target(t.location(in: self)) == .contact { onContact?() }
+      if !cancelled, !touch.held, let click = touch.click, t.timestamp - touch.began < 0.22,
+         touch.quiet(design(t.location(in:self))) {
+        pulses[click] = now + 0.09
+        lastTap[click] = t.timestamp
+      }
     }
     update(at: list.map { $0.timestamp * 1000 }.max())
     if !pulses.isEmpty {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.update() }
     }
   }
-  override func touchesCancelled(_ list: Set<UITouch>, with event: UIEvent?) { touchesEnded(list, with: event) }
+
 
   private func update(at: Double? = nil) {
     var c = Controls()
@@ -1668,31 +1725,38 @@ final class ControllerPad: UIView {
     var dirs = Set<Int>(), sticksNow: [CGPoint] = [.zero, .zero]
     var extras = Set<String>(), crosses = [String: Set<Int>]()
     for (key, touch) in touches {
+      if touch.held, let click = touch.click { c.buttons[click] = 1 }
       switch touch.target {
       case .part(let id):
         guard let pc = layout.partControl(id) else { break }
         switch pc.kind {
         case .button: if let i = StandardControls.index(pc.control.sends) { c.buttons[i] = 1 } else { extras.insert(id) }
         case .dpad:
-          let set = partDpadSet(pc, touch.point)
+          let set = directions(touch.point, center: pc.center, arm: pc.arm, owner: key)
           crosses[id, default: []].formUnion(set)
           // A second D-pad can stand in for the right stick: full push in the pressed directions.
           for i in set { if pc.control.sends == "dpad" { c.buttons[i] = 1 } else { c.axes[i == 14 || i == 15 ? 2 : 3] += i == 12 || i == 14 ? -1 : 1 } }
         case .stick:
-          let v = partStick(pc, touch.point), base = pc.control.sends == "stick.right" ? 2 : 0
+          let v: CGPoint = touch.landing != nil ? .zero : partStick(pc, touch.point), base = pc.control.sends == "stick.right" ? 2 : 0
           c.axes[base] += v.x; c.axes[base + 1] += v.y
           sticksNow[base / 2] = v
         }
-      case .button(let i): c.buttons[i] = 1
+      case .button(let i):
+        let value = touch.triggerY.map { Double(min(1, max(0, 1-(design(touch.point).y-$0)/100))) } ?? 1
+        c.buttons[i] = max(c.buttons[i],value)
       case .dpad:
-        var set = dpadSet(touch.point)
+        var set = directions(touch.point, center: layout.dpad, arm: layout.dpadArm, owner: key)
         if console, var vertical = touches[key]?.vertical {
           set = Self.menuDirections(set, vertical: &vertical)
           touches[key]?.vertical = vertical
         }
         dirs.formUnion(set)
       case .stick(let i):
-        let v = stick(i, touch.point)
+        let v: CGPoint = touch.landing != nil ? .zero : touch.origin.map { TouchStick.vector(design(touch.point), center:$0, radius:layout.stickWell) } ?? stick(i,touch.point)
+        if touch.tick {
+          if hypot(v.x,v.y) > 0.5 { touches[key]?.away = true }
+          if touch.away && v == .zero { touches[key]?.away = false; Haptics.shared.tick() }
+        }
         sticksNow[i] = v
         c.axes[i * 2] = v.x
         c.axes[i * 2 + 1] = v.y
@@ -1703,6 +1767,9 @@ final class ControllerPad: UIView {
     pulses = pulses.filter { $0.value > now }
     for (i, _) in pulses { c.buttons[i] = 1 }
     for i in dirs { c.buttons[i] = 1 }
+    for i in [12,14] where c.buttons[i] > 0 && c.buttons[i+1] > 0 {
+      c.buttons[i] = 0; c.buttons[i+1] = 0; dirs.remove(i); dirs.remove(i+1)
+    }
     extraPulses = extraPulses.filter { $0.value > now }
     extras.formUnion(extraPulses.keys)
     if layout.parts != nil { for i in [0, 2] { let m = max(1, hypot(c.axes[i], c.axes[i + 1])); c.axes[i] /= m; c.axes[i + 1] /= m } }
@@ -1823,7 +1890,7 @@ final class ControllerPad: UIView {
     heldExtras = []; extraPulses = [:]; partCrosses = [:]; partDrawn = [:]
     partLayers.values.forEach { $0.setNeedsDisplay() }
     touches.removeAll()
-    pulses.removeAll()
+    pulses.removeAll(); lastTap.removeAll()
     dpadDirections = []
     stickValues = [.zero, .zero]
     menuDown = false

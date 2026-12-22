@@ -97,6 +97,10 @@ enum MotionSettings {
   static var wheelRange: Double { get { d.object(forKey: "wheel.range") as? Double ?? 90 } set { d.set(newValue, forKey: "wheel.range") } }
   /// Flight: fly by tilting the phone (true) or by dragging the instrument like a stick.
   static var tiltFlight: Bool { get { d.object(forKey: "flight.tilt") as? Bool ?? true } set { d.set(newValue, forKey: "flight.tilt") } }
+  static var relativeStick: Bool { get { d.bool(forKey:"stick.relative") } set { d.set(newValue,forKey:"stick.relative") } }
+  static var centerTick: Bool { get { d.bool(forKey:"stick.tick") } set { d.set(newValue,forKey:"stick.tick") } }
+  static var analogTrigger: Bool { get { d.bool(forKey:"trigger.drag") } set { d.set(newValue,forKey:"trigger.drag") } }
+  static var triggerThrottle: Bool { get { d.object(forKey: "flight.trigger") as? Bool ?? true } set { d.set(newValue, forKey: "flight.trigger") } }
   static var invertPitch: Bool { get { d.bool(forKey: "flight.invert") } set { d.set(newValue, forKey: "flight.invert") } }
   /// Tilt smoothing: 0 off, 1 light, 2 normal, 3 strong. Off by default: CoreMotion's fused
   /// gravity is already steady, and any filter makes the wheel trail the hands. (A new key, so
@@ -201,7 +205,7 @@ func wrapDegrees(_ a: Double) -> Double {
 }
 /// Rotation of the phone in its screen plane (wheel / roll), in degrees.
 func screenAngle(_ g: CMAcceleration) -> Double? {
-  guard hypot(g.x, g.y) > 0.12 else { return nil }  // Within ~7 degrees of flat: no reliable angle.
+  guard g.x.isFinite, g.y.isFinite, g.z.isFinite, hypot(g.x, g.y) > 0.12 else { return nil }  // Within ~7 degrees of flat: no reliable angle.
   return atan2(g.y, g.x) * 180 / .pi
 }
 /// screenAngle(gravity) when the phone is held level in this interface orientation, so that
