@@ -5,6 +5,10 @@ it reaches the painter. `LookStore` owns the committed look and six named slots 
 UserDefaults. An unentitled preview changes only the live look and expires after
 four seconds. Whole finishes still use their original palette.
 
+![Crystal finish with two sticks, shoulder buttons and a D-pad](images/crystal.webp)
+
+Use the same layout when comparing finishes. Check stick positions, button labels and shoulder keys separately.
+
 The new choice rows are `look-body`, `look-buttons`, `look-screen`, and
 `look-effect`. Custom bodies use `#rrggbb`; custom buttons use four such values,
 comma-separated in north, east, south, west order. Only the two colour rows

@@ -2,11 +2,16 @@
 
 # Controller+ for iPhone and iPad
 
-Your iPhone or iPad becomes a gamepad, steering wheel or flight stick. Games with Controller+ integration can also send private cards, drawing tools or clues to your screen.
+Tilt your iPhone to steer. Draw a clue on your iPad while friends guess on the TV. Scan the code in a Controller+ game and the controls arrive on your screen.
 
 **[Get the iOS app](https://apps.apple.com/app/id6830178880)** · [Desktop companion](https://controller.plus/downloads) · [Build your own](#build-your-own) · [Documentation](docs/README.md)
 
 [Source-available under PolyForm Noncommercial 1.0.0](LICENSE.md). You can build and modify the app for personal, noncommercial use.
+
+| **[Draw in Ink Heist](https://controller.plus/play#game=ink-heist)** | **[Crack Signal Vault](https://controller.plus/play#game=signal-vault)** |
+| --- | --- |
+| ![The artist sees the secret word umbrella and sketches it using a private drawing pad](docs/images/draw.webp) | ![Signal Vault has four combination dials, a numeric keypad and an Open button](docs/images/vault.webp) |
+| Only the artist sees the word. Everyone else gets the drawing. | Compare clues with your friends, turn the dials and try the code. |
 
 ## Ways to play
 
@@ -16,9 +21,18 @@ Your iPhone or iPad becomes a gamepad, steering wheel or flight stick. Games wit
 | **Play a game that already supports a gamepad** | Open the [desktop companion](https://controller.plus/downloads) on your computer and scan its QR. Choose gamepad input or map game keys there. |
 | **Play without a camera** | Choose **Enter code** and type the six characters shown beside the QR, when available. |
 
-![The iPhone and iPad racing layout with a wheel, brake and accelerator](docs/images/wheel.webp)
+## Go from the track to the sky
 
-Choose **Wheel** to steer by tilting the phone. The brake and accelerator stay under your thumbs.
+| **[Bumper Circuit](https://controller.plus/play#game=bumper-circuit)** | **[Sky Slalom](https://controller.plus/play#game=sky-slalom)** |
+| --- | --- |
+| ![Steering wheel with a brake on the left and accelerator on the right](docs/images/wheel.webp) | ![Flight controls with a throttle on the left and a horizon indicator in the middle](docs/images/flight.webp) |
+| Tilt to steer and hold the right pedal to accelerate. | Push the throttle up and bank through the rings. |
+
+## Pick a finish
+
+![Classic in gray, Mint in green and Atomic in purple](docs/images/finishes.png)
+
+Start with Classic, one of the free finishes. [See the Pro finishes](https://controller.plus/pro) or [learn how to change layouts](docs/reference.md).
 
 ## Build your own
 

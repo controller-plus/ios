@@ -5,6 +5,8 @@ The finish palettes and shelves come from the shared SDK table in
 `node scripts/generate_finish_catalog.mjs`. Use `--check` to verify that the
 Swift data still matches. The chooser uses the generated shelf order.
 
+![Three reference finishes in the same layout, Classic, Mint and Atomic](images/finishes.png)
+
 Run the ControllerPlus scheme on a disposable iPhone simulator, with parallel
 simulator testing disabled. `LooksTests` renders the real layers at fixed
 animation phases and compares the same held controls with only the body effect

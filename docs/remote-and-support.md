@@ -2,6 +2,10 @@
 
 Remote is a 3DoF motion controller, like a VR hand controller's rotation tracking, plus a pointer and swing/flick gestures. It follows rotation 1:1; it does not track position or integrate acceleration into movement. The 3D phone turns with the recentred quaternion sent to the game. Its labelled tripod uses X red, Y green and Z blue. Gravity stays down when you recenter.
 
+![Rally Court on the shared screen with two players at opposite ends of the tennis court](images/tennis.webp)
+
+[Try the Remote in Rally Court](https://controller.plus/play#game=rally-court).
+
 The olive motion LCD has exactly three pages in VIEW order: **PHONE 3D**, **TURN SPEED °/s**, and **ACCELERATION g**. VIEW wraps to PHONE 3D and never changes motion or aim. The tripod starts at the phone’s centre. X is red (#8e201c), Y green (#125127), and Z blue (#20448b). Physical +X points right across the portrait screen, +Y toward its top, and +Z out of its screen. The fixed orthographic camera, floor and down reference do not mirror with the hand.
 
 The graphs show three signed readings in separate cells and the last four seconds of real samples. Turn speed uses one decimal and degrees turned in one second (°/s). Acceleration uses two decimals and acceleration compared with gravity (g); a resting phone reads about zero. It excludes gravity. Missing values show --, and missing samples leave gaps. Gyro conversion to degrees is for display only: sensor history, wire gyro and gesture speeds stay in rad/s.

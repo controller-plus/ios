@@ -17,11 +17,21 @@ System delivery requires a signed app with the Associated Domains capability. Ou
 
 ## Connect
 
+![How to choose between a game QR and the desktop app QR](images/two-paths.png)
+
 Open the desktop companion or a developer-integrated game's host screen. Scan its QR with the app, or press ENTER CODE and type the six-character code shown under the computer's QR: the app asks controller.plus for that computer's current join link and uses it exactly as a scanned QR. The controller displays its actual route and measured round-trip ping; Options contains connection details. Native local connections use the exact TLS certificate fingerprint from the QR. No global certificate trust is installed. A computer reads or changes this phone's settings only after the player allows it, and screens a game draws carry the app's origin strip; see [Player consent](player-consent.md).
 
 Camera, local-network and motion permissions are requested for their relevant features. Sound uses ambient audio and respects the silent switch. Core Haptics depends on hardware. Effects stop on backgrounding and disconnect. Clear downloaded sounds from Options.
 
 Remote adds a 3DoF motion controller beside Gamepad, Wheel and Flight. Its 3D phone follows rotation 1:1; VIEW cycles through PHONE 3D, TURN SPEED °/s and ACCELERATION g, with signed X/Y/Z values and four seconds of real traces. Choose Hand, Buttons and Stick in Settings. Tap or hold CENTER to recenter heading and aim, even before pairing. MOTION turns tracking on or off and retries stopped readings. Scan QR and Disconnect are in MENU, which preserves the selected page and orientation. Connection details keeps the last 100 steps with times and short support codes. Report a problem prepares an editable email to hello@controller.plus, with an optional controller screenshot and a Copy report fallback. See [Remote and connection help](remote-and-support.md) for units, detection rules and privacy details.
+
+## Recognize the controls
+
+| Two sticks | Flight |
+| --- | --- |
+| ![The dual-stick layout includes a D-pad and two analog sticks](images/dual-stick.webp) | ![The flight layout places a throttle beside the horizon instrument](images/flight.webp) |
+
+Open **Menu** on your phone to choose a layout. The same screen changes for games with custom controls.
 
 ## Purchases and validation
 
