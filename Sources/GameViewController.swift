@@ -5,6 +5,20 @@ import UIKit
 
 @MainActor final class GameViewController: UIViewController, UITextFieldDelegate {
   private let feedbackPlayer = FeedbackPlayer()
+  private let playReview = PlayReview()
+  private var touchingController = false
+  func controllerTouchBegan() { touchingController = true; playReview.cancel() }
+  func controllerTouchEnded() { touchingController = false }
+  private var liveGameControls: Bool {
+    guard session.ready, !inputPaused, !connectionBlocksSurface, settingsMenu == nil,
+          presentedViewController == nil, practice == nil, !bay.active else { return false }
+    return currentKind == "gamepad" ||
+      (currentKind == "surface" && !session.isComputer && !gameSurfaceIsDesktop && gameSurface?.connectionSuspended == false)
+  }
+  private func played(_ input: Controls) {
+    guard liveGameControls else { return }
+    playReview.game.controls(input, at: ProcessInfo.processInfo.systemUptime)
+  }
   let session = ControllerSession(), pad = ControllerPad(), motion = CMMotionManager()
   private let header = UILabel(), status = UILabel(), content = UIView(), toolbar = UIStackView(),
     cover = UIView()
@@ -126,7 +140,7 @@ import UIKit
     cover.isHidden = true
     bay.onScan = { [weak self] in self?.scan() }
     bay.onEnterCode = { [weak self] in self?.enterCode() }
-    bay.onLeave = { [weak self] in self?.leave() }
+    bay.onLeave = { [weak self] in self?.leave(considerReview: true) }
     bay.onComputers = { [weak self] in self?.showComputers() }
     bay.onSettings = { [weak self] in self?.options() }
     bay.onPractice = { [weak self] in self?.startPractice() }
@@ -158,6 +172,7 @@ import UIKit
       if practice != nil { return practiceInput(c) }
       guard let outbound else { return }
       menuPrevious = c
+      played(outbound)
       session.controls.axes = outbound.axes
       if tilt, let tiltValue { session.controls.axes[0] = tiltValue }
       session.controls.buttons = outbound.buttons
@@ -181,6 +196,7 @@ import UIKit
       pad.linkStatus = practice == nil ? status : ControllerLinkStatus()
     }
     session.onReady = { [weak self] ready in
+      self?.playReview.pause()
       if !ready { self?.modeReporter.joined() }
       if ready, self?.joinPending == true {
         self?.joinPending = false
@@ -213,7 +229,7 @@ import UIKit
       pad.disconnects = present == false
       gameSurface?.disconnects = present == false
       surfaceStatus.disconnects = present == false
-      if present == false { feedbackPlayer.stop() }
+      if present == false { playReview.pause(); feedbackPlayer.stop() }
       refreshSurfaceConnection()
     }
     motionStatusTimer = Timer.scheduledTimer(withTimeInterval:0.4,repeats:true) { [weak self] _ in
@@ -633,8 +649,12 @@ import UIKit
           session.event("dial",["index":selectedDial,"value":value])
         } else { session.event(name,payload) }
       }
+      drawn.onGameAction = { [weak self] in
+        guard let self, self.liveGameControls else { return }
+        self.playReview.game.action(at: ProcessInfo.processInfo.systemUptime)
+      }
       drawn.onMenu = { [weak self] in self?.options() }
-      drawn.onDisconnect = { [weak self] in self?.leave() }
+      drawn.onDisconnect = { [weak self] in self?.leave(considerReview: true) }
       drawn.onDetails = { [weak self] in self?.showConnectionDetails() }
       drawn.disconnects = session.hostPresent == false
       drawn.onTimedButton = { [weak self] index, down, at in
@@ -645,11 +665,11 @@ import UIKit
       content.addSubview(drawn)
       content.addSubview(surfaceStatus)
       content.addSubview(originStrip)
-      originStrip.onDisconnect = { [weak self] in self?.leave() }
+      originStrip.onDisconnect = { [weak self] in self?.leave(considerReview: true) }
       surfaceStatus.onMenu = { [weak self] in self?.options() }
       surfaceStatus.onSelect = { [weak self] in
         guard let self else { return }
-        if disconnectAvailable { leave(); return }
+        if disconnectAvailable { leave(considerReview: true); return }
         guard session.ready, gameSurface?.connectionSuspended == false else { return }
         let current = session.generation
         session.controls.buttons[8] = 1; session.sendInput(force:true)
@@ -777,6 +797,7 @@ import UIKit
   /// A small game on the controller's own screen for the chosen mode: try every control with no
   /// computer. SELECT leaves.
   private func startPractice() {
+    playReview.cancel()
     guard padScreen else { return }
     stopPracticeTimer()
     let game: PracticeGame
@@ -860,6 +881,7 @@ import UIKit
   /// draws beside PLAY ON. On the Remote it is the main key, whose letter is A for both letter
   /// choices. MENU opens everything else.
   private func homeInput(_ c: Controls) {
+    if c.buttons.indices.contains(where: { c.buttons[$0] > 0.5 && menuPrevious.buttons[$0] <= 0.5 }) { playReview.cancel() }
     let was = menuPrevious
     menuPrevious = c
     func pressed(_ i: Int) -> Bool { c.buttons[i] > 0.5 && was.buttons[i] <= 0.5 }
@@ -930,6 +952,8 @@ import UIKit
     return days == 0 ? tr("Today") : days == 1 ? tr("1 day") : tr("{0} days", days)
   }
   private func openMenu(_ menu: LCDMenu) {
+    playReview.game.pause()
+    playReview.cancel()
     gameSurface?.cancelTouches()
     settingsMenu = menu
     refreshDisconnectKeys()
@@ -1019,13 +1043,14 @@ import UIKit
     panel.onScan = { [weak self] in self?.scan() }
     panel.onCode = { [weak self] in
       guard let self else { return }
-      if currentKind != "entry" { leave() }
+      if currentKind != "entry" { leave(considerReview: false) }
       bay.setMode(.code)
     }
     (presentedViewController ?? self).present(panel, animated: true)
   }
   /// One tap back to a computer this phone remembers.
   func connect(_ computer: RememberedComputer) {
+    playReview.reset()
     joinPending = true
     do {
       if let secret = ComputerStore.secret(for: computer.id) { feedbackPlayer.connect(try Pairing(remembered: computer, secret: secret)) }
@@ -1049,7 +1074,10 @@ import UIKit
     refreshSettingsMenu()
     applyOrientation()
   }
-  private func leave() {
+  private func leave(considerReview: Bool = false) {
+    // Only the player's own exit is a break. A lost host or a new scan is not.
+    let eligible = considerReview && liveGameControls && playReview.game.qualifies(at: ProcessInfo.processInfo.systemUptime)
+    playReview.reset()
     feedbackPlayer.setActive(false)
     session.close()
     // Leaving from the menu (the Remote's MENU → DISCONNECT, or the Disconnect row) lands on the
@@ -1069,6 +1097,15 @@ import UIKit
     gameWantsComplete = false
     applyPadStyle()
     showEntry()
+    if eligible, let scene = view.window?.windowScene {
+      playReview.afterLeaving(scene: scene) { [weak self, weak scene] in
+        guard let self, let scene, let window = viewIfLoaded?.window else { return false }
+        return window.isKeyWindow && window.windowScene === scene && !inputPaused && !playing &&
+          session.closed && !joinPending && pendingNameJoin == nil && currentKind == "entry" &&
+          bay.active && bay.mode == .pair && settingsMenu == nil && practice == nil &&
+          !proPageOpen && presentedViewController == nil && !isBeingDismissed
+      }
+    }
   }
   /// "PLAYER 2" on the glass; `english` for problem reports.
   private static func playerName(_ id: String, english: Bool = false) -> String {
@@ -1076,6 +1113,7 @@ import UIKit
     return id.uppercased()
   }
   private func scan() {
+    playReview.cancel()
     guard presentedViewController == nil else { return }
     session.neutral()
     pad.reset()
@@ -1108,6 +1146,7 @@ import UIKit
   }
   /// A link found by its code goes exactly where a scanned QR code's link goes.
   func joinByCode(_ link: String) {
+    playReview.cancel()
     Analytics.shared.milestone(.scanned)
     join(link, method: "code")
   }
@@ -1116,6 +1155,7 @@ import UIKit
   /// closes first, as it does before the app's own scanner: menus, the guide, practice, panels. A
   /// link that is not a join link leaves everything as it is and says so (S2).
   func openLink(_ url: URL) {
+    playReview.reset()
     let link = url.absoluteString
     guard (try? Pairing(link)) != nil else {
       session.showIssue(.make("S2"))
@@ -1145,6 +1185,7 @@ import UIKit
     if presentedViewController != nil { dismiss(animated: false) { go() } } else { go() }
   }
   func join(_ raw: String, method: String = "link") {
+    playReview.reset()
     do { _ = try Pairing(raw) } catch {
       session.showIssue(.make("S2"))
       Theme.warning()
@@ -1194,7 +1235,7 @@ import UIKit
     if let remote = next as? RemoteView {
       remote.selectedPage = savedRemotePage
       remote.statusCode = session.issue?.code
-      remote.onDisconnect = { [weak self] in self?.leave() }
+      remote.onDisconnect = { [weak self] in self?.leave(considerReview: true) }
       remote.onScan = { [weak self] in self?.scan() }
       remote.onToggleMotion = { [weak self] in self?.toggleRemoteMotion() }
       remote.configure(view: latestView["kind"] as? String == "remote" ? latestView : [:])
@@ -1238,7 +1279,7 @@ import UIKit
     selectWasDown = down
     if currentKind == "entry", !session.ready, settingsMenu == nil, practice == nil, fresh { scan(); return true }
     guard disconnectAvailable, fresh else { return false }
-    leave(); return true
+    leave(considerReview: true); return true
   }
   /// In menus the paddles (bumpers) move, A or START picks, B goes back; tilt, pedals and
   /// throttle never change a value. Otherwise input goes to the game.
@@ -1260,6 +1301,8 @@ import UIKit
     }
     menuPrevious = c
     guard let outbound else { return }
+    // Allow active steering while holding a pedal, never unattended motion.
+    if c.at != nil || touchingController { played(outbound) }
     if surface?.mode == .remote {
       session.controls.axes[0] = outbound.axes[0]; session.controls.axes[1] = outbound.axes[1]
     } else { session.controls.axes = outbound.axes }
@@ -2117,7 +2160,7 @@ import UIKit
     if currentKind != "entry" {
       var disconnect = LCDMenu.Row(title: "Disconnect from " + connectedName, tone: .danger, help: "Leave this game or computer and go back to pairing.", adjustable: false) { [weak self] _ in
         self?.closeSettings()
-        self?.leave()
+        self?.leave(considerReview: true)
       }
       disconnect.label = tr("Disconnect from {0}", shownConnectedName); disconnect.names = connectedOwnName.map { [$0] } ?? []
       top.append(disconnect)
@@ -2427,7 +2470,7 @@ import UIKit
       OptionsPanel.Action(title: "PRO", style: .yellow) { [weak self] in self?.showPro() },
     ]
     if currentKind != "entry" {
-      actions.append(OptionsPanel.Action(title: tr("LEAVE"), style: .red) { [weak self] in self?.leave() })
+      actions.append(OptionsPanel.Action(title: tr("LEAVE"), style: .red) { [weak self] in self?.leave(considerReview: true) })
     }
     panel.actions = actions
     present(panel, animated: true)
@@ -2689,6 +2732,7 @@ import UIKit
       let value = abs(raw) <= dz ? 0 : (raw < 0 ? -1 : 1) * (abs(raw)-dz)/(1-dz)
       tiltValue = value
       session.controls.axes[0] = value
+      if touchingController { played(session.controls) }
       session.sendInput(at:data.timestamp*1000)
     }
   }
@@ -2715,6 +2759,7 @@ import UIKit
           self.session.controls.buttons = (faces + shoulders + menu + directions).map { Double($0) }
           if self.consumeDisconnect(self.session.controls) { return }
           guard self.gameSurface?.connectionSuspended != true else { self.session.neutral(); return }
+          self.played(self.session.controls)
           self.session.sendInput()
         }
       }
@@ -2751,6 +2796,8 @@ import UIKit
   /// cover private views and release every control, but keep the connection, so play resumes
   /// the moment the app is back in front instead of reconnecting.
   @objc private func inactive() {
+    touchingController = false
+    playReview.pause()
     inputPaused = true
     refreshLookTilt()
     practiceControls = Controls()
@@ -2774,6 +2821,7 @@ import UIKit
     scheduleViewResult()
   }
   @objc private func background() {
+    playReview.reset()
     feedbackPlayer.setActive(false)
     releaseLookMotion()
     motionLink?.stop()
@@ -2951,6 +2999,7 @@ import UIKit
       self.lastRemoteSample = output.t
       self.session.controls.axes[2] = output.pointer[0]; self.session.controls.axes[3] = output.pointer[1]
       self.session.controls.motion = output.motion
+      if self.touchingController { self.played(self.session.controls) }
       remote.sample(output,history:display.history)
       self.session.sendInput(at: output.t)
     }

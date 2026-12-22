@@ -29,6 +29,21 @@ import UIKit
     return c
   }
 }
+/// Observe contact only. All events still go to UIKit unchanged.
+@MainActor private final class ControllerWindow: UIWindow {
+  override func sendEvent(_ event: UIEvent) {
+    if event.type == .touches, let touches = event.allTouches,
+       let controller = rootViewController as? GameViewController {
+      if touches.contains(where: { $0.phase == .began }) { controller.controllerTouchBegan() }
+      if touches.contains(where: { $0.phase == .ended || $0.phase == .cancelled }),
+         !touches.contains(where: { $0.phase == .began || $0.phase == .moved || $0.phase == .stationary }) {
+        controller.controllerTouchEnded()
+      }
+    }
+    super.sendEvent(event)
+  }
+}
+
 @MainActor final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
 
@@ -42,7 +57,7 @@ import UIKit
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     guard let scene = scene as? UIWindowScene else { return }
-    let window = UIWindow(windowScene: scene)
+    let window = ControllerWindow(windowScene: scene)
     let controller = GameViewController()
     window.backgroundColor = .black
     window.rootViewController = controller

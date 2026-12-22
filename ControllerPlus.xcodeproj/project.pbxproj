@@ -105,6 +105,7 @@
 		858D02A84DAD7A8A076D7569 /* SettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05ABBC2A1F3BC42601A6E3D1 /* SettingsUITests.swift */; };
 		85F66DF859A521FB63FFE4AE /* UpgradeModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 153D5E31666DB696CA06F33B /* UpgradeModelTests.swift */; };
 		8729C5F3633BBF10D495610E /* ConnectionLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B03738B8329EE791CA046561 /* ConnectionLifecycleTests.swift */; };
+		882404389A8E6DF3850B3031 /* PlayReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFE15BB1539EEC936F1B95C5 /* PlayReview.swift */; };
 		8936C1E774B680307A74FAB7 /* LookTilt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37EE3411F5AEF64565708CBD /* LookTilt.swift */; };
 		8A1FFB27B7B59952C465A337 /* DirectUpgradeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFCA5F92E5ACFB61F2CF6E1E /* DirectUpgradeTests.swift */; };
 		8D343F0D885456C238B7F821 /* LooksUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23440081AD185529630E762 /* LooksUITests.swift */; };
@@ -122,6 +123,7 @@
 		9A6E4512963B0565C03F0F59 /* PartsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61FCFF0C61BF4B35C58F6E2 /* PartsTests.swift */; };
 		9BC8A8D3C9CE68A2690723A0 /* ConnectionDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 520481AFA1EAD78EFE92DCF9 /* ConnectionDiagnostics.swift */; };
 		9C1148E2E583BC35523E2538 /* indigo.png in Resources */ = {isa = PBXBuildFile; fileRef = 3210E21969A0AF54761F164D /* indigo.png */; };
+		9D429ADE0019DA645DA03DB1 /* PlayReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0338834749EF8C6937875E /* PlayReviewTests.swift */; };
 		9DC51D2EDC2587BEB9CFBE57 /* RemoteV2UITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6B0E05E0127B7773D86885 /* RemoteV2UITests.swift */; };
 		9F1BA1A7234C459C6611ABA6 /* ConnectionTruthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31B7E3976153DD7E3BD74DF1 /* ConnectionTruthTests.swift */; };
 		A03383E3AEA5AFB7B2D1E7E7 /* ConnectionTruthUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4BE611BA83DAC85C31145F /* ConnectionTruthUITests.swift */; };
@@ -447,6 +449,7 @@
 		BD25E8B1E73E130A09D87DA6 /* LooksPolishUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LooksPolishUITests.swift; sourceTree = "<group>"; };
 		BDECB62EF454141059006894 /* TestMatrix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestMatrix.swift; sourceTree = "<group>"; };
 		BE48FAA7820F28087E71E508 /* MixMatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixMatchTests.swift; sourceTree = "<group>"; };
+		BF0338834749EF8C6937875E /* PlayReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayReviewTests.swift; sourceTree = "<group>"; };
 		BFCA5F92E5ACFB61F2CF6E1E /* DirectUpgradeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectUpgradeTests.swift; sourceTree = "<group>"; };
 		C3940C23C22318A34C81CFA6 /* InnerShadowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InnerShadowTests.swift; sourceTree = "<group>"; };
 		C3FBA26E6F7EA613CF72AD95 /* QRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScanner.swift; sourceTree = "<group>"; };
@@ -460,6 +463,7 @@
 		CED2A3DA45257D63F010D958 /* ProView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProView.swift; sourceTree = "<group>"; };
 		CF80BE8764936B1BAF504935 /* et */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = et; path = et.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		CFA7696213E0D1B0D6375A12 /* ControllerLookPolishTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerLookPolishTests.swift; sourceTree = "<group>"; };
+		CFE15BB1539EEC936F1B95C5 /* PlayReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayReview.swift; sourceTree = "<group>"; };
 		D0BA1546F5987F38F31E0790 /* LCDScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LCDScreen.swift; sourceTree = "<group>"; };
 		D214BFB742E2D792CA5E42AD /* RemoteModeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteModeUITests.swift; sourceTree = "<group>"; };
 		D31EA76272EDA34CAB82CF4B /* ro */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ro; path = ro.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -612,6 +616,7 @@
 				45EC6FC3395F04092865EA44 /* PerformanceMetrics.swift */,
 				3904C6D441E87477E7C977B1 /* PinnedConnection.swift */,
 				25CC815690632CEFFB89A43C /* PixelBurst.swift */,
+				CFE15BB1539EEC936F1B95C5 /* PlayReview.swift */,
 				FD2EE31070398F58C561DFD0 /* Practice.swift */,
 				0ACB4394F22FE467D06D45C7 /* PressFeedback.swift */,
 				CED2A3DA45257D63F010D958 /* ProView.swift */,
@@ -708,6 +713,7 @@
 				F61FCFF0C61BF4B35C58F6E2 /* PartsTests.swift */,
 				A6B27900E380F230FC19C3D2 /* PerformanceMetricsTests.swift */,
 				04C8182BCA075936A2A5A327 /* PinFixtures.swift */,
+				BF0338834749EF8C6937875E /* PlayReviewTests.swift */,
 				AE686B61702121DE50FEF667 /* ReadoutTests.swift */,
 				F2AC843354D56F20312ED21E /* RelayDirectoryTests.swift */,
 				94E7D44C8D7133D4AFA31E80 /* remote-centre-macos.swift.fixture */,
@@ -1134,6 +1140,7 @@
 				FADF2FF1451475D7E398EB58 /* PerformanceMetrics.swift in Sources */,
 				1E8D43BBDDAD80CAB870778F /* PinnedConnection.swift in Sources */,
 				96E1EBA2302CF25490B1CDB7 /* PixelBurst.swift in Sources */,
+				882404389A8E6DF3850B3031 /* PlayReview.swift in Sources */,
 				A0C1BBB21AF9DAF95A9678AC /* Practice.swift in Sources */,
 				43C946F5687503303AF593B2 /* PressFeedback.swift in Sources */,
 				AC91C074455A83B4FA593E39 /* ProView.swift in Sources */,
@@ -1207,6 +1214,7 @@
 				9A6E4512963B0565C03F0F59 /* PartsTests.swift in Sources */,
 				A8940599CE11F7099D4488C7 /* PerformanceMetricsTests.swift in Sources */,
 				9439BE140346159E41A1E87C /* PinFixtures.swift in Sources */,
+				9D429ADE0019DA645DA03DB1 /* PlayReviewTests.swift in Sources */,
 				5787212837F695DD488A8F25 /* ReadoutTests.swift in Sources */,
 				CB540A8AB93912BD0EC0B4E4 /* RelayDirectoryTests.swift in Sources */,
 				053B6A769155E5ED94A7577B /* RemoteCentredTests.swift in Sources */,

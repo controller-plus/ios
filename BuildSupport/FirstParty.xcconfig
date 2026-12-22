@@ -4,3 +4,4 @@
 CONTROLLER_PLUS_USAGE_REPORTING = first-party
 // "/$()/" keeps the two slashes from starting an xcconfig comment.
 CONTROLLER_PLUS_ANALYTICS_URL = https:/$()/controller.plus/api/events
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) CONTROLLER_PLUS_STORE

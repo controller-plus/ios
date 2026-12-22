@@ -41,6 +41,7 @@ final class GameSurfaceView: UIView {
   private(set) var raw: [String: Any] = [:]
   private var lcdText: String { layout?.parts.contains { $0.node.type == "keyboard" && $0.node.inputEvent != nil } == true ? text.displayValue : text.value }
   private var touchAt: Double?
+  var onGameAction: (() -> Void)?
   private var revealed = Set<String>()
   private var elementsByID: [String: Element] = [:]
   private let trackpad = SurfaceTrackpad()
@@ -509,6 +510,8 @@ final class GameSurfaceView: UIView {
     else if target.kind == .pad { trackpad.scale = fit.scale; trackpad.begin(id,node:target.node,point:p) }
     else if target.kind != .reveal { PressFeedback.press(target.kind == .board ? .small : .button) }
     if let index = target.key?.button, !pointers.values.contains(where:{ $0.key?.button == index }) { buttonInput(index,true) }
+    // Count one accepted press or stroke, never movement samples, text or repeats.
+    if target.kind == .key || target.kind == .draw { onGameAction?() }
     pointers[id] = target
     if target.kind == .board, target.board?.alt.isEmpty == false {
       holdTimers[id] = Timer.scheduledTimer(withTimeInterval:0.45,repeats:false) { [weak self] _ in
