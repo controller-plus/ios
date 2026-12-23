@@ -35,7 +35,7 @@ final class SurfaceKeyboard {
     layouts = catalog?.version == 1 ? catalog!.layouts : []
     byID = Dictionary(uniqueKeysWithValues: layouts.map { ($0.id.lowercased(), $0) })
     for l in layouts {
-      if ["Deva", "Beng", "Taml", "Telu", "Gujr", "Guru", "Knda", "Mlym"].contains(l.script) {
+      if ["Deva", "Beng", "Orya", "Taml", "Telu", "Gujr", "Guru", "Knda", "Mlym"].contains(l.script) {
         var info = indic[l.script] ?? Indic()
         for k in l.pages["letters/letters"]?.lower.flatMap({ $0 }).compactMap({ $0 }) ?? [] where !Self.isMark(k.t) { info.consonants.insert(k.t) }
         for k in l.pages["letters/symbols"]?.lower.flatMap({ $0 }).compactMap({ $0 }) ?? [] {
@@ -59,6 +59,13 @@ final class SurfaceKeyboard {
       }
     }
   }
+  func preferredLayout(_ preferred: [String]) -> String {
+    for tag in preferred {
+      let id = layoutFor(tag)
+      if id != "en" || tag.lowercased().prefix(while: { $0 != "-" && $0 != "_" }) == "en" { return id }
+    }
+    return "en"
+  }
   func layoutFor(_ language: String?) -> String {
     let tag = (language ?? "").trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: "-").lowercased()
     if let exact = byID[tag] { return exact.id }
@@ -66,7 +73,9 @@ final class SurfaceKeyboard {
     guard var base = parts.first, base.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil,
       parts.dropFirst().allSatisfy({ $0.range(of: "^[a-z0-9]{1,8}$", options: .regularExpression) != nil }) else { return "en" }
     let core = parts.dropFirst().prefix { $0.count != 1 }, script = core.first { $0.range(of: "^[a-z]{4}$", options: .regularExpression) != nil }
-    base = ["nb":"no", "nn":"no", "fil":"tl", "iw":"he", "in":"id", "sh":"sr"][base] ?? base
+    base = ["nb":"no", "nn":"no", "fil":"tl", "iw":"he", "in":"id", "sh":"sr", "yue":"zh", "mo":"ro"][base] ?? base
+    if let region = core.first(where: { $0.count == 2 }), let regional = byID[base + "-" + region],
+       script == nil || regional.script.lowercased() == script { return regional.id }
     if let s = script {
       if let exact = byID[base + "-" + s] { return exact.id }
       if base == "sr" { return s == "cyrl" ? "sr" : "en" }

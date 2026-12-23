@@ -1808,6 +1808,7 @@ import UIKit
     let picker = LanguagePicker(style: .insetGrouped)
     picker.changed = { [weak self] in
       guard let self else { return }
+      gameSurface?.playerLanguage = SurfaceKeyboard.shared.preferredLayout(L10n.keyboardLanguages)
       pad.refreshLayout()
       if let menu = settingsMenu {
         let here = menu.title == "Menu" && menu.rows.indices.contains(menu.cursor) ? menu.rows[menu.cursor].title : "Language"

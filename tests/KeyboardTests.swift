@@ -2,6 +2,15 @@ import XCTest
 @testable import ControllerPlus
 
 final class KeyboardTests: XCTestCase {
+  func testFirstSupportedKeyboardAndRegionalOverrides() {
+    let keyboard = SurfaceKeyboard.shared
+    XCTAssertEqual(keyboard.preferredLayout(["xx","de-CH-u-ca-iso8601","en"]), "de-CH")
+    XCTAssertEqual(keyboard.preferredLayout(["fr-Arab-CA","fr-Latn-CA"]), "fr-CA")
+    XCTAssertEqual(keyboard.preferredLayout(["en-GB","tr"]), "en")
+    XCTAssertEqual(keyboard.preferredLayout(["yue-HK"]), "zh")
+    XCTAssertEqual(keyboard.layoutFor("de-x-CH"),"de")
+    XCTAssertEqual(keyboard.layoutFor("mo-MD"),"ro")
+  }
   func testReplacementRunsEveryOldStepEvenWhenEachThrows() {
     enum Fault: Error { case oldScreen }
     for failure in 0..<4 {
@@ -114,8 +123,16 @@ final class KeyboardTests: XCTestCase {
   let keyboard = SurfaceKeyboard.shared
   func cp(_ points: UInt32...) -> String { points.compactMap(UnicodeScalar.init).map(String.init).joined() }
   func type(_ value: String, max: Int = 48) -> KeyboardState { value.unicodeScalars.reduce(KeyboardState()) { keyboard.apply($0,BoardKey(kind:"char",text:String($1)),maxLength:max) } }
+  func testDesktopVariantsAndIndicInput() {
+    for id in ["tr-x-f","en-dvorak","en-colemak","fr-CA","af","ca","ne","or"] {
+      XCTAssertEqual(keyboard.layoutFor(id),id)
+    }
+    for sequence in ["କା", "କ୍ଷ", "କି", "ने", "कि"] { XCTAssertEqual(type(sequence).value,sequence) }
+    XCTAssertEqual(keyboard.layoutFor("or-IN"),"or")
+    XCTAssertEqual(keyboard.layoutFor("ne-NP"),"ne")
+  }
   func testExportedLayoutsAndEveryBoardPage() {
-    let expected = "en tr de fr es pt it nl sv no da fi pl cs sk hu ro hr sl sr-Latn lt lv et is ga cy mt vi id ms tl sw ha yo az uz-Latn ru uk be bg sr mk kk ky mn el he ar fa ur hy ka hi bn ta te mr gu pa kn ml th ko ja zh".split(separator:" ").map(String.init)
+    let expected = "en tr de fr es pt it nl sv no da fi pl cs sk hu ro hr sl sr-Latn lt lv et is ga cy mt vi id ms tl sw ha yo az uz-Latn en-dvorak en-colemak en-workman en-qwertz en-azerty tr-x-f fr-CA de-CH cs-qwerty sk-qwerty af ca eu gl bs sq eo fo mi ku lb gd br ru uk be bg sr mk kk ky mn el he ar fa ur hy ka hi mr ne or bn ta te gu pa kn ml th ko ja zh".split(separator:" ").map(String.init)
     XCTAssertEqual(Set(keyboard.layouts.map(\.id)),Set(expected))
     XCTAssertEqual(keyboard.layouts.filter { $0.direction == "rtl" }.map(\.id).sorted(),["ar","fa","he","ur"])
     XCTAssertEqual(keyboard.layouts.filter { $0.needsCandidates == true }.map(\.id),["zh"])

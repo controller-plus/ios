@@ -46,7 +46,14 @@ final class GameSurfaceView: UIView {
   private var elementsByID: [String: Element] = [:]
   private let trackpad = SurfaceTrackpad()
   var theme = PadTheme.classic { didSet { if oldValue.id != theme.id { keyImages.removeAll(); shell.setNeedsDisplay(); redraw() } } }
-  var playerLanguage = Locale.preferredLanguages.first ?? "en"
+  var playerLanguage = SurfaceKeyboard.shared.preferredLayout(L10n.keyboardLanguages) {
+    didSet {
+      guard playerLanguage != oldValue, let desc, keyboardRequest(desc.root) != nil else { return }
+      resetBoard()
+      updateLayout()
+      redraw()
+    }
+  }
   /// Only the bundled older-desktop adapter uses its original 256-character text limit.
   var localTextLimit: Int?
   private(set) var desc: SurfaceDescription?, layout: SurfaceLayout?
@@ -153,10 +160,23 @@ final class GameSurfaceView: UIView {
     ] + Set(old.compactMap { $0.key?.button }).union(accessible).map { index in { self.buttonInput(index,false) } })
     rebuildAccessibility(); live.setNeedsDisplay()
   }
+  private func keyboardRequest(_ node: SurfaceNode) -> String? {
+    if node.type == "keyboard" { return node.language }
+    for child in node.children { if let tag = keyboardRequest(child) { return tag } }
+    return nil
+  }
+  private func resetBoard() {
+    cancelTouches()
+    text.commit()
+    text.shift = false
+    language = nil
+    page = "letters"
+  }
   @discardableResult func show(_ input: Any?) -> Bool {
     guard let next = SurfaceModel.normalize(input) else { return false }
     let fresh = desc?.id != next.id, wasTurn = desc?.turn?.you == true
     if !fresh {
+      if let previous = desc, keyboardRequest(previous.root) != keyboardRequest(next.root) { resetBoard() }
       var buttons: [String: Int] = [:], pads: [String:SurfaceNode] = [:]
       func walk(_ node: SurfaceNode, _ path: [Int]) {
         if node.type == "trackpad", node.enabled { pads[path.map(String.init).joined(separator:".")] = node }

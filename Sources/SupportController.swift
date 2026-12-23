@@ -434,15 +434,15 @@ final class ReportKeyboard: UIView {
   var identifierPrefix = "report-key-" { didSet { rebuild() } }
   var shift = false { didSet { if shift != oldValue { rebuild() } } }
   private var page = "letters"
-  /// The layout shown: the phone's first language's, until the language key changes it.
-  var language = SurfaceKeyboard.shared.layoutFor(Locale.preferredLanguages.first) { didSet { if language != oldValue { rebuild() } } }
+  /// Use the first supported keyboard until the player switches with the globe.
+  var language = SurfaceKeyboard.shared.preferredLayout(L10n.keyboardLanguages) { didSet { if language != oldValue { rebuild() } } }
   private var keys: [(BoardKey,KeyButton)] = []
   private var node: SurfaceNode { var n = SurfaceNode(type:"keyboard"); n.charset = "text"; return n }
   override init(frame: CGRect) { super.init(frame:frame); rebuild() }
   required init?(coder: NSCoder) { fatalError() }
   private func rebuild() {
     keys.forEach { $0.1.removeFromSuperview() }; keys.removeAll()
-    let rows = SurfaceKeyboard.shared.rows(node,language:language,player:Locale.preferredLanguages.first ?? "en",page:page,shift:shift).rows
+    let rows = SurfaceKeyboard.shared.rows(node,language:language,player:SurfaceKeyboard.shared.preferredLayout(L10n.keyboardLanguages),page:page,shift:shift).rows
     for k in rows.flatMap({ $0 }) where k.kind != "gap" {
       let title = ["space":tr("SPACE"),"enter":tr("RETURN"),"page":page == "letters" ? "?123" : "ABC","language":language.uppercased(),"delete":"⌫","shift":"⇧"][k.kind] ?? k.text
       let b = KeyButton(title,style:k.kind == "enter" ? .magenta : .dark) { [weak self] in self?.press(k) }
@@ -475,13 +475,13 @@ final class ReportKeyboard: UIView {
     KeySounds.shared.play(.small)
     if key.kind == "page" { page = page == "letters" ? "symbols" : "letters"; rebuild() }
     else if key.kind == "language" {
-      let languages = SurfaceKeyboard.shared.languages(node,player:Locale.preferredLanguages.first ?? "en")
+      let languages = SurfaceKeyboard.shared.languages(node,player:SurfaceKeyboard.shared.preferredLayout(L10n.keyboardLanguages))
       language = languages[((languages.firstIndex(of:language) ?? 0)+1)%languages.count]
     } else { onKey?(key) }
   }
   override func layoutSubviews() {
     super.layoutSubviews()
-    let places = SurfaceKeyboard.shared.keys(node,rect:bounds,language:language,player:Locale.preferredLanguages.first ?? "en",page:page,shift:shift).filter { $0.key.kind != "gap" }
+    let places = SurfaceKeyboard.shared.keys(node,rect:bounds,language:language,player:SurfaceKeyboard.shared.preferredLayout(L10n.keyboardLanguages),page:page,shift:shift).filter { $0.key.kind != "gap" }
     for ((_,view),place) in zip(keys,places) { view.frame = place.rect }
   }
 }

@@ -111,6 +111,10 @@ enum L10n {
     guard let saved = UserDefaults.standard.string(forKey: preference), tags.contains(saved) else { return nil }
     return saved
   }
+  static var keyboardLanguages: [String] {
+    if let choice { return [choice] }
+    return Locale.preferredLanguages
+  }
   static func load(_ choice: String?, preferred: [String] = Locale.preferredLanguages, in bundle: Bundle = .main) -> Catalog {
     let candidates = choice.flatMap { tags.contains($0) ? [$0] : nil } ?? preferred
     let tag = resolve(preferred: candidates) { catalogURL($0, in: bundle) != nil }
