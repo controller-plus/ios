@@ -39,7 +39,7 @@ import UIKit
   private let launchArguments: [String]
   /// A test, capture or demo run (any "--" launch argument): nothing is recorded, saved or sent,
   /// so such a run can never leave events in the queue for a later real launch.
-  private let demoRun: Bool
+  var demoRun: Bool
   private let attributionToken: () throws -> String
   private let reportMilestone: (Int, String) async -> Void
   private let store: AnalyticsStore

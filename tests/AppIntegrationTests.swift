@@ -398,7 +398,9 @@ final class StoreKitPurchaseTests: XCTestCase {
     XCTAssertFalse(Purchases.shared.available)
     try await Purchases.shared.load()
     XCTAssertEqual(Purchases.shared.plans.count, 3)
-    // The fixture's synthetic prices prove the products came from the local file, not a store.
+    // The fixture's synthetic prices prove the products came from the local file, not a store. On a
+    // new simulator Apple's sandbox answers the first test process with the real prices: this fails
+    // there once, and passes in the process Xcode starts next.
     XCTAssertEqual(Purchases.shared.products[Purchases.monthlyID]?.price, Decimal(string: "2.49"))
     XCTAssertEqual(Purchases.shared.products[Purchases.annualID]?.price, Decimal(string: "19.49"))
     XCTAssertEqual(Purchases.shared.products[Purchases.lifetimeID]?.price, Decimal(string: "59.49"))

@@ -245,6 +245,10 @@ final class ControllerRound3Tests: XCTestCase {
     _ = route.parts([], paused: false)
     XCTAssertEqual(route.route(touch, paused: false)?.buttons, touch.buttons)
     XCTAssertEqual(route.parts(["left"], paused: false), ["left"])
+    // The throttle's copy on the right trigger is a lever, not a press: it goes out again at once.
+    touch = Controls(); touch.buttons[0] = 1; touch.buttons[7] = 0.6
+    XCTAssertNil(route.route(touch, paused: true, lever: 7)); route.pause()
+    XCTAssertEqual(route.route(touch, paused: false, lever: 7).map { [$0.buttons[0], $0.buttons[7]] }, [0, 0.6])
   }
 
   @MainActor func testPairingMovesKeysWithoutSendingOrReplayingActions() throws {

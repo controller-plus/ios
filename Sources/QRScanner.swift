@@ -16,6 +16,8 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
   /// person who would rather type it.
   private(set) lazy var codeKey = KeyButton(tr("ENTER CODE"), style: .dark) { [weak self] in self?.enterCode() }
   private var preview: AVCaptureVideoPreviewLayer?, scanned = false
+  /// The code in view that is not ours, already refused.
+  private var refused: String?
   private lazy var settingsKey = KeyButton(tr("OPEN SETTINGS"), style: .dark) {
     UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
   }
@@ -211,12 +213,14 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     let session = camera
     queue.async { session.startRunning() }
   }
+  /// The code to act on when several are in view: one of ours, wherever the camera lists it.
+  static func chosen(_ codes: [String]) -> String? { codes.first { (try? Pairing($0)) != nil } ?? codes.first }
   func metadataOutput(
     _ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject],
     from connection: AVCaptureConnection
   ) {
     guard !scanned, presentedViewController == nil,
-      let code = metadataObjects.compactMap({ ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }).first
+      let code = Self.chosen(metadataObjects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue })
     else { return }
     do {
       let pairing = try Pairing(code)
@@ -241,6 +245,9 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
         self?.dismiss(animated: true) { [weak self] in self?.onScan?(code) }
       }
     } catch {
+      // The camera reports what it sees many times a second: one warning for each code.
+      guard code != refused else { return }
+      refused = code
       screen.say("S2 · " + tr("Not a Controller+ code. Scan the code on your game or computer screen."), seconds: .infinity)
       onIssue?("S2")
       reportKey.isHidden = onReport == nil

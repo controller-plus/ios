@@ -391,8 +391,12 @@ final class GameSurfaceView: UIView {
   }
   enum TargetKind { case menu, quick, key, board, draw, reveal, pad, alternate, alternates }
   struct Target {
-    var kind: TargetKind, node: SurfaceNode, rect: CGRect, id: String, key: SurfaceKey? = nil, board: BoardKey? = nil
+    var kind: TargetKind, node: SurfaceNode, rect: CGRect, id: String, key: SurfaceKey? = nil, board: BoardKey? = nil, sheet = ""
     var isCap: Bool { kind == .key || kind == .board || kind == .quick }
+    /// The same letter key with another letter: Shift turns itself off after one, under a finger that is already on the next.
+    func renamed(_ now: Target) -> Bool {
+      board?.kind == "char" && now.board?.kind == "char" && kind == .board && now.kind == .board && sheet == now.sheet && rect == now.rect
+    }
   }
   private func keyHits(_ n: SurfaceNode, _ r: CGRect) -> [(key:SurfaceKey,rect:CGRect)] {
     let grid = SurfaceModel.keyGrid(n,r), hits = ControllerGeometry.touchRects(grid.map(\.rect),minimum:44/max(fit.scale,0.001),bounds:r,slop:8)
@@ -428,7 +432,7 @@ final class GameSurfaceView: UIView {
       } else if n.type == "canvas", r.insetBy(dx:-4,dy:-4).contains(p), n.enabled, (n.ink?.value ?? 1) > 0 { return Target(kind:.draw,node:n,rect:r,id:part.path) }
       else if n.type == "trackpad", n.enabled, r.insetBy(dx:-4,dy:-4).contains(p) { return Target(kind:.pad,node:n,rect:r,id:part.path) }
       else if n.type == "keyboard", n.enabled, r.insetBy(dx:-4,dy:-4).contains(p) {
-        for (key,rect) in boardHits(part) where key.kind != "gap" && rect.contains(p) { return Target(kind:.board,node:n,rect:rect,id:part.path + "/" + key.id,board:key) }
+        for (key,rect) in boardHits(part) where key.kind != "gap" && rect.contains(p) { return Target(kind:.board,node:n,rect:rect,id:part.path + "/" + key.id,board:key,sheet:"\(language ?? "")/\(page)") }
       }
     }
     return nil
@@ -583,7 +587,7 @@ final class GameSurfaceView: UIView {
     else if wasHeld { rebuildAccessibility(); redraw(); return }
     else if old.kind == .pad { if !cancelled { trackpad.move(id,point:p) }; trackpad.end(id,cancelled:cancelled) }
     else if old.kind == .draw { finishDrawing(old.node) }
-    else if !cancelled, target(p)?.id == old.id { activate(old) }
+    else if !cancelled, let now = target(p) { if now.id == old.id { activate(old) } else if old.renamed(now) { activate(now) } }
     rebuildAccessibility(); redraw()
   }
   func moveTouch(_ id: AnyHashable, at point: CGPoint) {

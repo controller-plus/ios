@@ -83,6 +83,38 @@ final class InputStreamTests: XCTestCase {
     XCTAssertEqual(sent.buttons[7],0.75)
   }
 
+  /// The lever stays where it was while the menu, Control Center or a dropped connection lets go
+  /// of everything, and the game gets its position again afterwards.
+  @MainActor func testTheThrottleReturnsAfterEveryPause() throws {
+    let saved = ControllerMode.saved, tilted = MotionSettings.tiltFlight, onTrigger = MotionSettings.triggerThrottle
+    ControllerMode.saved = .flight; MotionSettings.tiltFlight = false; MotionSettings.triggerThrottle = true
+    defer { ControllerMode.saved = saved; MotionSettings.tiltFlight = tilted; MotionSettings.triggerThrottle = onTrigger }
+    let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
+    c.view.frame = CGRect(x:0,y:0,width:844,height:390)
+    c.render(["kind":"gamepad"])
+    let plane = try XCTUnwrap(c.pad.mirror as? FlightView)
+    // Once on the right stick and once on the right trigger.
+    func throttle() -> Double {
+      XCTAssertEqual(-c.session.controls.axes[3],c.session.controls.buttons[7],accuracy:0.001,"the stick and the trigger agree")
+      return -c.session.controls.axes[3]
+    }
+    plane.restoreThrottle(0.7); XCTAssertEqual(throttle(),0.7,accuracy:0.001)
+    plane.onMenu?(); XCTAssertEqual(throttle(),0,accuracy:0.001, "the open menu lets go of everything")
+    c.pad.screen.goBack(); XCTAssertEqual(throttle(),0.7,accuracy:0.001, "closed again")
+    XCTAssertTrue(c.pad.mirror === plane)
+    NotificationCenter.default.post(name:UIApplication.willResignActiveNotification,object:nil)
+    XCTAssertEqual(throttle(),0,accuracy:0.001, "Control Center lets go of everything")
+    NotificationCenter.default.post(name:UIApplication.didBecomeActiveNotification,object:nil)
+    XCTAssertEqual(throttle(),0.7,accuracy:0.001, "back in front")
+    let id = UUID().uuidString; defer { ComputerStore.remove(id) }
+    ComputerStore.save(RememberedComputer(id: id, name: "Desk", os: "macOS", host: "127.0.0.1", port: 49639, path: "/ws", fingerprint: PinFixtures.leafPin, origin: "http://127.0.0.1:49639", lastUsed: Date()), secret: String(repeating: "s", count: 43))
+    try c.session.connect(to:try XCTUnwrap(ComputerStore.all().first { $0.id == id }),name:"Player")
+    c.session.ready = false; c.session.neutral()
+    XCTAssertEqual(throttle(),0,accuracy:0.001, "no connection")
+    c.session.ready = true; c.session.showIssue(nil)       // a welcome ends "Connecting"
+    XCTAssertEqual(throttle(),0.7,accuracy:0.001, "the connection is back")
+  }
+
   @MainActor func testAnalogSweepToDesktopPeer() throws {
     let (session, _, peer, _) = try fixture()
     for radius in [84.0, 122, 126] {

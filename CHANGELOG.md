@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.26.2 (2026-12-23)
+
+- The stick and buttons you hold stay held when a game changes their names.
+- The flight throttle is back where you left it after the menu, Control Center or a lost connection.
+- The Remote points straight ahead when you return from another app. Before, it could come back turned to one side until you pressed CENTER.
+- Tilt steering stays on after a game shows its own screen.
+- Fast typing keeps every letter, also right after Shift.
+- The scanner picks the Controller+ code when several codes are in view, and a wrong code buzzes once.
+- Forgetting the computer you are playing on takes you back to the home screen.
+- The menu keeps its big screen when the game starts waiting for players.
+- VoiceOver no longer adds the game's key names to the buttons of the open menu.
+- Arabic, Hebrew, Persian and Urdu: the menu reads from right to left, and the app's name keeps its plus at the end. The Pro page no longer cuts a line of Urdu in half.
+
 ## 1.26.1 (2026-12-23)
 
 - If the network breaks while the phone is reconnecting, it tries again and returns you to your seat.

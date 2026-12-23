@@ -57,6 +57,28 @@ final class RemoteV2Tests: XCTestCase {
     XCTAssertEqual(output.pointer,[0,0]); XCTAssertEqual(output.motion["gyro"],stream.display.history.samples.last?.gyro)
     XCTAssertEqual(stream.display.history.samples.count,401,"CENTER does not rewrite raw motion history")
   }
+  /// The sensors stop in the background and start again with a new heading zero: the first reading
+  /// is straight ahead, and the tilt the player centred stays. A gap alone moves nothing.
+  func testSensorsThatStartAgainKeepTheTiltAndTakeANewHeading() throws {
+    func turned(_ heading: Double, _ pitch: Double) -> [Double] {
+      let h = heading * .pi/360, p = pitch * .pi/360
+      return RemoteMotion.multiply([0,0,sin(h),cos(h)],[sin(p),0,0,cos(p)])
+    }
+    func read(_ m: inout RemoteMotion, _ t: Double, _ heading: Double, _ pitch: Double) throws -> [Double] {
+      try XCTUnwrap(m.sample(t:t,orientation:turned(heading,pitch),gyro:[0,0,0],accel:[0,0,0])).pointer
+    }
+    var m = RemoteMotion()
+    XCTAssertEqual(try read(&m,0,30,10),[0,0])
+    XCTAssertEqual(try read(&m,1000,30,19)[1],-0.5,accuracy:1e-6, "nine degrees up")
+    XCTAssertEqual(try read(&m,5000,30,10)[0],0,accuracy:1e-6, "a gap keeps the centre")
+    m.restart()
+    let back = try read(&m,9000,-140,19)
+    XCTAssertEqual(back[0],0,accuracy:1e-6, "wherever the phone points now is straight ahead")
+    XCTAssertEqual(back[1],-0.5,accuracy:1e-6, "still nine degrees above the tilt the player centred")
+    // CENTER before the first reading: that reading is the centre, in both directions.
+    m.restart(); _ = m.center(9500)
+    XCTAssertEqual(try read(&m,9600,77,40),[0,0])
+  }
   func testGraphsKeepEveryAxisAndSensorPeakWithinBoundedHistory() throws {
     let stream = RemoteMotionStream()
     for i in 0...1200 {
@@ -177,7 +199,7 @@ final class RemoteV2Tests: XCTestCase {
     let key = descendants(remote).compactMap { $0 as? KeyButton }.first { $0.accessibilityIdentifier == "remote-center" }
     let hold = key?.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first
     XCTAssertEqual(hold?.minimumPressDuration,0.5); XCTAssertEqual(hold?.cancelsTouchesInView,true)
-    XCTAssertEqual(key?.hapticsOnPress,false,"CENTER ticks once on its action, including a hold")
+    XCTAssertEqual(key?.hapticsOnPress,true,"CENTER ticks once, on the press; its action adds no second tick")
   }
   @MainActor func testPhoneAndLabelsFitFullRotationsWithoutMirroringTheObject() {
     for size in [CGSize(width:212,height:124),CGSize(width:264,height:164),CGSize(width:370,height:290)] {

@@ -138,6 +138,41 @@ final class PartsTests: XCTestCase {
     XCTAssertEqual(seen.count, 2 * (2 * PartsChoice.partIDs.count + PartsChoice.shoulderIDs.count), "every part on each side and every shoulder row, in both bodies")
     print("PARTS_PRESS \(layouts) layouts, \(spots) press points; \(pads) pads, \(presses) part controls pressed and released")
   }
+  /// A game may rename or recolour its buttons in the middle of play: what the player holds stays
+  /// held. Other controls are another pad, and everything is let go.
+  @MainActor func testNewNamesLeaveHeldControlsAlone() throws {
+    let p = ControllerPad(frame: CGRect(x: 0, y: 0, width: 844, height: 390)); p.animation = false
+    var states = [Controls](), held = [[String]]()
+    p.onInput = { states.append($0) }; p.onParts = { held.append($0) }
+    func compact(_ a: String, move: String = "stick") -> CompactPad { CompactPad(move: move, labels: ["face.south": a, "face.east": "Dash"]) }
+    p.compact = compact("Jump"); p.layoutIfNeeded()
+    let stick = try XCTUnwrap(p.layout.leftStick), jump = try XCTUnwrap(p.layout.facePositions[2])
+    let pushed = CGPoint(x: stick.x + p.layout.stickWell * 0.9, y: stick.y)
+    p.simulateTouches([pushed, jump])
+    XCTAssertGreaterThan(try XCTUnwrap(states.last).axes[0], 0.7); XCTAssertEqual(states.last?.buttons[0], 1)
+    states = []
+    p.compact = compact("Open"); p.layoutIfNeeded()
+    let spoken = (p.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }.first { $0.accessibilityIdentifier == "face.south" }?.accessibilityLabel
+    XCTAssertEqual(spoken?.localizedCaseInsensitiveContains("open"), true, spoken ?? "no key")
+    p.simulateTouches([pushed, jump])
+    XCTAssertTrue(states.allSatisfy { $0.axes[0] > 0.7 && $0.buttons[0] == 1 }, "nothing was let go")
+    p.compact = compact("Open", move: "dpad"); p.layoutIfNeeded()
+    XCTAssertEqual(states.last.map { ($0.axes + $0.buttons).allSatisfy { $0 == 0 } }, true, "another pad lets everything go")
+    p.simulateTouches([]); p.compact = nil
+    // A button with no gamepad button of its own, renamed and recoloured while it is down.
+    func nines(_ name: String?, _ color: Int) -> ControllerPad.PartsRequest {
+      var c = PartsChoice(left: "buttons-9", right: "buttons-9", shoulders: "none")
+      if let name { c.names = ["part.left.5": name]; c.colors = ["part.left.5": color] }
+      return .init(choice: c)
+    }
+    p.parts = nines("AX", 1); p.layoutIfNeeded(); held = []
+    p.simulateTouches([try XCTUnwrap(p.layout.partControl("part.left.5")).center])
+    XCTAssertEqual(held, [["part.left.5"]])
+    p.parts = nines("BOW", 2); p.layoutIfNeeded()
+    XCTAssertEqual(held, [["part.left.5"]], "still held")
+    p.simulateTouches([]); XCTAssertEqual(held.last, [])
+  }
+
   @MainActor func testTwoExtrasTravelInControlOrderAndTheSecondDpadSteersTheRightStick() {
     let p = Self.pad(PartsChoice(left: "buttons-9", right: "buttons-9", shoulders: "lr-triggers"))
     var held = [[String]](); p.onParts = { held.append($0) }

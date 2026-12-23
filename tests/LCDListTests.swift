@@ -93,6 +93,100 @@ extension LCDListTests {
 }
 
 extension LCDListTests {
+  /// In Arabic, Persian, Hebrew and Urdu a row reads from the right: its name there, its value at the left.
+  @MainActor func testRowsReadFromTheLanguagesSide() throws {
+    let language = L10n.choice; defer { L10n.choose(language) }
+    for (tag, fromTheRight) in [("en", false), ("ar", true), ("he", true), ("de", false)] {
+      XCTAssertTrue(L10n.choose(tag))
+      let screen = LCDScreen(frame: CGRect(x: 0, y: 0, width: 460, height: 290))
+      let swatches: () -> [UIColor] = { [.red, .green, .blue] }
+      var colours = LCDMenu.Row(title: "Color", value: { "7" }) { _ in }
+      colours.swatches = swatches
+      screen.menu = LCDMenu(title: "Menu", rows: [LCDMenu.Row(title: "Practice") { _ in }, LCDMenu.Row(title: "Sound", value: { "5" }) { _ in }, colours], footer: "")
+      _ = UIGraphicsImageRenderer(size: screen.bounds.size).image { screen.layer.render(in: $0.cgContext) }
+      for (number, value) in [(1, tr("OPEN")), (2, "5"), (3, "7")] {
+        let name = try XCTUnwrap(screen.paintedLines.first { $0.text.hasPrefix("\(number) ") }, "\(tag) \(number)").rect
+        let shown = try XCTUnwrap(screen.paintedLines.first { $0.text == value }, "\(tag) \(value)").rect
+        XCTAssertEqual(name.midX > shown.midX, fromTheRight, "\(tag) \(number)")
+        if fromTheRight { XCTAssertGreaterThan(name.maxX, 430, "\(tag): the name starts at the right edge"); XCTAssertLessThan(shown.minX, 20, tag) }
+      }
+    }
+    let line: [LCDPiece] = [.words("▲ MOVE   "), .key(.menu(.confirm)), .words("OK   "), .key(.menu(.back)), .words("BACK")]
+    XCTAssertEqual(LCDPiece.mirrored(line), [.words("BACK"), .key(.menu(.back)), .words("   "), .words("OK"), .key(.menu(.confirm)), .words("   "), .words("▲ MOVE")])
+  }
+  /// The game puts up a waiting screen while the player is in the menu: the menu stays, and the wheel comes when it closes.
+  @MainActor func testAWaitingGameLeavesAnOpenMenuAlone() throws {
+    let old = ControllerMode.saved; defer { ControllerMode.saved = old }
+    ControllerMode.saved = .wheel
+    let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
+    c.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+    c.render(["kind": "surface", "surface": ["v": 1, "id": "cards/hand", "root": ["type": "button", "id": "play", "label": "Play"]]])
+    c.pad.onMenu?()
+    XCTAssertNotNil(c.pad.screen.menu); XCTAssertNotNil(c.pad.window ?? c.pad.superview)
+    c.render(["kind": "waiting", "title": "Card game"])
+    XCTAssertNotNil(c.pad.screen.menu); XCTAssertNotNil(c.pad.superview, "the menu stays on the screen")
+    c.pad.screen.goBack()
+    XCTAssertNil(c.pad.screen.menu); XCTAssertNil(c.pad.superview, "the wheel takes the menu's place")
+  }
+  /// Practice belongs to the shape it was started for. The Remote has none, so choosing it ends the game.
+  @MainActor func testChoosingTheRemoteEndsPractice() throws {
+    let old = ControllerMode.saved; defer { ControllerMode.saved = old }
+    ControllerMode.saved = .gamepad
+    let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
+    c.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+    func open() throws -> LCDMenu { c.pad.onMenu?(); return try XCTUnwrap(c.pad.screen.menu) }
+    let practice = try XCTUnwrap(open().rows.first { $0.title == "Practice" })
+    practice.action(1)
+    XCTAssertNotNil(c.pad.screen.practice)
+    XCTAssertTrue(try open().rows.contains { $0.title == "End practice" })
+    ControllerMode.saved = .remote; c.pad.screen.goBack()
+    ControllerMode.saved = .gamepad
+    XCTAssertFalse(try open().rows.contains { $0.title == "End practice" }, "the practice game is over")
+    c.pad.screen.goBack()
+    XCTAssertNil(c.pad.screen.practice)
+  }
+  /// Forgetting the computer the phone is on goes home. Forgetting another one leaves the game alone.
+  @MainActor func testForgettingTheConnectedComputerGoesHome() throws {
+    let old = ControllerMode.saved; ControllerMode.saved = .gamepad
+    let ids = [UUID().uuidString, UUID().uuidString]
+    defer { ControllerMode.saved = old; ids.forEach(ComputerStore.remove) }
+    for (n, id) in ids.enumerated() {
+      ComputerStore.save(RememberedComputer(id: id, name: "Desk \(n)", os: "macOS", host: "127.0.0.1", port: 49639, path: "/ws", fingerprint: PinFixtures.leafPin, origin: "http://127.0.0.1:49639", lastUsed: Date()), secret: String(repeating: "s", count: 43))
+    }
+    let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
+    c.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let here = try XCTUnwrap(ComputerStore.all().first { $0.id == ids[0] })
+    try c.session.connect(to: here, name: "Player")
+    c.render(["kind": "gamepad"])
+    func forget(_ name: String) throws {
+      c.pad.onMenu?()
+      try XCTUnwrap(c.pad.screen.menu?.rows.first { $0.title == "My computers" }).action(1)
+      try XCTUnwrap(c.pad.screen.menu?.rows.first { $0.title == name }).action(1)
+      try XCTUnwrap(c.pad.screen.menu?.rows.first { $0.title == "Forget" }).action(1)
+    }
+    try forget("Desk 1")
+    XCTAssertFalse(c.session.closed); XCTAssertFalse(c.pad.attract, "still on the computer")
+    XCTAssertEqual(c.pad.screen.menu?.title, "My computers")
+    c.pad.screen.goBack(); c.pad.screen.goBack()
+    try forget("Desk 0")
+    XCTAssertTrue(c.session.closed)
+    XCTAssertNotNil(c.pad.screen.menu, "with the list of computers still open")
+    while c.pad.screen.menu != nil { c.pad.screen.goBack() }
+    XCTAssertTrue(c.pad.attract, "the home screen")
+    c.pad.onMenu?()
+    XCTAssertFalse(try XCTUnwrap(c.pad.screen.menu).rows.contains { $0.title.hasPrefix("Disconnect") })
+  }
+  /// Two codes in the camera's view: ours is the one that counts.
+  @MainActor func testTheScannerPicksOurCodeOutOfSeveral() {
+    let ours = "https://game.example/play#v=1&room=ABCD12&token=" + String(repeating: "a", count: 43)
+    XCTAssertNotNil(try? Pairing(ours))
+    XCTAssertEqual(QRScanner.chosen(["https://example.com/menu", ours]), ours)
+    XCTAssertEqual(QRScanner.chosen(["https://example.com/menu"]), "https://example.com/menu")
+    XCTAssertNil(QRScanner.chosen([]))
+  }
+}
+
+extension LCDListTests {
   @MainActor func testInitialOrientationRespectsTheSavedControllerAndTabletSetting() {
     let previous = ControllerMode.own, game = ControllerMode.game, follows = Orientation.followsDevice
     defer { ControllerMode.own = previous; ControllerMode.game = game; Orientation.followsDevice = follows }

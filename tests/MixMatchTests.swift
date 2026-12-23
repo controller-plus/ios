@@ -183,6 +183,8 @@ final class MixMatchTests: XCTestCase {
   }
   @MainActor func testFirstPartyEventsContainPartsAndMixSource() async throws {
     let analytics=Analytics.shared,wasEnabled=analytics.enabled,endpoint=Analytics.endpoint
+    // The tests' scheme starts the app as a capture, which records nothing.
+    let demo=analytics.demoRun;analytics.demoRun=false;defer {analytics.demoRun=demo}
     Analytics.endpoint=nil;analytics.enabled=true
     let d=UserDefaults.standard,keys=["controller-look","controller-looks","controller-skin"],old=Dictionary(uniqueKeysWithValues:keys.map{($0,d.object(forKey:$0))})
     let oldWindow=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap(\.windows).first{$0.isKeyWindow}

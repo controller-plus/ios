@@ -147,6 +147,26 @@ final class LocalizationTests: XCTestCase {
     XCTAssertEqual(ar.text("Back"), "Back")
   }
 
+  /// Laid out right to left, the app's name keeps its plus after the last letter: never +Controller.
+  func testTheAppsNameKeepsItsPlusInRightToLeftText() throws {
+    let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+    let style = NSMutableParagraphStyle(); style.baseWritingDirection = .rightToLeft
+    for tag in ["ar", "fa", "he", "ur"] {
+      let words = L10n.Catalog(tag: tag, table: try XCTUnwrap(L10n.Catalog.table(Data(contentsOf: resources.appendingPathComponent("Localization/cp-\(tag).json")))))
+      var seen = 0
+      for value in words.values where value.range(of: "Controller+") != nil && value.utf16.count < 90 {
+        for line in value.components(separatedBy: "\n") {
+          let text = line as NSString, name = text.range(of: "Controller+"); if name.location == NSNotFound { continue }
+          let laid = CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [.font: TestFont.systemFont(ofSize: 20), .paragraphStyle: style]))
+          let r = CTLineGetOffsetForStringIndex(laid, NSMaxRange(name) - 2, nil), plus = CTLineGetOffsetForStringIndex(laid, NSMaxRange(name) - 1, nil)
+          XCTAssertGreaterThan(plus, r, "\(tag): \(line)"); seen += 1
+        }
+      }
+      XCTAssertGreaterThan(seen, 20, tag)
+    }
+    XCTAssertEqual(L10n.Catalog(tag: "de", table: ["Quit Controller+": "Controller+ beenden"]).text("Quit Controller+"), "Controller+ beenden")
+  }
+
   /// On an Arabic, Hebrew, Persian or Urdu phone the LCD lays the app's own words out right to left, and a game's
   /// own lines in their own direction: the car game's "83 KM/H G3 TILT ON" read "KM/H G3 TILT ON 83" and its
   /// "NITRO [####]" read "[####] NITRO".

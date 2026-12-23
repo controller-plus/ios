@@ -88,6 +88,8 @@ struct CompactPad: Equatable {
   var move = "stick"
   var labels: [String: String] = [:]
   var start = false
+  /// The pad without its names.
+  var controls: CompactPad { CompactPad(move: move, labels: labels.mapValues { _ in "" }, start: start) }
   static func of(_ view: [String: Any]) -> CompactPad? {
     guard view["layout"] as? String == "compact", let buttons = view["buttons"] as? [[String: Any]],
       (1...4).contains(buttons.count) else { return nil }

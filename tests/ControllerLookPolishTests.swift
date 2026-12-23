@@ -193,6 +193,23 @@ final class ControllerLookPolishTests: XCTestCase {
       }
     } }
   }
+  /// On a wide phone the leading column ends between two lines of the benefits, never through one,
+  /// whatever the height of a language's letters.
+  @MainActor func testTheProPageNeverCutsALineInHalf() throws {
+    let language = L10n.choice; defer { L10n.choose(language) }
+    for tag in ["en","ur","ar","hi","th","ja","de"] {
+      XCTAssertTrue(L10n.choose(tag))
+      for size in [CGSize(width:667,height:375),CGSize(width:844,height:390),CGSize(width:874,height:402),CGSize(width:956,height:440)] {
+        let page = ProView(frame:CGRect(origin:.zero,size:size)); page.layoutIfNeeded()
+        page.arrange(safe:UIEdgeInsets(top:0,left:59,bottom:21,right:59))
+        let text = try XCTUnwrap(descendants(page).first { $0.accessibilityIdentifier == "pro-benefits" } as? UILabel)
+        let scroll = try XCTUnwrap(text.superview as? UIScrollView), room = scroll.bounds.height-text.frame.minY
+        guard room > 0, text.frame.height > room else { continue }
+        let open = CGRect(x:0,y:0,width:text.bounds.width,height:.greatestFiniteMagnitude)
+        XCTAssertTrue((1...40).contains { abs(text.textRect(forBounds:open,limitedToNumberOfLines:$0).height-room) < 1 },"\(tag) \(size): \(room) points show")
+      }
+    }
+  }
   /// One tap anywhere on a row chooses that plan; it alone reads as selected, and Get Pro waits
   /// for the store's price instead of buying blind. With no store in this host the page says it
   /// is loading prices.

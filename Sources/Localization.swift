@@ -153,6 +153,13 @@ enum L10n {
   /// For case changes of translated words (Turkish İ, German ß): the app's language, not the phone's region.
   static var locale: Locale { current.locale }
 
+  /// Right-to-left text moves a sign that ends a Latin word to the word's other side, so the app's
+  /// name would read +Controller. A left-to-right mark after it keeps the plus in its place. The
+  /// Android app keeps the same rule.
+  static func latinInOrder(_ value: String) -> String {
+    value.replacingOccurrences(of: "(controller\\+)", with: "$1\u{200E}", options: [.regularExpression, .caseInsensitive])
+  }
+
   /// One language's words. English is the empty table: every message falls back to its key.
   final class Catalog {
     let tag: String
@@ -170,8 +177,9 @@ enum L10n {
     private let nameRuleLetters: Set<Character>?
     init(tag: String, table: [String: String]) {
       self.tag = tag
-      self.table = table
       isRightToLeft = L10n.rightToLeft.contains(Parts(tag).language)
+      let table = isRightToLeft ? table.mapValues(L10n.latinInOrder) : table
+      self.table = table
       nameRuleLetters = L10n.nameLetters[Parts(tag).language]
       locale = Locale(identifier: tag)
       var folded: [String: String] = [:]

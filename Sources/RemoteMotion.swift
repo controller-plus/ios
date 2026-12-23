@@ -79,7 +79,7 @@ struct RemoteMotion {
   var autoCentre = false
   private var centreState = RemoteCentreState()
   private(set) var hand: String
-  private var raw: [Double]?, anchor: [Double]?, lastT: Double?
+  private var raw: [Double]?, anchor: [Double]?, lastT: Double?, newHeading = false
   private var pointer = [0.0, 0.0], blockUntil = -Double.infinity
   private var calmSince: Double?, armed = true
   private var swing: Gesture?, flick: Gesture?
@@ -87,6 +87,9 @@ struct RemoteMotion {
   mutating func setHand(_ hand: String) { self.hand = hand; cancel() }
   mutating func cancel() { swing = nil; flick = nil }
   mutating func pauseDetection() { cancel(); armed = false; calmSince = nil }
+  /// The sensors start again, and their heading with a new, arbitrary zero: the next sample is
+  /// straight ahead. Gravity holds the tilt, so its centre stays.
+  mutating func restart() { pauseDetection(); raw = nil; newHeading = anchor != nil }
   mutating func center(_ t: Double) -> Event {
     centreState = RemoteCentreState()
     anchor = raw.map { Self.angles($0) }
@@ -125,7 +128,8 @@ struct RemoteMotion {
     let dt = lastT.map { t - $0 } ?? 0, gap = dt > 250
     raw = Self.unit(orientation)
     let angles = Self.angles(raw!)
-    if anchor == nil { anchor = angles }
+    if anchor == nil { anchor = angles } else if newHeading { anchor![0] = angles[0]; centreState = RemoteCentreState() }
+    newHeading = false
     var q = Self.unit(Self.multiply(Self.z(anchor![0]), raw!))
     let correction = RemoteCentre.ease(&centreState,pose:["orientation":q,"gyro":gyro,"accel":accel],t:t,enabled:autoCentre)
     if correction != 0 { let yaw=anchor![0]+correction * .pi/180;anchor![0]=atan2(sin(yaw),cos(yaw));q=Self.unit(Self.multiply(Self.z(anchor![0]),raw!)) }
@@ -206,6 +210,7 @@ final class RemoteMotionStream: @unchecked Sendable {
     return event
   }
   func pause() { lock.lock(); defer { lock.unlock() }; detector.pauseDetection(); output = nil; history = RemoteMotionHistory() }
+  func restart() { lock.lock(); defer { lock.unlock() }; detector.restart(); output = nil; history = RemoteMotionHistory() }
   func setPaused(_ value: Bool) {
     lock.lock(); defer { lock.unlock() }
     paused = value

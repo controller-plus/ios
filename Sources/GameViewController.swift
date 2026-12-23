@@ -588,7 +588,8 @@ import UIKit
       removeSurface()
       content.subviews.forEach { if $0 !== pad { $0.removeFromSuperview() } }
       if pad.superview !== content { content.addSubview(pad) }
-    } else if surface?.mode != want {
+    } else if surface?.mode != want, settingsMenu == nil || !pad.console {
+      // An open menu keeps its console; the chosen controller comes back when it closes.
       installSurface(want)
     }
     bay.attach(lcd)
@@ -608,7 +609,10 @@ import UIKit
     gameSurface?.removeFromSuperview()
     surfaceStatus.removeFromSuperview()
     originStrip.removeFromSuperview()
+    let steers = tilt && gameSurface != nil && surface == nil
     gameSurface = nil
+    // Tilt steering rested while the game's own screen was up.
+    if steers { tilt = false; toggleMotion() }
     refreshLookTilt()
   }
   /// Every game-drawn screen shows its real origin and a local DISCONNECT, except one from a
@@ -623,7 +627,7 @@ import UIKit
       removeSurface()
       releaseLookMotion()
       motion.stopDeviceMotionUpdates()
-      tilt = false
+      tiltValue = nil
       view.endEditing(true)
       if bay.active { bay.hide() }
       pad.attract = false
@@ -805,6 +809,8 @@ import UIKit
     case .wheel: game = WheelPractice()
     case .flight: game = FlightPractice()
     case .remote:
+      // The Remote has no practice game: one that was running for another shape ends here.
+      if practice != nil { stopPractice() }
       lcd.say(tr("Point at your screen, tap CENTER, then try {0} and {1}.", FaceShape.shownName(remoteKeyNames.a), FaceShape.shownName(remoteKeyNames.b)), seconds: 4)
       return
     case .gamepad:
@@ -936,11 +942,16 @@ import UIKit
     let menu = LCDMenu(title: computer.name, rows: [
       LCDMenu.Row(title: "PLAY", tone: .primary) { [weak self] _ in self?.closeSettings(); self?.connect(computer) },
       LCDMenu.Row(title: "Forget", tone: .danger) { [weak self] _ in
-        self?.session.unpair(computer.id)
+        guard let self else { return }
+        // Forgetting the computer this phone is on ends that connection: back to the home screen,
+        // not a controller that reaches nothing.
+        let connected = !session.closed && session.computerID == computer.id
+        session.unpair(computer.id)
         ComputerStore.remove(computer.id)
-        self?.refreshBayComputers()
-        self?.lcd.say(tr("Forgot {0}", computer.name), names: [computer.name])
-        self?.showComputers()
+        if connected { leave() }
+        refreshBayComputers()
+        lcd.say(tr("Forgot {0}", computer.name), names: [computer.name])
+        showComputers()
       },
       LCDMenu.Row(title: "Back") { [weak self] _ in self?.showComputers() },
     ], footer: computer.os.uppercased()) { [weak self] in self?.showComputers() }
@@ -1025,6 +1036,7 @@ import UIKit
       surface.isHidden = false
       pad.removeFromSuperview()
       bay.attach(surface.screen)
+      resendThrottle()
     }
     // Reuse the practice game when the mode did not change.
     if let practice {
@@ -1033,6 +1045,11 @@ import UIKit
     if bay.active { bay.refresh() }
     if currentKind == "entry" { pad.attract = true }
     view.setNeedsLayout()
+  }
+  /// The throttle lever stays where the player left it while the menu, Control Center or a dropped
+  /// connection lets go of everything, so the game gets its position again afterwards.
+  private func resendThrottle() {
+    if settingsMenu == nil, let flight = surface as? FlightView { flight.restoreThrottle(flight.throttle) }
   }
   private func legacyComputers() {
     let panel = ComputersPanel()
@@ -1284,7 +1301,7 @@ import UIKit
   /// In menus the paddles (bumpers) move, A or START picks, B goes back; tilt, pedals and
   /// throttle never change a value. Otherwise input goes to the game.
   private func surfaceInput(_ c: Controls) {
-    let outbound = linkPresses.route(c, paused: padLinkPaused)
+    let outbound = linkPresses.route(c, paused: padLinkPaused, lever: surface?.mode == .flight ? 7 : nil)
     if consumeDisconnect(c) { return }
     guard !inputPaused, presentedViewController == nil else { return }
     if settingsMenu == nil, practice != nil { return practiceInput(c) }
@@ -2576,7 +2593,10 @@ import UIKit
     gameSurface?.connectionSuspended = suspended
     surfaceStatus.connectionSuspended = suspended
     if release { session.neutral() }
+    if linkWasPaused, !suspended { resendThrottle() }
+    linkWasPaused = suspended
   }
+  private var linkWasPaused = false
   /// Draw first, then report on the next display frame. A hidden controller cannot claim shown.
   private func scheduleViewResult() {
     receiptLink?.stop(); receiptLink = nil
@@ -2827,6 +2847,7 @@ import UIKit
     inputPaused = false
     defer { refreshLookTilt() }
     if surface?.mode == .remote { remoteMotion.setPaused(false) }
+    resendThrottle()
     gameSurface?.resume()
     cover.isHidden = true
     refreshLCDNotice()
@@ -2848,7 +2869,7 @@ import UIKit
   @objc private func foreground() {
     session.resumeConnection()
     Task { await Purchases.shared.restoreState() }
-    if tilt {
+    if tilt, gameSurface == nil {
       tilt = false
       toggleMotion()
     }
@@ -2945,7 +2966,7 @@ import UIKit
     remoteMotionBegan = ProcessInfo.processInfo.systemUptime
     remoteMotion.setHand((surface as? RemoteView)?.hand ?? RemoteSettings.hand)
     remoteMotion.setAutoCentre(latestView["kind"] as? String == "remote" && latestView["autoCentre"] as? Bool == true)
-    remoteMotion.pause()
+    remoteMotion.restart()
     session.controls.motion = nil
     guard RemoteSettings.motionEnabled else {
       remoteMotion.setPaused(true)

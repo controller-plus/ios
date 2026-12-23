@@ -235,8 +235,8 @@ final class ProView: UIView {
       // The controller takes what the benefit line leaves, so both show without scrolling.
       let leadHeight = ceil(lead.sizeThatFits(CGSize(width:left.width,height:.greatestFiniteMagnitude)).height)
       var y = placeHero(in:leftScroll,y:0,width:left.width,maxHeight:max(short ? 120 : 150,leftScroll.frame.height-leadHeight-14))
-      y = place(lead,in:leftScroll,y:y+12,width:left.width)
-      y = placeBenefits(in:leftScroll,y:y+14,width:left.width)
+      y = place(lead,in:leftScroll,y:y+12,width:left.width)+14
+      y = placeBenefits(in:leftScroll,y:y+wholeLines(below:y+Self.benefitsInset,width:left.width),width:left.width)
       leftScroll.contentSize = CGSize(width:left.width,height:y+8)
       placeLinks(in:self,frame:linksRight ? CGRect(x:right.minX,y:rightScroll.frame.maxY,width:right.width,height:links)
                                           : CGRect(x:left.minX,y:left.maxY-links,width:left.width,height:links))
@@ -327,10 +327,25 @@ final class ProView: UIView {
     if !terms.isHidden { y = place(terms,in:parent,y:y+10,width:width,x:x) } else { adopt(terms,in:parent); terms.frame = .zero }
     return y
   }
+  private static let benefitsInset: CGFloat = 14
   private func placeBenefits(in parent: UIView, y: CGFloat, width: CGFloat, x: CGFloat = 0) -> CGFloat {
     adopt(benefitsRule,in:parent)
     benefitsRule.frame = CGRect(x:x,y:y,width:width,height:1)
-    return place(benefits,in:parent,y:y+14,width:width,x:x)
+    return place(benefits,in:parent,y:y+Self.benefitsInset,width:width,x:x)
+  }
+  /// How far down the benefits move so the leading column ends between two of their lines, never
+  /// through one. Scrolling shows the rest. With no room for a line they move a little further:
+  /// Urdu letters rise above their own line.
+  private func wholeLines(below start: CGFloat, width: CGFloat) -> CGFloat {
+    let room = leftScroll.frame.height-start, open = CGRect(x:0,y:0,width:width,height:.greatestFiniteMagnitude)
+    guard room > 0, benefits.textRect(forBounds:open,limitedToNumberOfLines:0).height > room else { return 0 }
+    var whole: CGFloat = 0, lines = 1
+    while true {
+      let height = benefits.textRect(forBounds:open,limitedToNumberOfLines:lines).height
+      if height > room || height <= whole { break }
+      whole = height; lines += 1
+    }
+    return whole == 0 ? room+10 : room-whole
   }
   /// Restore (or Manage for a running subscription), Terms and Privacy as plain printed keys.
   private func placeLinks(in parent: UIView, frame: CGRect) {

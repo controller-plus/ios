@@ -138,6 +138,16 @@ enum LCDPiece: Equatable {
   static func text(_ pieces: [LCDPiece]) -> String {
     pieces.map { if case .words(let w) = $0 { return w } else if case .key(let k) = $0 { return k.token + " " } else { return "" } }.joined()
   }
+  /// The same line laid out for a right-to-left language: read from the right, each key still
+  /// before its word, the gaps kept as pieces of their own so no word's spaces change sides.
+  static func mirrored(_ pieces: [LCDPiece]) -> [LCDPiece] {
+    pieces.flatMap { piece -> [LCDPiece] in
+      guard case .words(let words) = piece else { return [piece] }
+      let core = words.trimmingCharacters(in: .whitespaces)
+      guard let range = core.isEmpty ? nil : words.range(of: core) else { return [piece] }
+      return [String(words[..<range.lowerBound]), core, String(words[range.upperBound...])].filter { !$0.isEmpty }.map(LCDPiece.words)
+    }.reversed()
+  }
 }
 
 /// What the LCD says when there is nothing to play yet: a few big words, and a steady arrow at
@@ -590,7 +600,8 @@ final class LCDScreen: UIView {
   }
   /// A centred line of words and key pictures, fitted the way `text` fits a line: smaller (down
   /// to 60 %), then narrower, never cut.
-  private func line(_ ctx: CGContext, _ pieces: [LCDPiece], _ rect: CGRect, size base: CGFloat, bold: Bool = true) {
+  private func line(_ ctx: CGContext, _ given: [LCDPiece], _ rect: CGRect, size base: CGFloat, bold: Bool = true) {
+    let pieces = L10n.isRightToLeft ? LCDPiece.mirrored(given) : given
     func advances(_ size: CGFloat) -> [CGFloat] {
       pieces.map {
         switch $0 {
@@ -618,12 +629,13 @@ final class LCDScreen: UIView {
         (words as NSString).draw(at: CGPoint(x: 0, y: rect.midY - measured.height / 2), withAttributes: attrs)
         ctx.restoreGState()
       case .key(let key):
-        let d = size * Self.keySpan * scale, w = (width - size * Self.keyGap) * scale
-        drawKey(ctx, key, center: CGPoint(x: x + w / 2, y: keyY), diameter: d)
+        // The gap is on the side of the key's word.
+        let d = size * Self.keySpan * scale, gap = size * Self.keyGap * scale, w = width * scale - gap
+        drawKey(ctx, key, center: CGPoint(x: x + (L10n.isRightToLeft ? gap : 0) + w / 2, y: keyY), diameter: d)
       }
       x += width * scale
     }
-    let words = LCDPiece.text(pieces).split(separator: " ").joined(separator: " ")
+    let words = LCDPiece.text(given).split(separator: " ").joined(separator: " ")
     paintedLines.append(InkLine(text: words, rect: CGRect(x: left, y: rect.midY - size * 0.65, width: total * scale, height: size * 1.3), box: rect, size: size, bold: bold))
   }
   /// Segmented bars, like a racing dash: signed gauges take a row each (with a centre notch),
@@ -838,9 +850,9 @@ final class LCDScreen: UIView {
     let size = min(l*0.52,(w-pad*2)/17), footer = h-l*2.1
     ctx.setFillColor(style.ink.cgColor)
     ctx.fill(CGRect(x:0,y:0,width:w,height:l))
-    let heading = "\(menu.shownTitle.shownUppercased(naming: menu.names)) \(menu.cursor+1)/\(menu.rows.count)"
+    let heading = "\(menu.shownTitle.shownUppercased(naming: menu.names)) \(menu.cursor+1)/\(menu.rows.count)", rtl = L10n.isRightToLeft
     if MenuBar.showsVersion(menu) {
-      let small = size*0.82, rtl = L10n.isRightToLeft
+      let small = size*0.82
       let tagWidth = ceil((MenuBar.versionTag as NSString).size(withAttributes:[.font:font(small,bold:false)]).width)+2
       let slot = MenuBar.slots(left:pad,right:w-pad,versionWidth:tagWidth,gap:8,rightToLeft:rtl)
       func across(_ r: ClosedRange<CGFloat>) -> CGRect { CGRect(x:r.lowerBound,y:0,width:r.upperBound-r.lowerBound,height:l) }
@@ -869,10 +881,10 @@ final class LCDScreen: UIView {
       var y = item.y
       if let heading = item.heading {
         let shelf = row.sectionLabel ?? tr(heading)
-        text(ctx,shelf,CGRect(x:pad,y:y,width:w-pad*2,height:l*0.5),size:size*0.72)
+        text(ctx,shelf,CGRect(x:pad,y:y,width:w-pad*2,height:l*0.5),size:size*0.72,align:rtl ? .right : .left)
         ctx.setFillColor(style.ink.withAlphaComponent(0.25).cgColor)
         let x = pad+(L10n.isEnglish ? CGFloat(heading.count)*size*0.7 : (shelf as NSString).size(withAttributes:[.font:font(size*0.72)]).width)+8
-        ctx.fill(CGRect(x:x,y:y+l*0.25,width:max(0,w-pad-x-8),height:1))
+        ctx.fill(CGRect(x:rtl ? pad+8 : x,y:y+l*0.25,width:max(0,w-pad-x-8),height:1))
         y += l*0.5
       }
       let r = CGRect(x:0,y:y,width:w,height:l), selected = index == menu.cursor, ink = selected ? style.back : style.ink
@@ -885,14 +897,17 @@ final class LCDScreen: UIView {
       let swatches=row.swatches?() ?? []
       let title="\(index+1) \(row.shownTitle.shownUppercased(naming: row.names))"
       let titleWidth=swatches.isEmpty ? room-vw-gap : min(room*0.28,ceil((title as NSString).size(withAttributes:[.font:font(size)]).width)+2)
-      text(ctx,title,CGRect(x:pad,y:y,width:titleWidth,height:l),size:size,color:ink)
+      // Right to left, the row reads from the right: its name there, its value at the left. The
+      // glass itself (scroll bar, swatch order) keeps its place.
+      func across(_ a: CGFloat, _ b: CGFloat) -> CGRect { CGRect(x:rtl ? pad+right-b : a,y:y,width:b-a,height:l) }
+      text(ctx,title,across(pad,pad+titleWidth),size:size,align:rtl ? .right : .left,color:ink)
       if !swatches.isEmpty {
-        let start=pad+titleWidth+gap, available=max(1,right-vw-gap-start)
+        let start=pad+(rtl ? vw : titleWidth)+gap, available=max(1,right-(rtl ? titleWidth : vw)-gap-start)
         let step=available/CGFloat(swatches.count), side=min(size,step*0.78)
         for (i,color) in swatches.enumerated() {let box=CGRect(x:start+CGFloat(i)*step,y:y+(l-side)/2,width:side,height:side)
           ctx.setFillColor(color.cgColor);ctx.fill(box);ctx.setStrokeColor(ink.cgColor);ctx.stroke(box,width:row.selectedSwatch?()==i ? 2 : 0.5)}
       }
-      text(ctx,shown,CGRect(x:right-vw,y:y,width:vw,height:l),size:size*0.92,align:.right,color:ink,bold:false)
+      text(ctx,shown,across(right-vw,right),size:size*0.92,align:rtl ? .left : .right,color:ink,bold:false)
     }
     let track = h-l*3.1
     ctx.setFillColor(style.ink.withAlphaComponent(0.2).cgColor); ctx.fill(CGRect(x:w-5,y:l,width:3,height:track))

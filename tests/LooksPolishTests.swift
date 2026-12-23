@@ -46,7 +46,8 @@ final class LooksPolishTests: XCTestCase {
   @MainActor private func outlines(_ p: ControllerPad) -> [(String,CGPath)] {
     let l=p.layout
     func circle(_ c:CGPoint,_ r:CGFloat)->CGPath {CGPath(ellipseIn:CGRect(x:c.x-r,y:c.y-r,width:r*2,height:r*2),transform:nil)}
-    var paths=[("menu",circle(l.menu,l.menuRadius))]
+    // The settings console has no MENU: Get Pro is in its place.
+    var paths=l.kind == .console ? [] : [("menu",circle(l.menu,l.menuRadius))]
     for (i,c) in l.facePositions.enumerated() {if let c {paths.append(("face-\(i)",circle(c,l.faceButtonRadius)))}}
     if l.hasSelect {paths.append(("select",l.selectPath))};if l.hasStart {paths.append(("start",l.startPath))}
     for (i,c) in [l.leftStick,l.rightStick].enumerated() {if let c {paths.append(("stick-\(i)",circle(c,l.stickCap)))}}

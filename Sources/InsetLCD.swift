@@ -49,6 +49,8 @@ final class InsetLCD: UIView {
     editor.inputAssistantItem.leadingBarButtonGroups = []; editor.inputAssistantItem.trailingBarButtonGroups = []
     headingLabel.font = Theme.pixel(10,bold: true)
     headingLabel.adjustsFontSizeToFitWidth = true; headingLabel.minimumScaleFactor = 0.7
+    // The heading starts where its text does.
+    headingLabel.textAlignment = L10n.textStart
     codeLabel.font = Theme.pixel(9,bold:true); codeLabel.textAlignment = .center
     codeLabel.layer.cornerRadius = 2; codeLabel.clipsToBounds = true
     codeLabel.isAccessibilityElement = false
@@ -84,9 +86,9 @@ final class InsetLCD: UIView {
     let pad: CGFloat = 9 * s, head: CGFloat = heading.isEmpty && code == nil ? 0 : 18 * s
     let badgeWidth = code.map { ceil(($0 as NSString).size(withAttributes:[.font:Theme.pixel(9 * s,bold:true)]).width)+8 * s } ?? 0
     codeLabel.isHidden = code == nil
-    codeLabel.frame = CGRect(x:pad,y:8 * s,width:badgeWidth,height:14 * s)
-    let titleX = pad+(code == nil ? 0 : badgeWidth+7 * s)
-    headingLabel.frame = CGRect(x:titleX,y:6 * s,width:glass.bounds.width-titleX-pad,height:head)
+    let rtl = L10n.isRightToLeft, titleX = pad+(code == nil ? 0 : badgeWidth+7 * s)
+    codeLabel.frame = CGRect(x:rtl ? glass.bounds.width-pad-badgeWidth : pad,y:8 * s,width:badgeWidth,height:14 * s)
+    headingLabel.frame = CGRect(x:rtl ? pad : titleX,y:6 * s,width:glass.bounds.width-titleX-pad,height:head)
     positionLabel.isHidden = !showsPosition
     positionLabel.frame = CGRect(x:pad,y:glass.bounds.height-16 * s,width:glass.bounds.width-pad*2,height:12 * s)
     editor.frame = CGRect(x:pad,y:6 * s+head,width:max(1,glass.bounds.width-pad*2),height:max(1,glass.bounds.height-12 * s-head-(showsPosition ? 16 * s : 0)))

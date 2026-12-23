@@ -163,17 +163,23 @@ final class RemoteCentredTests: XCTestCase {
 
   // MARK: Get Pro on the settings console, before and after a turn
 
-  /// Pixels of the key's own gold (nothing else on the console is gold), in the top left of the
-  /// console or anywhere on it.
-  @MainActor private func proGold(_ pad: ControllerPad, anywhere: Bool = false) -> Int {
+  /// Where the key is, in the pad's own points.
+  @MainActor private func proPlace(_ pad: ControllerPad) throws -> CGRect {
+    pad.layoutIfNeeded()
+    let keys = (pad.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+    return try XCTUnwrap(keys.first { $0.accessibilityIdentifier == "get-pro" },"the console has its Get Pro key").accessibilityFrameInContainerSpace
+  }
+  /// Pixels of the key's own gold (nothing else on the console is gold), in one place or on the
+  /// whole console.
+  @MainActor private func proGold(_ pad: ControllerPad, in place: CGRect? = nil) -> Int {
     pad.setNeedsLayout(); pad.layoutIfNeeded()
     func display(_ layer: CALayer) { layer.displayIfNeeded(); layer.sublayers?.forEach(display) }
     display(pad.layer)
     let format = UIGraphicsImageRendererFormat(); format.scale = 1
     let image = pixels(UIGraphicsImageRenderer(size:pad.bounds.size,format:format).image { pad.layer.render(in:$0.cgContext) })
     var count = 0
-    let share = anywhere ? 1.0 : 0.4
-    for y in 0..<Int(Double(image.height)*share) { for x in 0..<Int(Double(image.width)*share) {
+    let area = (place ?? pad.bounds).intersection(pad.bounds).integral
+    for y in Int(area.minY)..<min(image.height,Int(area.maxY)) { for x in Int(area.minX)..<min(image.width,Int(area.maxX)) {
       let c = image.at(CGPoint(x:x,y:y))
       // The key's face runs #fff1a8 to #ffa000: full red, strong green, little blue. The glow
       // alone is the same gold at 35% over grey plastic, which is far paler.
@@ -181,31 +187,33 @@ final class RemoteCentredTests: XCTestCase {
     } }
     return count
   }
-  /// The upright Remote's settings console has its own Get Pro key (under the screen), and
-  /// turning the phone moves it to the landscape console's corner with nothing left behind.
+  /// The upright Remote's settings console has its Get Pro key under the screen, beside the
+  /// language key. Turning the phone moves it to the landscape console's right side, under the
+  /// wordmark, with nothing left behind.
   @MainActor func testGetProIsDrawnOnBothConsolesAndFollowsATurn() throws {
     let saved = ControllerMode.saved; defer { ControllerMode.saved = saved }
+    func same(_ a: Int, _ b: Int, _ message: String, line: UInt = #line) { XCTAssertEqual(Double(a),Double(b),accuracy:Double(b)*0.05,message,line:line) }
     ControllerMode.saved = .gamepad
     let fresh = ControllerPad(frame:CGRect(x:0,y:0,width:844,height:390)); fresh.console = true
-    let expected = proGold(fresh)
+    let side = try proPlace(fresh), expected = proGold(fresh,in:side)
     XCTAssertGreaterThan(expected,1500,"a console built in landscape shows the gold key")
+    XCTAssertGreaterThan(side.minX,422,"on the right"); XCTAssertGreaterThan(try XCTUnwrap(fresh.layout.proKey).y,fresh.layout.brand.y,"under the wordmark")
+    same(proGold(fresh),expected,"and nowhere else")
     ControllerMode.saved = .remote
     let pad = ControllerPad(frame:CGRect(x:0,y:0,width:390,height:844)); pad.console = true
-    let key = try XCTUnwrap({ pad.layoutIfNeeded(); return pad.layout.proKey }(),"the portrait Remote console has its key")
-    XCTAssertEqual(key.x,195,accuracy:0.5,"centred under the screen")
+    let under = try proPlace(pad), key = try XCTUnwrap(pad.layout.proKey), language = try XCTUnwrap(pad.layout.languageKey)
     XCTAssertGreaterThan(key.y,pad.layout.lcd.maxY,"below the settings screen")
-    let upright = proGold(pad,anywhere:true)
+    XCTAssertEqual(key.y,language.y,accuracy:0.5); XCTAssertGreaterThan(key.x,language.x,"beside the language key")
+    let upright = proGold(pad,in:under)
     XCTAssertGreaterThan(upright,1500,"the upright console shows the gold key")
-    XCTAssertLessThan(proGold(pad),expected/4,"not in the top left corner")
+    same(proGold(pad),upright,"and nowhere else")
     ControllerMode.saved = .gamepad
     pad.frame = CGRect(x:0,y:0,width:844,height:390)
-    XCTAssertNotNil({ pad.layoutIfNeeded(); return pad.layout.proKey }())
-    XCTAssertEqual(Double(proGold(pad)),Double(expected),accuracy:Double(expected)*0.05,"turned to landscape it is the same key")
-    XCTAssertEqual(Double(proGold(pad,anywhere:true)),Double(proGold(fresh,anywhere:true)),accuracy:Double(expected)*0.05,"and no second key is left under the screen")
-    // And back again: the key under the screen, none left in the corner.
+    XCTAssertEqual(try proPlace(pad),side,"turned to landscape it is the same key")
+    same(proGold(pad,in:side),expected,"drawn in its new place"); same(proGold(pad),expected,"and none is left under the screen")
     ControllerMode.saved = .remote
     pad.frame = CGRect(x:0,y:0,width:390,height:844)
-    XCTAssertEqual(Double(proGold(pad,anywhere:true)),Double(upright),accuracy:Double(upright)*0.05,"back upright, the key is under the screen again")
-    XCTAssertLessThan(proGold(pad),expected/4,"and nothing of it is left in the corner")
+    XCTAssertEqual(try proPlace(pad),under,"back upright, the key is under the screen again")
+    same(proGold(pad,in:under),upright,"drawn there"); same(proGold(pad),upright,"and none is left on the right")
   }
 }

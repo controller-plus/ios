@@ -187,9 +187,11 @@ struct LinkPresses {
   private var partsDown = Set<String>(), localParts = Set<String>()
   mutating func pause() { local = down; localParts = partsDown }
 
-  mutating func route(_ state: Controls, paused: Bool) -> Controls? {
+  /// `lever` is a button that repeats a lever's position (the throttle on the right trigger). It
+  /// is no press: it goes out again as soon as the host is back.
+  mutating func route(_ state: Controls, paused: Bool, lever: Int? = nil) -> Controls? {
     down = 0
-    for i in state.buttons.indices where state.buttons[i] > 0 { down |= 1 << i }
+    for i in state.buttons.indices where state.buttons[i] > 0 && i != lever { down |= 1 << i }
     if paused { local = down; return nil }
     local &= down
     guard local != 0 else { return state }

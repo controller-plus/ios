@@ -376,4 +376,15 @@ final class LanguageKeyTests: XCTestCase {
     XCTAssertEqual(requested, 1)
     XCTAssertEqual(keys.filter { $0.accessibilityIdentifier == "get-pro" }.count, 1)
   }
+  /// SPACE and ENTER are what A and B press in the game. In the menu they are OK and Back.
+  @MainActor func testTheMenuLeavesOutTheGamesNamesForTheButtons() {
+    let pad = ControllerPad(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+    pad.captions = ["face.south": "Space", "face.east": "Enter", "dpad": "Arrows", "menu.start": "Enter"]
+    pad.layoutIfNeeded()
+    func spoken() -> [String] { (pad.accessibilityElements ?? []).compactMap { ($0 as? UIAccessibilityElement)?.accessibilityLabel } }
+    let names = ["Space", "Enter", "Arrows"]
+    for name in names { XCTAssertTrue(spoken().contains { $0.contains(name) }, name) }
+    pad.console = true; pad.layoutIfNeeded()
+    for name in names { XCTAssertFalse(spoken().contains { $0.contains(name) }, "\(spoken())") }
+  }
 }

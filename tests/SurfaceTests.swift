@@ -94,6 +94,27 @@ final class SurfaceTests: XCTestCase {
     try tap("char:d"); description["id"] = "new"; XCTAssertTrue(surface.show(description)); XCTAssertEqual(surface.text.value,"")
     surface.stop()
   }
+  /// Two quick letters after Shift: the first one ends Shift under the second finger. A page
+  /// change under a finger is another set of keys, and types nothing.
+  @MainActor func testTheSecondOfTwoQuickLettersAfterShiftArrives() throws {
+    let surface = GameSurfaceView(frame:CGRect(x:0,y:0,width:874,height:402)); surface.playerLanguage = "en"
+    XCTAssertTrue(surface.show(["v":1,"id":"chat","root":["type":"keyboard","charset":"text","language":"en","submit":["event":"say","label":"Send"]]]))
+    func at(_ id: String) throws -> CGPoint {
+      let part = try XCTUnwrap(surface.layout?.parts.first { $0.node.type == "keyboard" })
+      let rect = try XCTUnwrap(surface.boardKeys(part).first { $0.key.id == id }?.rect)
+      return CGPoint(x:rect.midX,y:rect.midY)
+    }
+    func tap(_ id: String) throws { let p = try at(id); surface.beginTouch("tap",at:p); surface.endTouch("tap",at:p) }
+    try tap("shift:")
+    let h = try at("char:H"), i = try at("char:I")
+    surface.beginTouch(1,at:h); surface.beginTouch(2,at:i)
+    surface.endTouch(1,at:h); surface.endTouch(2,at:i)
+    XCTAssertEqual(surface.text.value,"Hi")
+    let k = try at("char:k")
+    surface.beginTouch(1,at:k); try tap("page:"); surface.endTouch(1,at:k)
+    XCTAssertEqual(surface.text.value,"Hi")
+    surface.stop()
+  }
   @MainActor func testStrokeChunksToolsUndoSharedCanvas() throws {
     let surface = GameSurfaceView(frame:CGRect(x:0,y:0,width:874,height:402))
     var events: [(String,[String:Any])] = []; surface.onEvent = { events.append(($0,$1)) }

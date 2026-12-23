@@ -86,13 +86,22 @@ final class PartLayer: CALayer {
 /// The controller, drawn natively: body, D-pad, face buttons, shoulders, sticks, Select, Start,
 /// a MENU key and an LCD built into the body. Pro finishes add animated effects.
 final class ControllerPad: UIView {
-  var compact: CompactPad? { didSet { if oldValue != compact { reset(); rebuild() } } }
+  var compact: CompactPad? { didSet { if oldValue != compact { rebuild(relabelled: oldValue?.controls == compact?.controls) } } }
   var captions: [String: String] = [:] { didSet { if oldValue != captions { fittings.setNeedsDisplay(); configureFX(); buildAccessibility() } } }
   var completeControls = false { didSet { if oldValue != completeControls { reset(); rebuild() } } }
   /// A controller built from parts (GamepadParts.swift): a game's view or the player's own choice,
   /// on the grip or the compact body. nil for the built-in layouts.
-  struct PartsRequest: Equatable { var choice: PartsChoice; var compactBody = false; var start = false }
-  var parts: PartsRequest? { didSet { if oldValue != parts { reset(); rebuild() } } }
+  struct PartsRequest: Equatable {
+    var choice: PartsChoice; var compactBody = false; var start = false
+    /// The request without its names and colours. One that has some keeps an empty list of them: a
+    /// built-in combination is drawn from parts only then.
+    var controls: PartsRequest {
+      var bare = choice.bare
+      if choice.names != nil || choice.colors != nil { bare.names = [:] }
+      return PartsRequest(choice: bare, compactBody: compactBody, start: start)
+    }
+  }
+  var parts: PartsRequest? { didSet { if oldValue != parts { rebuild(relabelled: oldValue?.controls == parts?.controls) } } }
   /// The part buttons that send no gamepad button and are held now, in control order, every time
   /// that list changes (they travel as part-keys).
   var onParts: (([String]) -> Void)?
@@ -412,6 +421,15 @@ final class ControllerPad: UIView {
     }
   }
   private var builtParts: PartSet?
+  /// Other names or colours on the same controls are printed in place, so a stick or a button the
+  /// player holds stays held. Other controls are another pad, and everything is let go.
+  private func rebuild(relabelled: Bool) {
+    guard relabelled else { reset(); rebuild(); return }
+    layout = makeLayout()
+    shell = nil
+    laidOut = nil
+    setNeedsLayout()
+  }
   private func rebuild() {
     layout = makeLayout()
     shell = nil
@@ -1915,6 +1933,8 @@ final class ControllerPad: UIView {
   }
   private func buildAccessibility() {
     var elements = [UIAccessibilityElement]()
+    // In the menu the buttons work the menu: the game's names for them are neither printed nor spoken.
+    let captions = layout.kind == .console ? [:] : self.captions
     for position in 0..<4 {
       guard let c = layout.facePositions[position] else { continue }
       let r = layout.faceButtonRadius, e = AccessibleButton(accessibilityContainer: self)
