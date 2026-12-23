@@ -9,12 +9,14 @@ final class PinnedConnection: NSObject, URLSessionWebSocketDelegate, @unchecked 
   let opened: (@Sendable (URLSessionWebSocketTask) -> Void)?
   private let mismatch: @Sendable () -> Void
   private let lock = NSLock()
-  private var changed = false
+  private var changed = false, turnedDown = false
   private var verifiedPin: String?
   private var observedPin: String?
   var observedKeyPin: String? { lock.lock(); defer { lock.unlock() }; return observedPin }
   var authenticatedKeyPin: String? { lock.lock(); defer { lock.unlock() }; return verifiedPin }
   var identityChanged: Bool { lock.lock(); defer { lock.unlock() }; return changed }
+  /// The computer's own certificate, but its dates or address did not pass: this phone turned it down.
+  var refused: Bool { lock.lock(); defer { lock.unlock() }; return turnedDown }
   init(fingerprint: String?, keyPin: String? = nil,
     opened: (@Sendable (URLSessionWebSocketTask) -> Void)? = nil,
     mismatch: @escaping @Sendable () -> Void = {}) {
@@ -52,6 +54,7 @@ final class PinnedConnection: NSObject, URLSessionWebSocketDelegate, @unchecked 
     SecTrustSetAnchorCertificates(trust, [leaf] as CFArray)
     SecTrustSetAnchorCertificatesOnly(trust, true)
     guard SecTrustEvaluateWithError(trust, nil) else {
+      lock.lock(); turnedDown = true; lock.unlock()
       completionHandler(.cancelAuthenticationChallenge, nil)
       return
     }

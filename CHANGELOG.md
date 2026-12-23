@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.26.1 (2026-12-23)
+
+- If the network breaks while the phone is reconnecting, it tries again and returns you to your seat.
+- When controller.plus cannot be reached, the phone looks for your computer on this Wi-Fi and connects to it directly.
+- With the menu open, a gamepad connected to the phone moves through the menu and your character stays still.
+- On a phone set to Arabic, Hebrew, Persian or Urdu, a game's lines on the small screen read in the order the game wrote them.
+- The gas pedal is printed in Tamil and Marathi letters.
+
 ## 1.26.0 (2026-12-23)
 
 The phone keyboard now offers 90 layouts. It follows your app language when you choose one. Switching layouts from the computer keeps your unsent text.

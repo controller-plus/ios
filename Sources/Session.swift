@@ -1133,7 +1133,10 @@ extension PeerLink: NegotiatingPeer {}
     let underlying = error as NSError
     record("Socket ended: \(underlying.domain) \(underlying.code), close \(closeCode).")
     let code = underlying.code
-    if [-1200,-1201,-1202,-1203,-1204,-1205,-1206].contains(code) {
+    // Only a certificate this phone refused gives the same answer next time. A connection that
+    // breaks during the handshake (a weak signal, a server that restarts) also ends as a secure
+    // connection error, NSURLErrorSecureConnectionFailed: that one is tried again.
+    if trustDelegate?.refused == true || [-1201,-1202,-1203,-1204,-1205,-1206].contains(code) {
       if !ready, relayFallback() != nil { return useRelay(ifStill: current) }
       failConnection()
       showIssue(.make("L5", computer: computerName))
@@ -1158,8 +1161,21 @@ extension PeerLink: NegotiatingPeer {}
     retryTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(delay))
       guard let self, !Task.isCancelled, !self.closed, !self.suspended, retryGeneration == self.generation else { return }
-      self.open()
+      self.reconnect()
     }
+  }
+  /// controller.plus did not help the last time either. The computer may be back on this Wi-Fi,
+  /// where no internet is needed: its own address gets the usual 2.5 s, then controller.plus again.
+  private func reconnect() {
+    if retry > 1, network == "wifi" || network == "ethernet", pairing?.viaRelay == true,
+      let id = computerID, let computer = ComputerStore.all().first(where: { $0.id == id }),
+      let secret = ComputerStore.secret(for: id), let direct = try? Pairing(remembered: computer, secret: secret)
+    {
+      pairing = direct
+      resume = SeatStore.read(cacheKey)
+      record("Trying the computer on this Wi-Fi before controller.plus.")
+    }
+    open()
   }
 
   private func connectionFailure() -> ConnectionIssue {
@@ -1185,7 +1201,6 @@ extension PeerLink: NegotiatingPeer {}
     fallbackTimer?.invalidate()
     socket?.cancel(with: .goingAway, reason: nil)
     pairing = fallback
-    retry = 0
     showIssue(.make(localDenied ? "L1" : network == "cellular" ? "L4" : "L2", computer: computerName))
     record("Direct connection did not answer; trying controller.plus.", code: localDenied ? "L1" : "L2")
     open()

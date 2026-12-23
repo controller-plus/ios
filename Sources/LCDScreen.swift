@@ -513,12 +513,17 @@ final class LCDScreen: UIView {
     let natural = (s as NSString).size(withAttributes: [.font: font(base)]).width
     return natural <= width ? base : max(base * 0.6, base * width * 0.99 / natural)
   }
-  /// Wrap first, then fit the complete text to its glass without ellipses.
+  /// The direction a line is laid out in. The app's own words follow the phone's language (an Urdu sentence that
+  /// starts with "QR" still reads from the right); a game's own words take the direction of their first letter, so an English
+  /// "83 KM/H G3 TILT ON" keeps its speed in front and "NITRO [####]" its bar behind on an Arabic, Hebrew, Persian or
+  /// Urdu phone, as the game wrote them.
+  static func writingDirection(game: Bool) -> NSWritingDirection { game ? .natural : L10n.writingDirection }
+  /// Wrap first, then fit the complete text to its glass without ellipses. [game]: a game's or computer's own words.
   @discardableResult
-  private func text(_ ctx: CGContext, _ s: String, _ rect: CGRect, size: CGFloat, align: NSTextAlignment = .left, color: UIColor? = nil, bold: Bool = true, maxLines: Int = 1) -> CGRect {
+  private func text(_ ctx: CGContext, _ s: String, _ rect: CGRect, size: CGFloat, align: NSTextAlignment = .left, color: UIColor? = nil, bold: Bool = true, maxLines: Int = 1, game: Bool = false) -> CGRect {
     let style = NSMutableParagraphStyle()
     style.alignment = align
-    style.baseWritingDirection = L10n.writingDirection
+    style.baseWritingDirection = Self.writingDirection(game: game)
     style.lineBreakMode = .byClipping
     let ink = color ?? self.style.ink
     let metric = max(1.2,font(size,bold:bold).lineHeight/max(0.001,size))
@@ -683,7 +688,7 @@ final class LCDScreen: UIView {
       // 20 characters fit on the gamepad's small LCD; 1 % to spare, so an exact fit is not cut by rounding.
       let size = max(row * 0.26, min(row * 0.58, row * 0.58 * (w - 2 * pad) * 0.99 / max(1, natural)))
       for (i, line) in lines.prefix(3).enumerated() {
-        text(ctx, line, CGRect(x: pad, y: inset+header+CGFloat(i) * row, width: w - 2 * pad, height: row), size: size)
+        text(ctx, line, CGRect(x: pad, y: inset+header+CGFloat(i) * row, width: w - 2 * pad, height: row), size: size, game: true)
       }
       accessibilityLabel = lines.joined(separator: ", ")
       return
@@ -695,7 +700,7 @@ final class LCDScreen: UIView {
     text(ctx, name, CGRect(x: pad, y: h * 0.08, width: w - pad * 2, height: h * 0.34), size: fitted(name, h * 0.2, w - pad * 2), align: .center)
     text(ctx, route, CGRect(x: pad, y: h * 0.44, width: w - pad * 2, height: h * 0.22), size: fitted(route, h * 0.115, w - pad * 2), align: .center)
     if !hint.isEmpty {
-      text(ctx, hintFromGame ? hint.uppercased() : hint.shownUppercased, CGRect(x: pad, y: h * 0.68, width: w - pad * 2, height: h * 0.22), size: h * 0.095, align: .center, color: style.ink.withAlphaComponent(0.7), bold: false)
+      text(ctx, hintFromGame ? hint.uppercased() : hint.shownUppercased, CGRect(x: pad, y: h * 0.68, width: w - pad * 2, height: h * 0.22), size: h * 0.095, align: .center, color: style.ink.withAlphaComponent(0.7), bold: false, game: hintFromGame)
     }
   }
   private var remoteLines: [String] {
@@ -732,7 +737,7 @@ final class LCDScreen: UIView {
     let playing = linkStatus.state == .connected || linkStatus.state == .slow
     for (index,line) in rows.enumerated() {
       let y: CGFloat = index == 0 ? 24 : 38+CGFloat(index-1)*12
-      text(ctx,playing && index > 0 ? line.uppercased() : line.shownUppercased,CGRect(x:pad,y:y,width:width,height:12),size:10,bold:false)
+      text(ctx,playing && index > 0 ? line.uppercased() : line.shownUppercased,CGRect(x:pad,y:y,width:width,height:12),size:10,bold:false,game:playing && index > 0)
     }
   }
   /// The home's words: the title as large as one line of the glass allows, the detail at 70 % of

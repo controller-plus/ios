@@ -265,7 +265,7 @@ final class ConnectionLifecycleTests: XCTestCase {
           s.directUpgrade.stop() // An authoritative owner removal cancels takeover evidence.
           s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), closeCode: code, current: current)
         } else if event == "TLS" {
-          s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed), closeCode: 0, current: current)
+          s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted), closeCode: 0, current: current)
           if let attempt = s.directUpgrade.attempt { s.failedDirectUpgrade(attempt) }
         } else if event == "identity" {
           s.answerChallenge(["nonce": String(repeating: "n", count: 22), "proof": "wrong"])
@@ -286,5 +286,54 @@ final class ConnectionLifecycleTests: XCTestCase {
         s.close()
       }
     }
+  }
+
+  /// A handshake that is cut off reports NSURLErrorSecureConnectionFailed, a drop during play
+  /// NSURLErrorNetworkConnectionLost. Neither says anything about the certificate.
+  @MainActor func testASecureConnectionThatBreaksReconnectsOnTheSameSeat() async throws {
+    for code in [NSURLErrorSecureConnectionFailed, NSURLErrorNetworkConnectionLost] {
+      let f = try fixture(), s = f.session
+      try await start(f)
+      s.directUpgrade.stop()
+      s.receiveFailed(NSError(domain: NSURLErrorDomain, code: code), closeCode: 0, current: s.generation)
+      XCTAssertEqual(s.connectionState, .retrying, "\(code)")
+      XCTAssertNotNil(s.retryTask)
+      XCTAssertFalse(["L3", "L5"].contains(s.issue?.code ?? ""), "\(code): \(s.issue?.code ?? "-")")
+      XCTAssertNotNil(s.pairing)
+      s.close()
+    }
+  }
+
+  /// The computer slept and there is no internet: once it is awake the phone finds it on the same
+  /// Wi-Fi by itself, instead of asking controller.plus forever.
+  @MainActor func testTheComputerOnThisWiFiIsTriedAgainWhenControllerPlusFails() async throws {
+    let f = try fixture()
+    let s = ControllerSession(observeNetwork: false, automaticHeartbeat: false)
+    s.computerID = f.computer.id
+    s.pairing = f.session.pairing
+    var hosts: [String] = []
+    s.socketFactory = { _, request in
+      hosts.append(request.url?.host ?? "")
+      let socket = LifecycleSocket(); f.sockets.append(socket); return socket
+    }
+    defer { s.close() }
+    func fail() {
+      s.receiveFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost), closeCode: 0, current: s.generation)
+    }
+    s.networkPathChanged("wifi", available: true)
+    s.closed = false
+    s.open()
+    fail(); await s.retryTask?.value
+    XCTAssertEqual(hosts, ["controller.plus", "controller.plus"], "One failure is not a reason to wait for the computer")
+    fail(); await s.retryTask?.value
+    XCTAssertEqual(hosts.last, "127.0.0.1")
+    XCTAssertEqual(s.connectionState, .connecting)
+    fail()
+    XCTAssertEqual(hosts, ["controller.plus", "controller.plus", "127.0.0.1", "controller.plus"], "Not there: controller.plus at once")
+    // On mobile data the computer's own address is out of reach.
+    s.networkPathChanged("cellular", available: true)
+    fail(); await s.retryTask?.value
+    XCTAssertEqual(hosts.last, "controller.plus")
+    XCTAssertEqual(hosts.count, 5)
   }
 }

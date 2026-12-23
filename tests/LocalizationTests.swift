@@ -147,11 +147,59 @@ final class LocalizationTests: XCTestCase {
     XCTAssertEqual(ar.text("Back"), "Back")
   }
 
+  /// On an Arabic, Hebrew, Persian or Urdu phone the LCD lays the app's own words out right to left, and a game's
+  /// own lines in their own direction: the car game's "83 KM/H G3 TILT ON" read "KM/H G3 TILT ON 83" and its
+  /// "NITRO [####]" read "[####] NITRO".
+  @MainActor func testAGamesLinesKeepTheirOwnDirectionOnARightToLeftPhone() {
+    let language = L10n.choice
+    defer { L10n.choose(language) }
+    /// Where the line's first character is drawn, from the line's left edge, laid out as the LCD lays it out.
+    func firstCharacterX(_ s: String, game: Bool) -> CGFloat {
+      let direction = CTWritingDirection(rawValue: Int8(LCDScreen.writingDirection(game: game).rawValue))!
+      let style = withUnsafePointer(to: direction) { value in
+        var setting = CTParagraphStyleSetting(spec: .baseWritingDirection, valueSize: MemoryLayout<CTWritingDirection>.size, value: value)
+        return CTParagraphStyleCreate(&setting, 1)
+      }
+      let attributes: [NSAttributedString.Key: Any] = [
+        NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 12, nil),
+        NSAttributedString.Key(kCTParagraphStyleAttributeName as String): style]
+      let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attributes) as CFAttributedString)
+      return CTLineGetOffsetForStringIndex(line, 0, nil)
+    }
+    for tag in ["ar", "he", "fa", "ur"] {
+      XCTAssertTrue(L10n.choose(tag), tag)
+      XCTAssertEqual(LCDScreen.writingDirection(game: false), .rightToLeft, tag)
+      XCTAssertEqual(LCDScreen.writingDirection(game: true), .natural, tag)
+      XCTAssertEqual(firstCharacterX("83 KM/H G3 TILT ON", game: true), 0, accuracy: 0.5, tag)
+      XCTAssertGreaterThan(firstCharacterX("83 KM/H G3 TILT ON", game: false), 40, tag)   // what the takes showed
+      XCTAssertEqual(firstCharacterX("NITRO [####]", game: true), 0, accuracy: 0.5, tag)
+      // A game that writes in the phone's language still reads right to left.
+      XCTAssertGreaterThan(firstCharacterX("1 لاعب", game: true), 10, tag)
+    }
+    XCTAssertTrue(L10n.choose("en"))
+    XCTAssertEqual(LCDScreen.writingDirection(game: false), .natural)
+  }
+
   func testCatalogFilesAreFlatStringDictionaries() {
     let data = Data(#"{"Back":"Zurück","Count":3,"Nested":{"a":"b"},"Next {0}":"Weiter {0}"}"#.utf8)
     XCTAssertEqual(L10n.Catalog.table(data), ["Back": "Zurück", "Next {0}": "Weiter {0}"])
     XCTAssertNil(L10n.Catalog.table(Data("[1,2]".utf8)))
     XCTAssertNil(L10n.Catalog.table(Data("not json".utf8)))
+  }
+
+  /// The wheel prints a word under each pedal, and a language names both in one script: Tamil and Marathi printed
+  /// an English GAS beside their own BRAKE. (The LCD's gauges share the GAS word.)
+  func testTheWheelsPedalsAreNamedInOneScript() throws {
+    let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+    func latin(_ text: String) -> Bool {
+      text.filter(\.isLetter).allSatisfy { c in c.unicodeScalars.first.map { $0.value < 0x250 || (0x1E00...0x1EFF).contains($0.value) } ?? true }
+    }
+    for tag in L10n.tags where tag != "en" {
+      let table = try XCTUnwrap(L10n.Catalog.table(Data(contentsOf: resources.appendingPathComponent("Localization/cp-\(tag).json"))), tag)
+      let brake = try XCTUnwrap(table["BRAKE"], tag), gas = try XCTUnwrap(table["GAS"], tag)
+      XCTAssertEqual(latin(gas), latin(brake), "\(tag): BRAKE \(brake), GAS \(gas)")
+    }
+    XCTAssertFalse(latin("கேஸ்")); XCTAssertFalse(latin("गॅस")); XCTAssertTrue(latin("ƏYLƏC")); XCTAssertTrue(latin("PHANH"))
   }
 
   func testUnspacedScriptsWrapBetweenGraphemesAndSpacedTextIsUnchanged() {

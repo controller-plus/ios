@@ -105,6 +105,29 @@ final class ControllerRound3Tests: XCTestCase {
     XCTAssertEqual(ControllerMode.saved, .wheel)
     XCTAssertEqual(UserDefaults.standard.string(forKey: "controller-mode"), "wheel")
   }
+  /// A gamepad connected to the phone moved the character behind an open menu and could not use the menu.
+  @MainActor func testAConnectedGamepadDrivesTheOpenMenuAndThenTheGame() throws {
+    let previous = ControllerMode.saved; defer { ControllerMode.saved = previous }
+    ControllerMode.saved = .gamepad
+    let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
+    c.view.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
+    c.render(["kind": "gamepad", "title": "Couch Party"]); c.view.layoutIfNeeded()
+    c.pad.onMenu?()
+    let menu = try XCTUnwrap(c.pad.screen.menu), at = menu.cursor
+    var held = Controls(); held.axes[1] = 1
+    c.physicalInput(held); c.physicalInput(held); c.physicalInput(Controls())
+    XCTAssertGreaterThan(menu.cursor, at, "the stick moves one row down")
+    let row = menu.cursor
+    held = Controls(); held.buttons[13] = 1
+    c.physicalInput(held); c.physicalInput(Controls())
+    XCTAssertGreaterThan(menu.cursor, row, "so does the D-pad")
+    XCTAssertTrue(c.session.controls.axes.allSatisfy { $0 == 0 } && c.session.controls.buttons.allSatisfy { $0 == 0 }, "the game hears nothing")
+    c.pad.onMenu?()
+    XCTAssertNil(c.pad.screen.menu)
+    held = Controls(); held.axes[0] = 1; held.buttons[0] = 1
+    c.physicalInput(held)
+    XCTAssertEqual(c.session.controls.axes[0], 1); XCTAssertEqual(c.session.controls.buttons[0], 1)
+  }
   func testAViewFromAnotherGameWithoutModesEndsTheEarlierChoice() {
     var selection = GameModeSelection()
     XCTAssertFalse(selection.endsEarlierGame(["kind":"gamepad","title":"Couch Party"]))

@@ -2742,7 +2742,8 @@ import UIKit
       controller.extendedGamepad?.valueChangedHandler = { [weak self, weak controller] g, _ in
         Task { @MainActor in
           guard let self, let controller, GCController.controllers().contains(where: { $0 === controller }) else { return }
-          self.session.controls.axes = [
+          var c = Controls()
+          c.axes = [
             Double(g.leftThumbstick.xAxis.value), -Double(g.leftThumbstick.yAxis.value),
             Double(g.rightThumbstick.xAxis.value), -Double(g.rightThumbstick.yAxis.value),
           ]
@@ -2757,14 +2758,25 @@ import UIKit
           let directions: [Float] = [
             g.dpad.up.value, g.dpad.down.value, g.dpad.left.value, g.dpad.right.value,
           ]
-          self.session.controls.buttons = (faces + shoulders + menu + directions).map { Double($0) }
-          if self.consumeDisconnect(self.session.controls) { return }
-          guard self.gameSurface?.connectionSuspended != true else { self.session.neutral(); return }
-          self.played(self.session.controls)
-          self.session.sendInput()
+          c.buttons = (faces + shoulders + menu + directions).map { Double($0) }
+          self.physicalInput(c)
         }
       }
     }
+  }
+  /// A gamepad connected to the phone does what the drawn controls do: it drives the open menu, the home, practice or the game.
+  func physicalInput(_ c: Controls) {
+    guard !inputPaused, presentedViewController == nil else { return }
+    if consumeDisconnect(c) { return }
+    if settingsMenu != nil { return proPageOpen ? () : menuInput(c) }
+    if bay.active && bay.mode == .pair { return homeInput(c) }
+    if practice != nil { return practiceInput(c) }
+    guard gameSurface?.connectionSuspended != true else { return session.neutral() }
+    menuPrevious = c
+    session.controls.axes = c.axes
+    session.controls.buttons = c.buttons
+    played(session.controls)
+    session.sendInput()
   }
   /// A shiny look on the controller follows the phone's tilt while the app is in front, effects are
   /// on and Reduce Motion is off; otherwise it rests on its still look and the sensors stay off.
