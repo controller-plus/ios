@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.28.2 (2026-12-24)
+
+- When our server restarts, for example for an update, the display says that the app is reconnecting, and it takes your seat again by itself. Before, it said that the game had closed the connection.
+- The app comes back sooner after a short interruption.
+- **Report a problem** opens the text first when nothing is written yet, with the cursor under "What happened?". A second tap on EMAIL opens the mail as before.
+
 ## 1.28.1 (2026-12-24)
 
 - Games made with the first Controller+ kits can ask a question with several answers. The answers now show as buttons, and yours is marked as sent.

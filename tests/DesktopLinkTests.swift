@@ -287,6 +287,29 @@ final class ContactEmailTests: XCTestCase {
     XCTAssertEqual(fallbacks, 1, "only a mail app that did not open shows the address with COPY EMAIL")
   }
 
+  /// Reports that nobody wrote in tell nothing, and one tap used to be enough to send them.
+  @MainActor func testEmailOpensAnUnwrittenReportForWritingFirst() throws {
+    let saved = SupportEmail.canSendMail
+    defer { SupportEmail.canSendMail = saved }
+    SupportEmail.canSendMail = { true }
+    let report = ProblemReport(app: "Controller+", version: "2.0", build: "1", os: "18.0", device: "iPhone", network: "Wi-Fi", target: "Not connected",
+      hostVersion: "", route: "Not connected", player: "Not assigned", mode: "Gamepad", issue: nil, journal: ConnectionJournal())
+    XCTAssertFalse(ProblemReport.written(report.body), "only the questions")
+    XCTAssertFalse(ProblemReport.written(""))
+    XCTAssertFalse(ProblemReport.written(String(report.body[report.body.range(of: ProblemReport.detailsMarker)!.lowerBound...])), "the questions deleted")
+    XCTAssertTrue(ProblemReport.written(report.body.replacingOccurrences(of: "What happened?\n", with: "What happened?\nThe wheel turns the wrong way\n")))
+    let page = SupportController(page: .report, report: report)
+    page.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844); page.view.layoutIfNeeded()
+    func key(_ id: String) -> KeyButton? { page.view.subviews.compactMap { $0 as? KeyButton }.first { $0.accessibilityIdentifier == id } }
+    key("report-email")?.sendActions(for: .touchUpInside)
+    XCTAssertNotNil(key("report-edit-done"), "the page is open for writing")
+    let editor = try XCTUnwrap(page.view.subviews.compactMap { $0 as? InsetLCD }.map(\.editor).first { $0.accessibilityIdentifier == "report-body" })
+    XCTAssertTrue((editor.text as NSString).substring(to: editor.selectedRange.location).hasSuffix("\n"))
+    XCTAssertEqual((editor.text as NSString).substring(to: editor.selectedRange.location).split(separator: "\n").count, 1, "the cursor is under the first question")
+    key("report-edit-done")?.sendActions(for: .touchUpInside)
+    XCTAssertNotNil(key("report-email"), "EMAIL stays for a player who writes in the mail sheet")
+  }
+
   @MainActor func testTheSupportPagesShowTheAddressAndOfferAPlainEmail() throws {
     let saved = (SupportEmail.canSendMail, SupportEmail.composer, SupportEmail.opener)
     defer { (SupportEmail.canSendMail, SupportEmail.composer, SupportEmail.opener) = saved }

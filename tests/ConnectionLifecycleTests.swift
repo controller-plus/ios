@@ -288,6 +288,20 @@ final class ConnectionLifecycleTests: XCTestCase {
     }
   }
 
+  /// A relay that is updated closes every connection with 1012 and keeps the seats. The player reads that
+  /// the phone is reconnecting, not that the game closed the connection.
+  @MainActor func testAServerThatRestartsIsADroppedConnectionThatComesBack() async throws {
+    let f = try fixture(), s = f.session
+    try await start(f)
+    s.directUpgrade.stop()
+    s.receiveFailed(NSError(domain: NSPOSIXErrorDomain, code: 57), closeCode: 1012, current: s.generation, reason: "Server restarting")
+    XCTAssertEqual(s.connectionState, .retrying)
+    XCTAssertNotNil(s.retryTask)
+    XCTAssertEqual(s.issue?.code, "N3")
+    XCTAssertNotNil(s.pairing)
+    s.close()
+  }
+
   /// A handshake that is cut off reports NSURLErrorSecureConnectionFailed, a drop during play
   /// NSURLErrorNetworkConnectionLost. Neither says anything about the certificate.
   @MainActor func testASecureConnectionThatBreaksReconnectsOnTheSameSeat() async throws {

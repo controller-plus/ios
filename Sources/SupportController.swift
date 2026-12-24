@@ -21,6 +21,9 @@ import UniformTypeIdentifiers
   var mailUnavailable = false
   private let shell = SupportShell(), header = InsetLCD(), document = InsetLCD(), picture = UIImageView()
   private var keys: [KeyButton] = [], includeScreenshot = false, editingReport = false
+  /// Whether EMAIL has opened the page for writing once: the next tap opens the mail sheet, where
+  /// a report can be written too.
+  private var askedToWrite = false
   private let keyboard = ReportKeyboard()
   private(set) lazy var pasteControl: UIPasteControl = {
     let configuration = UIPasteControl.Configuration()
@@ -147,7 +150,7 @@ import UniformTypeIdentifiers
           keys.last?.accessibilityLabel = tr("Attach controller screenshot")
           keys.last?.accessibilityValue = includeScreenshot ? tr("On") : tr("Off")
         }
-        if SupportEmail.canSendMail() { add(tr("EMAIL"),id:"report-email") { [weak self] in self?.compose() } }
+        if SupportEmail.canSendMail() { add(tr("EMAIL"),id:"report-email") { [weak self] in self?.emailReport() } }
       } else {
         if page == .version {
           // COPY puts the version line alone on the clipboard, only on this tap.
@@ -217,7 +220,14 @@ import UniformTypeIdentifiers
     editingReport = value
     document.editor.isEditable = value; document.editor.isSelectable = value
     keyboard.isHidden = !value; picture.isHidden = value || screenshot == nil
-    if value { document.editor.becomeFirstResponder() } else { document.editor.resignFirstResponder() }
+    if value {
+      document.editor.becomeFirstResponder()
+      // Nothing written yet: the cursor waits on the line under the first question.
+      let text = document.text as NSString, line = text.range(of:"\n").location
+      if !ProblemReport.written(document.text), line != NSNotFound {
+        document.editor.selectedRange = NSRange(location:line+1,length:0); document.editor.scrollRangeToVisible(document.editor.selectedRange)
+      }
+    } else { document.editor.resignFirstResponder() }
     header.heading = value ? tr("EDIT REPORT") : tr("REPORT A PROBLEM")
     header.text = value ? tr("Tap text. ALL selects all.") : tr("Copy or email when ready. Nothing sends itself.")
     rebuildKeys()
@@ -253,6 +263,11 @@ import UniformTypeIdentifiers
     editor.selectedRange = NSRange(location:typed.length,length:0)
     editor.scrollRangeToVisible(editor.selectedRange)
     keyboard.shift = typingState.shift; document.updatePosition()
+  }
+  /// A report nobody wrote in tells nothing: the first tap opens it for writing.
+  private func emailReport() {
+    if !askedToWrite, !ProblemReport.written(document.text) { askedToWrite = true; edit(true); return }
+    compose()
   }
   private func compose() {
     guard SupportEmail.canSendMail() else { return }

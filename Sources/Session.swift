@@ -1126,7 +1126,9 @@ extension PeerLink: NegotiatingPeer {}
       }) { return }
     if [1000, 1001, 1012].contains(closeCode) {
       record("The other side closed the connection.")
-      retryConnection(deliberate: true, approved: reason == "Let in")
+      // 1012 is a server or computer that restarts, for an update for example: it is back in a moment, and
+      // so is the seat. Only a computer that just let this phone in means it as an answer.
+      retryConnection(deliberate: closeCode != 1012 || reason == "Let in", approved: reason == "Let in")
       return
     }
     if let terminal = ConnectionIssue.closed(closeCode,reason:reason) {
@@ -1160,7 +1162,9 @@ extension PeerLink: NegotiatingPeer {}
     showIssue(failure)
     record("Connection ended after \(Int(max(0, uptimeMs - beganOpen))) ms · attempt \(retry)", code: failure.code)
     onConnection?(Self.attemptLine(reconnecting: true, attempt: retry + 1, step: connectionStep))
-    let delay = min(5.0, 0.4 * pow(2, Double(min(4, retry))))
+    // Quick at first, so a relay update is a short pause, then slower. Half of the wait is random:
+    // every phone comes back, but not in the same instant.
+    let delay = min(5.0, 0.4 * pow(1.5, Double(min(10, retry - 1)))) * .random(in: 0.5...1)
     let retryGeneration = generation
     retryTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(delay))

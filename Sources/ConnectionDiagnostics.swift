@@ -260,10 +260,7 @@ struct ProblemReport {
   let target: String, hostVersion: String, route: String, player: String, mode: String
   let issue: ConnectionIssue?
   let journal: ConnectionJournal
-  var subject: String { "Controller+ iOS problem" + (issue.map { " · " + $0.code } ?? "") }
-  /// The questions are for the person writing, in the app's language; the details below the
-  /// marker are diagnostics for support and stay English.
-  var body: String {
+  private static var questions: String {
     """
     \(tr("What happened?"))
 
@@ -275,6 +272,21 @@ struct ProblemReport {
     1.
 
     \(tr("Please attach screenshots or a screen recording if you can."))
+    """
+  }
+  /// Whether `text`, the report as edited, says something: above the marker are neither the bare
+  /// questions nor nothing.
+  static func written(_ text: String) -> Bool {
+    func letters(_ value: String) -> String { value.filter { !$0.isWhitespace } }
+    let answers = letters(text.range(of: detailsMarker).map { String(text[..<$0.lowerBound]) } ?? text)
+    return !answers.isEmpty && answers != letters(questions)
+  }
+  var subject: String { "Controller+ iOS problem" + (issue.map { " · " + $0.code } ?? "") }
+  /// The questions are for the person writing, in the app's language; the details below the
+  /// marker are diagnostics for support and stay English.
+  var body: String {
+    """
+    \(Self.questions)
 
     --- Connection details (you can edit or delete these) ---
     \(app) \(version) (\(build))
