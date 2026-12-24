@@ -39,6 +39,8 @@ Remote adds a 3DoF motion controller beside Gamepad, Wheel and Flight. Its 3D ph
 
 Open **Menu** on your phone to choose a layout. The same screen changes for games with custom controls.
 
+A game with several players can give you a name and a color. The name, such as `P1 TEAL`, appears on the controller's screen, and the edge around the gamepad, wheel, flight stick or Remote glows in the color. Both end when you leave the game. Making a game? [Send the name and the color with your view](https://controller.plus/docs/private-views).
+
 ## Purchases and validation
 
 The app ID is `controller.plus`. Pro uses the monthly and annual subscriptions `pro.controller.plus.monthly` and `pro.controller.plus.annual`, and the lifetime nonconsumable `pro.controller.plus`. StoreKit purchase/restoration code is implemented. Source builds contain no store/server keys and cannot grant paid hosted resources. Real purchases, signing and store review remain separate release steps.

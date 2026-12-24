@@ -180,6 +180,7 @@ protocol ControlSurface: UIView {
   var onMenu: (() -> Void)? { get set }
   var screen: LCDScreen { get }
   var theme: PadTheme { get set }
+  var glow: BodyGlowLayer { get }
   var effects: Bool { get set }
   var pixelFX: PixelFX { get set }
   var attract: Bool { get set }

@@ -35,6 +35,27 @@ enum BodyGlow {
     let shift = shifts[theme.sourceBody] ?? 0
     return UIColor(red: (65 + shift) / 255, green: (65 + shift) / 255, blue: (76 + shift) / 255, alpha: 1)
   }
+  /// The brightest a player's colour glows, on the scale of 0 to 255: a pale body keeps its own edge.
+  static let brightest = 150.0
+  /// The glow for a player's colour, a view's `playerColor` ("#22c7b8"): people in one room see at
+  /// once whose phone is whose. The hue stays. A colour darker than the plain glow is lifted to its
+  /// brightness, so a dark body stays apart from the black screen, and one above `brightest` comes
+  /// down to it. Black has no hue to show and anything else is no colour: nil, the finish's own
+  /// grey. The browser and Android compute the same levels.
+  static func player(_ value: Any?) -> UIColor? {
+    guard let text = value as? String, text.count == 7, text.utf8.count == 7, text.hasPrefix("#"), text.dropFirst().allSatisfy(\.isHexDigit),
+      let number = Int(text.dropFirst(), radix: 16) else { return nil }
+    func brightness(_ c: [Double]) -> Double { 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
+    let own = [number >> 16, number >> 8 & 255, number & 255].map(Double.init)
+    let light = brightness(own), least = brightness([65, 65, 76])
+    guard light >= 4 else { return nil }
+    let by = min(brightest, max(least, light)) / light
+    let scaled = own.map { min(255, $0 * by) }, reached = brightness(scaled)
+    // A pure red or blue is dark even at full strength: some white makes up the rest.
+    let white = reached < least ? (least - reached) / (255 - reached) : 0
+    let levels = scaled.map { CGFloat(($0 + (255 - $0) * white).rounded()) / 255 }
+    return UIColor(red: levels[0], green: levels[1], blue: levels[2], alpha: 1)
+  }
   /// See-through plastic must look exactly as it did on the black screen: the glow stops at the
   /// edge of a see-through body, and a see-through flap gets a black backing of its own.
   static func seeThrough(_ theme: PadTheme) -> Bool {
@@ -120,7 +141,10 @@ enum BodyGlow {
 final class BodyGlowLayer: CALayer {
   private var key: (paths: [CGPath], size: CGSize, unit: CGFloat)?
   private var field: CGImage?
-  private var color: UIColor?
+  /// The finish's own grey, and the colour of the game's player (`BodyGlow.player`) that takes its
+  /// place while there is one.
+  private var plain: UIColor?
+  var player: UIColor? { didSet { if player != oldValue { setNeedsDisplay() } } }
   /// The see-through bodies the glow stops at, when the finish lets light through.
   private var cut: [CGPath] = []
   /// The outline it follows, in view points, and view points per glow point.
@@ -156,8 +180,8 @@ final class BodyGlowLayer: CALayer {
       fields += 1
       changed = true
     }
-    let color = BodyGlow.color(theme), cut = BodyGlow.seeThrough(theme) ? seeThrough : []
-    if self.color != color { self.color = color; changed = true }
+    let plain = BodyGlow.color(theme), cut = BodyGlow.seeThrough(theme) ? seeThrough : []
+    if self.plain != plain { self.plain = plain; if player == nil { changed = true } }
     if changed { setNeedsDisplay() }
     // See-through plastic keeps the black screen behind it: the glow stops at its edge. A mask
     // at the screen's resolution, so moving between solid and clear finishes repaints nothing.
@@ -177,7 +201,7 @@ final class BodyGlowLayer: CALayer {
     }
   }
   override func draw(in ctx: CGContext) {
-    guard let field, let color else { return }
+    guard let field, let color = player ?? plain else { return }
     paints += 1
     // The falloff is stretched in full precision and each channel is rounded to the screen's 8
     // bits once. Stretched into 8 bits and then coloured through, it was rounded twice, and where
@@ -245,9 +269,9 @@ final class BodyGlowLayer: CALayer {
     var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
     color.getRed(&r, green: &g, blue: &b, alpha: &a)
     // Premultiplied, at the glow's opacity: 0...255 of the falloff becomes 0...level of red, green,
-    // blue and the opacity, each rounded to the nearest whole level in one pass.
-    let peaks = [r, g, b, 1].map { Float($0 * BodyGlow.opacity * 255) }
-    guard peaks.allSatisfy({ $0 > 0 }) else { return nil }
+    // blue and the opacity, each rounded to the nearest whole level in one pass. A player's colour
+    // can lack a channel; a quarter of a level there rounds to none and keeps the scale finite.
+    let peaks = [r, g, b, 1].map { Float(max(0.25, $0 * BodyGlow.opacity * 255)) }
     let tops = peaks.map { 255 * 255 / $0 }, bottoms = [Float](repeating: 0, count: 4)
     let rowBytes = w * 4
     guard let pixels = malloc(rowBytes * h) else { return nil }

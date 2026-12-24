@@ -1109,7 +1109,7 @@ import UIKit
     gameModes = GameModeSelection(); surfaceNeedsView = false
     session.showIssue(nil)
     updateIssue(nil)
-    pad.instruments = GamepadInstruments()
+    pad.instruments = GamepadInstruments(); pad.playerColor = nil
     applyLabels()
     gameWantsComplete = false
     applyPadStyle()
@@ -1525,6 +1525,8 @@ import UIKit
     }
     defer { reportControlMode(); announceMode(v) }
     pad.instruments = GamepadInstruments(v)
+    // Like the label it belongs to the view: a phone that reconnects keeps it, leaving the game ends it.
+    pad.playerColor = BodyGlow.player(v["playerColor"])
     let kind = v["kind"] as? String ?? "waiting"
     if gameModes.endsEarlierGame(v) { endGameMode() }
     let chosenMode = gameModes.mode(for:v,current:ControllerMode.saved)

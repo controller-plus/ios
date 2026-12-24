@@ -131,6 +131,9 @@ final class ControllerPad: UIView {
     }
   }
   var instruments = GamepadInstruments() { didSet { screen.gameLines = instruments.lcd; mirror?.instruments = instruments } }
+  /// The game's colour for this phone's player (`BodyGlow.player`): the edge around the controller
+  /// glows in it. Nil leaves the finish's own grey.
+  var playerColor: UIColor? { didSet { glow.player = playerColor; mirror?.glow.player = playerColor } }
   /// What the button at a standard index (0 bottom, 1 right, 2 left, 3 top) shows.
   func legend(_ index: Int) -> FaceLegend { FaceLabels.legend(index, set: labelSet, custom: faceLabels, menu: console) }
   /// The button's name in words: its letter, or the shape's name.
@@ -240,6 +243,7 @@ final class ControllerPad: UIView {
       m.labelSet = labelSet
       m.faceLabels = faceLabels
       m.instruments = instruments
+      m.glow.player = playerColor
       m.selectCloses = selectCloses
       m.disconnects = disconnects
       m.scansOnSelect = scansOnSelect

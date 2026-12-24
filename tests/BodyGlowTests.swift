@@ -370,6 +370,20 @@ extension BodyGlowTests {
     print("GLOW_SHOULDERS \(failures.count) failures")
     XCTAssertTrue(failures.isEmpty, failures.joined(separator: "\n"))
   }
+  /// The pixels fully inside a shape's plastic, 255 each.
+  @MainActor static func inside(_ v: UIView, scale: CGFloat) -> [UInt8] {
+    let g = glow(v), w = Int((v.bounds.width * scale).rounded()), h = Int((v.bounds.height * scale).rounded())
+    var px = CGAffineTransform(scaleX: scale, y: scale)
+    // Inside the body: the silhouette's own plastic (the wheel's ring is the rim's outline, but
+    // under its flat the screen shows), fully covered pixels only.
+    var plastic: [CGPath] = g.silhouette.compactMap { $0.copy(using: &px) }
+    if let s = v as? DrawnSurface { var m = s.mapping.concatenating(px); plastic = s.glowBodies.compactMap { $0.copy(using: &m) } }
+    // Fully covered pixels, one pixel clear of the antialiased edge, where the painted rim and
+    // the mask's own outline may differ by a fraction of a pixel.
+    var covered = BodyGlowTests.mask(plastic, w, h)
+    for _ in 0..<2 { let before = covered; for y in 1..<(h - 1) { for x in 1..<(w - 1) { let i = y * w + x; if before[i] == 255 && (before[i - 1] < 255 || before[i + 1] < 255 || before[i - w] < 255 || before[i + w] < 255) { covered[i] = 0 } } } }
+    return covered
+  }
   /// Hiding the glow changes no pixel inside the body, on solid and see-through plastic.
   @MainActor func testTheGlowNeverShowsInsideTheBody() {
     let saved = PadLayout.Triggers.saved; defer { PadLayout.Triggers.saved = saved }
@@ -383,16 +397,7 @@ extension BodyGlowTests {
       let w = Int((v.bounds.width * scale).rounded()), h = Int((v.bounds.height * scale).rounded())
       let key = Self.outline(v)
       if body?.key != key {
-        var px = CGAffineTransform(scaleX: scale, y: scale)
-        // Inside the body: the silhouette's own plastic (the wheel's ring is the rim's outline, but
-        // under its flat the screen shows), fully covered pixels only.
-        var inside: [CGPath] = g.silhouette.compactMap { $0.copy(using: &px) }
-        if let s = v as? DrawnSurface { var m = s.mapping.concatenating(px); inside = s.glowBodies.compactMap { $0.copy(using: &m) } }
-        // Fully covered pixels, one pixel clear of the antialiased edge, where the painted rim and
-        // the mask's own outline may differ by a fraction of a pixel.
-        var mask = Self.mask(inside, w, h)
-        for _ in 0..<2 { let before = mask; for y in 1..<(h - 1) { for x in 1..<(w - 1) { let i = y * w + x; if before[i] == 255 && (before[i - 1] < 255 || before[i + 1] < 255 || before[i - w] < 255 || before[i + w] < 255) { mask[i] = 0 } } } }
-        body = (key, mask)
+        body = (key, Self.inside(v, scale: scale))
       }
       let inside = body!.mask
       var changed = 0
@@ -423,6 +428,58 @@ extension BodyGlowTests {
     w.demoPress(0, true); w.layoutIfNeeded()
     XCTAssertEqual(w.glow.fields, wheel)
   }
+  // MARK: The colour of the game's player
+
+  /// The browser's `playerGlowColor` and Android's `BodyGlow.player` give the same values.
+  func testAPlayersColourBecomesTheSameGlowAsInTheBrowser() {
+    let table = ["#22c7b8": "#1fb7a9", "#ff8a2b": "#f58529", "#a6d83a": "#80a72d", "#9a6bff": "#9a6bff", "#3f8cff": "#3f8cff", "#ff4a4a": "#ff4a4a",
+      "#ffd23e": "#b7972d", "#fff36b": "#a29b44", "#FFFFFF": "#969696", "#101a40": "#28409e", "#200000": "#ff0f0f", "#0000ff": "#3333ff",
+      "#ff0000": "#ff0f0f", "#00ff00": "#00d200", "#ff8000": "#ff8000", "#050505": "#424242"]
+    for (given, glow) in table {
+      let levels = BodyGlow.player(given).map(Self.rgb) ?? []
+      XCTAssertEqual("#" + levels.map { String(format: "%02x", Int($0.rounded())) }.joined(), glow, given)
+    }
+    let none: [Any?] = [nil, NSNull(), 7, ["#22c7b8"], "", "teal", "#22c7b", "#22c7b8ff", "22c7b8", "#22c7g8", "#+2c7b8", "#000000", "#030303"]
+    for value in none { XCTAssertNil(BodyGlow.player(value), String(describing: value)) }
+  }
+  /// On every kind of controller the glow keeps its falloff in the player's colour, also in one
+  /// without any red, green or blue. The body keeps its pixels, no new falloff is made, and without
+  /// a colour the finish's own grey is back.
+  @MainActor func testThePlayersColourLightsTheEdgeOfEveryController() {
+    let saved = PadLayout.Triggers.saved; defer { PadLayout.Triggers.saved = saved }
+    let scale: CGFloat = 2
+    for (name, finish, given) in [("pad:full-top", "classic", "#22c7b8"), ("pad:compact-stick-2", "graphite", "#ff8000"), ("wheel", "slate", "#9a6bff"),
+                                  ("flight", "crystal", "#ff4a4a"), ("remote-right", "classic", "#00ff00")] { autoreleasepool {
+      let v = Self.view(name, .named(finish)), g = Self.glow(v), color = BodyGlow.player(given)!, made = g.fields
+      let grey = Self.picture(v, scale: scale)
+      g.player = color
+      let lit = Self.picture(v, scale: scale), m = Self.measure(Self.geometry(v, scale: scale), lit, color: Self.rgb(color)), inside = Self.inside(v, scale: scale)
+      // The contract's 4 levels are for the grey, whose brightest channel is 76: in proportion for a colour.
+      XCTAssertLessThanOrEqual(m.profileWorst, 4 * Self.rgb(color).max()! / 76, "\(name) in \(given): \(m)")
+      XCTAssertGreaterThan(m.near, 30, "\(name) in \(given)"); XCTAssertLessThan(m.far, 6, "\(name) in \(given)")
+      XCTAssertEqual((0..<inside.count).filter { i in inside[i] == 255 && (0..<3).contains { lit[i * 4 + $0] != grey[i * 4 + $0] } }.count, 0, "\(name): pixels inside the body change")
+      XCTAssertEqual(g.fields, made, name)
+      g.player = nil
+      XCTAssertEqual(Self.picture(v, scale: scale), grey, "\(name): the grey is back")
+    } }
+  }
+  /// The colour belongs to the game's view: each view sets it, one without it brings the grey back,
+  /// the wheel and the Remote take it over, and it ends when the player leaves the game.
+  @MainActor func testThePlayersColourFollowsTheGamesViewAndEndsWithTheGame() throws {
+    let game = ControllerMode.game; defer { ControllerMode.game = game }
+    let teal = try XCTUnwrap(BodyGlow.player("#22c7b8")), red = try XCTUnwrap(BodyGlow.player("#ff4a4a"))
+    let controller = GameViewController(); controller.loadViewIfNeeded()
+    controller.render(["kind": "gamepad", "title": "Arcade", "modes": ["gamepad"], "playerColor": "#22c7b8"])
+    XCTAssertEqual(controller.pad.glow.player, teal)
+    controller.render(["kind": "gamepad", "title": "Arcade", "modes": ["wheel"], "motion": "steering", "playerColor": "#ff4a4a"])
+    XCTAssertTrue(controller.pad.mirror is WheelView); XCTAssertEqual(controller.pad.mirror?.glow.player, red)
+    controller.render(["kind": "gamepad", "title": "Arcade", "modes": ["wheel"], "motion": "steering"])
+    XCTAssertNil(controller.pad.mirror?.glow.player); XCTAssertNil(controller.pad.glow.player)
+    controller.render(["kind": "remote", "title": "Arcade", "modes": ["remote"], "stick": false, "buttons": [["id": "face.south", "label": "Fire"]], "playerColor": "#22c7b8"])
+    let remote = try XCTUnwrap(controller.pad.mirror as? RemoteView); XCTAssertEqual(remote.glow.player, teal)
+    remote.onDisconnect?()
+    XCTAssertNil(controller.pad.glow.player); XCTAssertNil(controller.pad.mirror?.glow.player)
+  }
   /// Pictures for the report: POLISH_OUT names a host folder.
   @MainActor func testCaptureGlowPictures() throws {
     guard let out = ProcessInfo.processInfo.environment["POLISH_OUT"] else { throw XCTSkip("POLISH_OUT is not set") }
@@ -431,7 +488,7 @@ extension BodyGlowTests {
     let listed = ProcessInfo.processInfo.environment["GLOW_PICTURES"]?.split(separator: ",").map { $0.split(separator: "/").map(String.init) }.filter { $0.count == 2 }.map { ($0[1], $0[0]) }
     let scale = CGFloat(Double(ProcessInfo.processInfo.environment["GLOW_PICTURES_SCALE"] ?? "3") ?? 3)
     for (name, finish) in listed ?? [("pad:full-inner", "arcade"), ("pad:full-inner", "carbon"), ("pad:full-inner", "graphite"), ("pad:full-inner", "neon"), ("pad:full-inner", "classic"), ("pad:full-inner", "snow"), ("wheel", "arcade"), ("flight", "carbon"), ("remote-right", "graphite"), ("remote-left", "midnight-six")] {
-      let v = Self.view(name, .named(finish))
+      let v = Self.view(name, .named(finish)); Self.glow(v).player = BodyGlow.player(ProcessInfo.processInfo.environment["GLOW_PLAYER"])
       for (tag, hide) in [("after", false), ("before", true)] {
         let px = Self.picture(v, scale: scale, hiding: hide ? Self.glow(v) : nil), w = Int(v.bounds.width * scale), h = Int(v.bounds.height * scale)
         let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: CGDataProvider(data: Data(px) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
