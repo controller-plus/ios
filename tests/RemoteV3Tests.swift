@@ -43,6 +43,13 @@ final class RemoteV3Tests: XCTestCase {
       for key in [layout.a]+(count == 2 ? [layout.b] : [])+(hasStick ? [layout.stick] : []) {
         XCTAssertTrue(layout.deck.insetBy(dx:16,dy:16).contains(key),"\(size), stick \(hasStick), \(key)")
       }
+      // The deck and both screens stay clear of the bright rim, which reaches three points inside the body's outline.
+      var toShell = CGAffineTransform(translationX:layout.shell.minX,y:layout.shell.minY)
+      let body = try XCTUnwrap(RemoteLayout.outline(layout.shell.size).copy(using:&toShell))
+      for (name,box,radius) in [("deck",layout.deck,layout.deckRadius),("status",layout.lcd,14),("motion",layout.aim,14)] {
+        let grown = CGPath(roundedRect:box.insetBy(dx:-4.5,dy:-4.5),cornerWidth:radius+4.5,cornerHeight:radius+4.5,transform:nil)
+        XCTAssertTrue(grown.subtracting(body).isEmpty,"\(size), left \(left), stick \(hasStick), \(count) keys: \(name) at the rim")
+      }
       RemoteSettings.hand = left ? "left" : "right"; RemoteSettings.buttons = count; RemoteSettings.stick = hasStick
       let remote = RemoteView(frame:CGRect(origin:.zero,size:size)); remote.testSafeAreaInsets = .zero; remote.layoutIfNeeded()
       let labels = descendants(remote).compactMap { $0 as? UILabel }

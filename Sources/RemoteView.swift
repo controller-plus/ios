@@ -99,14 +99,14 @@ struct RemoteLayout {
       if hasStick && buttons == 2 { candidates += [pack(86,93,horizontal:true,compact:"short"),pack(70,106,horizontal:true,compact:"narrow")] }
       if hasStick { candidates += [pack(136,32),pack(140,24)] }
       func fit(_ candidate: Pack) -> CGFloat {
-        min(portraitScale,(w-railWidth-48)/candidate.width,(h-64)/candidate.height)
+        min(portraitScale,(w-railWidth-58)/candidate.width,(h-64)/candidate.height)
       }
       packed = candidates.first { fit($0) >= portraitScale-0.001 }
         ?? candidates.dropFirst().reduce(candidates[0]) { fit($1) > fit($0) ? $1 : $0 }
       scale = fit(packed)
       railX = left ? w-26-railWidth : 26
-      let areaLeft = left ? 22 : railX+railWidth+6
-      let areaRight = left ? railX-6 : w-22
+      let areaLeft = left ? 26 : railX+railWidth+6
+      let areaRight = left ? railX-6 : w-26
       // A trigger's deck sits at the top and against the end the hand holds; the others in the middle.
       deckX = trigger ? (left ? areaLeft : areaRight-packed.width*scale) : (areaLeft+areaRight-packed.width*scale)/2
       deckY = trigger ? min(12,(h-packed.height*scale)/2) : (h-packed.height*scale)/2
@@ -138,10 +138,10 @@ struct RemoteLayout {
       packed = best!.packed; scale = best!.scale; aimHeight = best!.motionHeight
       let availableTop = aimTop+aimHeight+14
       // A trigger's deck sits low and against the side of the hand; the others high and in the middle,
-      // a little toward the hand, as far as the deck stays 29 points inside the body.
+      // a little toward the hand, as far as the deck keeps the screens' own margin.
       deckY = availableTop+max(0,availableBottom-availableTop-packed.height*scale)*(trigger ? 0.8 : 0.22)
       let side = (w-packed.width*scale)/2
-      deckX = trigger ? (sign == 1 ? w-22-packed.width*scale : 22) : side+sign*min(8,w*0.015,max(0,side-29))
+      deckX = trigger ? (sign == 1 ? w-26-packed.width*scale : 26) : side+sign*min(8,w*0.015,max(0,side-26))
     }
     func placed(_ r: CGRect) -> CGRect { r.offsetBy(dx:shellFrame.minX,dy:shellFrame.minY) }
     func control(_ id: String) -> CGRect {
@@ -170,6 +170,24 @@ struct RemoteLayout {
 }
 
 extension RemoteLayout {
+  /// The sculpted body in a box of this size, as the browser page draws it (`remoteOutline`). Its waist leaves the
+  /// thumb deck and the screens, 26 points from the box, clear of the bright rim. Sideways the lower corners are
+  /// tighter, because a screen reaches into one of them.
+  static func outline(_ size: CGSize) -> CGPath {
+    let w = size.width, h = size.height, corner: CGFloat = w > h*1.12 ? 50 : 72, bend = corner*7/12, path = UIBezierPath()
+    path.move(to: CGPoint(x:44,y:3)); path.addLine(to: CGPoint(x:w-44,y:3))
+    path.addQuadCurve(to: CGPoint(x:w-3,y:48), controlPoint: CGPoint(x:w-3,y:3))
+    path.addLine(to: CGPoint(x:w-3,y:h*0.31))
+    path.addCurve(to: CGPoint(x:w-19,y:h*0.58), controlPoint1: CGPoint(x:w-3,y:h*0.43), controlPoint2: CGPoint(x:w-22,y:h*0.47))
+    path.addLine(to: CGPoint(x:w-12,y:h*0.84))
+    path.addCurve(to: CGPoint(x:w-corner,y:h-3), controlPoint1: CGPoint(x:w-9,y:h*0.96), controlPoint2: CGPoint(x:w-bend,y:h-3))
+    path.addLine(to: CGPoint(x:corner,y:h-3))
+    path.addCurve(to: CGPoint(x:12,y:h*0.84), controlPoint1: CGPoint(x:bend,y:h-3), controlPoint2: CGPoint(x:9,y:h*0.96))
+    path.addLine(to: CGPoint(x:19,y:h*0.58))
+    path.addCurve(to: CGPoint(x:3,y:h*0.31), controlPoint1: CGPoint(x:22,y:h*0.47), controlPoint2: CGPoint(x:3,y:h*0.43))
+    path.addLine(to: CGPoint(x:3,y:48)); path.addQuadCurve(to: CGPoint(x:44,y:3), controlPoint: CGPoint(x:3,y:3)); path.close()
+    return path.cgPath
+  }
   /// The layout a Remote view asks for. `stickApart` (the view's stickHand: "other"): the stick is
   /// for the thumb of the hand that supports the far end of a phone held like a gun, so it leaves
   /// the keys' deck for the top corner: sideways at the far end, upright at the top (Kaan, 13 Nov:
@@ -221,10 +239,10 @@ extension RemoteLayout {
     func local(_ r: CGRect) -> CGRect { r.offsetBy(dx:-o.x,dy:-o.y) }
     func placed(_ r: CGRect) -> CGRect { r.offsetBy(dx:o.x,dy:o.y) }
     let deck0 = local(keys.deck), wellUnits: CGFloat = 150, clear: CGFloat = 40, least: CGFloat = 200, deckUnits = deck0.width/keys.scale
-    let s = min(keys.scale,(w-22-14-28-clear-least)/(deckUnits+wellUnits)), f = s/keys.scale
+    let s = min(keys.scale,(w-26-14-28-clear-least)/(deckUnits+wellUnits)), f = s/keys.scale
     guard min(keys.a.width,buttons == 2 ? keys.b.width : keys.a.width)*f >= 44, wellUnits*s >= 100 else { return nil }
     let r = wellUnits*s/2, deckWidth = deck0.width*f
-    let deckX = left ? 22 : w-22-deckWidth, deckY = min(12,(h-deck0.height*f)/2)
+    let deckX = left ? 26 : w-26-deckWidth, deckY = min(12,(h-deck0.height*f)/2)
     func moved(_ rect: CGRect) -> CGRect {
       let c = local(rect), size = c.width*f
       return placed(CGRect(x:deckX+(c.midX-deck0.minX)*f-size/2,y:deckY+(c.midY-deck0.minY)*f-size/2,width:size,height:size))
@@ -823,26 +841,15 @@ final class RemoteView: UIView, ControlSurface {
     shell.frame = l.shell
     pressLight.frame = shell.frame
     bodyGradient.frame = shell.bounds
-    let w = shell.bounds.width, h = shell.bounds.height, path = UIBezierPath()
-    path.move(to: CGPoint(x:44,y:3)); path.addLine(to: CGPoint(x:w-44,y:3))
-    path.addQuadCurve(to: CGPoint(x:w-3,y:48), controlPoint: CGPoint(x:w-3,y:3))
-    path.addLine(to: CGPoint(x:w-3,y:h*0.31))
-    path.addCurve(to: CGPoint(x:w-25,y:h*0.58), controlPoint1: CGPoint(x:w-3,y:h*0.43), controlPoint2: CGPoint(x:w-29,y:h*0.47))
-    path.addLine(to: CGPoint(x:w-16,y:h*0.84))
-    path.addCurve(to: CGPoint(x:w-72,y:h-3), controlPoint1: CGPoint(x:w-12,y:h*0.96), controlPoint2: CGPoint(x:w-42,y:h-3))
-    path.addLine(to: CGPoint(x:72,y:h-3))
-    path.addCurve(to: CGPoint(x:16,y:h*0.84), controlPoint1: CGPoint(x:42,y:h-3), controlPoint2: CGPoint(x:12,y:h*0.96))
-    path.addLine(to: CGPoint(x:25,y:h*0.58))
-    path.addCurve(to: CGPoint(x:3,y:h*0.31), controlPoint1: CGPoint(x:29,y:h*0.47), controlPoint2: CGPoint(x:3,y:h*0.43))
-    path.addLine(to: CGPoint(x:3,y:48)); path.addQuadCurve(to: CGPoint(x:44,y:3), controlPoint: CGPoint(x:3,y:3)); path.close()
-    shellMask.frame = shell.bounds; shellMask.path = path.cgPath
+    let w = shell.bounds.width, h = shell.bounds.height, outline = RemoteLayout.outline(shell.bounds.size)
+    shellMask.frame = shell.bounds; shellMask.path = outline
     edgeGradient.frame = shell.bounds
-    shellEdge.frame = shell.bounds; shellEdge.path = path.cgPath
+    shellEdge.frame = shell.bounds; shellEdge.path = outline
     var inset = CGAffineTransform(translationX:4,y:4).scaledBy(x:(w-8)/w,y:(h-8)/h)
-    shellInset.frame = shell.bounds; shellInset.path = path.cgPath.copy(using:&inset)
+    shellInset.frame = shell.bounds; shellInset.path = outline.copy(using:&inset)
     deck.frame = l.deck; deck.layer.cornerRadius = l.deckRadius
     // The raised deck stays inside the painted mould, including its six-point rim.
-    let paintedShell=path.cgPath.union(path.cgPath.copy(strokingWithWidth:6,lineCap:.butt,lineJoin:.miter,miterLimit:10))
+    let paintedShell=outline.union(outline.copy(strokingWithWidth:6,lineCap:.butt,lineJoin:.miter,miterLimit:10))
     // The glow follows the mould as painted, rim included; one glow point is one unit of the
     // Remote's own layout scale.
     var onView = CGAffineTransform(translationX: l.shell.minX, y: l.shell.minY)
@@ -881,13 +888,13 @@ final class RemoteView: UIView, ControlSurface {
     let effectKey = "\(shell.bounds)|\(brand.frame)|\(ribs.frame)|\(theme.id)|\(effects)|\(UIAccessibility.isReduceMotionEnabled)|\(contentScaleFactor)"
     if effectKey != effectLayoutKey {
       effectLayoutKey = effectKey
-      materialLayer.frame=shell.bounds;materialLayer.painter={ [weak self] ctx in guard let self else{return};LookMaterial.paint(ctx,path.cgPath,self.theme) };materialLayer.setNeedsDisplay()
+      materialLayer.frame=shell.bounds;materialLayer.painter={ [weak self] ctx in guard let self else{return};LookMaterial.paint(ctx,outline,self.theme) };materialLayer.setNeedsDisplay()
       brand.layer.displayIfNeeded()
       ribs.layer.displayIfNeeded()
       bodyEffectLayer.frame = shell.bounds
-      finishFX.configure(theme:theme,outline:path.cgPath,size:shell.bounds.size,enabled:effects && !UIAccessibility.isReduceMotionEnabled,scale:contentScaleFactor)
-      bodyEffectLayer.mask = FinishEffectLayer.shellMask(outline: path.cgPath, size: shell.bounds.size, scale: contentScaleFactor)
-      pressLight.mask = FinishEffectLayer.shellMask(outline: path.cgPath, size: shell.bounds.size, scale: contentScaleFactor)
+      finishFX.configure(theme:theme,outline:outline,size:shell.bounds.size,enabled:effects && !UIAccessibility.isReduceMotionEnabled,scale:contentScaleFactor)
+      bodyEffectLayer.mask = FinishEffectLayer.shellMask(outline: outline, size: shell.bounds.size, scale: contentScaleFactor)
+      pressLight.mask = FinishEffectLayer.shellMask(outline: outline, size: shell.bounds.size, scale: contentScaleFactor)
     }
 
     updatePointer()
