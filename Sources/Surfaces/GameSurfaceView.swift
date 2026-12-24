@@ -73,6 +73,15 @@ final class GameSurfaceView: UIView {
   func isKeyDown(_ id: String) -> Bool {
     localPresses.values.contains(id) || pointers.values.contains { $0.id == id }
   }
+  /// The keyboard's keys under a finger. A letter that Shift renamed stays down until its finger lifts.
+  func boardKeysDown(_ part: SurfacePart) -> Set<String> {
+    let held = pointers.values.filter { $0.kind == .board }
+    guard !held.isEmpty else { return [] }
+    return Set(boardHits(part).compactMap { key,rect in
+      let now = Target(kind:.board,node:part.node,rect:rect,id:part.path + "/" + key.id,board:key,sheet:"\(language ?? "")/\(page)")
+      return held.contains { $0.id == now.id || $0.renamed(now) } ? now.id : nil
+    })
+  }
   private var accent: (source: Target, pointer: AnyHashable?, selected: String?)?
   /// The touch targets of the round MENU and quick keys beside each LCD: the accent chooser stays clear of them.
   private var roundKeys: [CGRect] {
@@ -355,7 +364,8 @@ final class GameSurfaceView: UIView {
       case "keys":
         for (key,rect) in SurfaceModel.keyGrid(n,r) { var look = key; look.disabled = connectionSuspended || key.disabled || key.send.map { toggles[$0] == nil } == true; paintKey(ctx,look,rect,n.shape,isKeyDown(part.path + "/" + key.id),key.toggle.map { toggles[$0] == key.id } ?? key.selected) }
       case "keyboard":
-        for (key,rect) in boardKeys(part) where key.kind != "gap" { var look = boardLook(key,n); look.disabled = look.disabled || connectionSuspended; look.label = Self.printedLetters(key,look.label,language:language); paintKey(ctx,look,rect,"square",isKeyDown(part.path + "/" + key.id)) }
+        let down = boardKeysDown(part)
+        for (key,rect) in boardKeys(part) where key.kind != "gap" { var look = boardLook(key,n); look.disabled = look.disabled || connectionSuspended; look.label = Self.printedLetters(key,look.label,language:language); paintKey(ctx,look,rect,"square",down.contains(part.path + "/" + key.id) || isKeyDown(part.path + "/" + key.id)) }
       case "trackpad":
         SurfacePaint.trackpadTouches(ctx,r,trackpad.fingers.values.map(\.at),dragging:trackpad.dragging)
       case "canvas":

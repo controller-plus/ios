@@ -31,6 +31,14 @@ final class ControllerRound3Tests: XCTestCase {
       XCTAssertEqual(session.generation,generation); XCTAssertEqual(session.issue?.code,expected)
     }
   }
+  /// After a gap in the Wi-Fi an older relay says 4003 to a phone whose seat it still keeps. The app comes back.
+  @MainActor func testARelayThatOnlyMissedThePhoneKeepsItsSeat() throws {
+    let session = ControllerSession(); defer { session.close() }
+    session.pairing = try Pairing("http://127.0.0.1:49636/#v=1&room=ROUND3&token=local-round3-placeholder-0000")
+    session.closed = false; session.ready = true
+    session.receiveFailed(NSError(domain:"Round3",code:1),closeCode:4003,current:session.generation,reason:"Connection timed out")
+    XCTAssertFalse(session.closed); XCTAssertFalse(session.ready); XCTAssertNotNil(session.pairing)
+  }
   func testGamesChooseTheFirstSupportedModeAndRespectPlayerChanges() {
     var selection = GameModeSelection()
     func view(_ title: String, _ modes: [String]) -> [String: Any] { ["kind":"gamepad","title":title,"modes":modes] }

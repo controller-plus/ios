@@ -107,8 +107,14 @@ final class SurfaceTests: XCTestCase {
     func tap(_ id: String) throws { let p = try at(id); surface.beginTouch("tap",at:p); surface.endTouch("tap",at:p) }
     try tap("shift:")
     let h = try at("char:H"), i = try at("char:I")
+    let board = try XCTUnwrap(surface.layout?.parts.first { $0.node.type == "keyboard" })
+    func down() -> [String] { surface.boardKeysDown(board).map { String($0.split(separator:"/").last ?? "") }.sorted() }
     surface.beginTouch(1,at:h); surface.beginTouch(2,at:i)
-    surface.endTouch(1,at:h); surface.endTouch(2,at:i)
+    XCTAssertEqual(down(),["char:H","char:I"])
+    surface.endTouch(1,at:h)
+    XCTAssertEqual(down(),["char:i"],"The held key has a small letter now and still looks pressed")
+    surface.endTouch(2,at:i)
+    XCTAssertEqual(down(),[])
     XCTAssertEqual(surface.text.value,"Hi")
     let k = try at("char:k")
     surface.beginTouch(1,at:k); try tap("page:"); surface.endTouch(1,at:k)

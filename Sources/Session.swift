@@ -1114,6 +1114,8 @@ extension PeerLink: NegotiatingPeer {}
   }
   func receiveFailed(_ error: Error, closeCode: Int, current: Int, reason: String = "") {
     guard current == generation, !closed else { return }
+    // A relay from before 24 December 2026 sends 4003, the end, to a phone that only fell silent. The seat is still there.
+    let closeCode = closeCode == 4003 && reason == "Connection timed out" ? 4010 : closeCode
     if trustDelegate?.identityChanged == true { pinChanged(current: current); return }
     // A paired takeover's relay removal is recoverable if its candidate dies. Explicit
     // owner removal/revocation is handled above and cancels the probe before this callback.

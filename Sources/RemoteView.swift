@@ -137,9 +137,11 @@ struct RemoteLayout {
       }
       packed = best!.packed; scale = best!.scale; aimHeight = best!.motionHeight
       let availableTop = aimTop+aimHeight+14
-      // A trigger's deck sits low and against the side of the hand; the others high and in the middle.
+      // A trigger's deck sits low and against the side of the hand; the others high and in the middle,
+      // a little toward the hand, as far as the deck stays 29 points inside the body.
       deckY = availableTop+max(0,availableBottom-availableTop-packed.height*scale)*(trigger ? 0.8 : 0.22)
-      deckX = trigger ? (sign == 1 ? w-22-packed.width*scale : 22) : (w-packed.width*scale)/2+sign*min(8,w*0.015)
+      let side = (w-packed.width*scale)/2
+      deckX = trigger ? (sign == 1 ? w-22-packed.width*scale : 22) : side+sign*min(8,w*0.015,max(0,side-29))
     }
     func placed(_ r: CGRect) -> CGRect { r.offsetBy(dx:shellFrame.minX,dy:shellFrame.minY) }
     func control(_ id: String) -> CGRect {
