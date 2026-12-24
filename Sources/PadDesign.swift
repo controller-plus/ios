@@ -1001,6 +1001,15 @@ enum Paint {
     var move = CGAffineTransform(translationX: -box.midX, y: -letterMidY(text, font: font, ink: box)).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: center.x, y: center.y))
     return path.copy(using: &move) ?? path
   }
+  /// A name on a round key of radius `r`, centred on `c` and never wider than 1.65 r, as in the
+  /// browser: a long one gets a little smaller, then narrower.
+  static func keyName(_ text: String, font: UIFont, center c: CGPoint, radius r: CGFloat) -> CGPath {
+    let path = glyphs(text, font: font, center: c), width = path.isEmpty ? 0 : path.boundingBoxOfPath.width
+    guard width > r * 1.65 else { return path }
+    let k = r * 1.65 / width
+    var fit = CGAffineTransform(translationX: c.x, y: c.y).scaledBy(x: k, y: max(k, 0.75)).translatedBy(x: -c.x, y: -c.y)
+    return path.copy(using: &fit) ?? path
+  }
   /// Where `text`'s ink is centred up and down: the middle of its letters without their accents, so
   /// a Ş's cedilla or an İ's dot hangs outside the centring like a descender instead of lifting or
   /// dropping the word (PAYLAŞ sat high on SHARE). `ink` is the text's own ink box, set the same way.

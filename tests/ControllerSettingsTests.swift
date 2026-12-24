@@ -178,7 +178,17 @@ final class ControllerSettingsTests: XCTestCase {
     XCTAssertEqual(controller.pad.letter(0),"B")
     controller.applyControllerSettings(["labels":"auto"])
     XCTAssertEqual(controller.pad.letter(0),"B")
-    for bad in ["", "abc", "ABC", [UInt32(0x41),0x0a].compactMap(UnicodeScalar.init).map(String.init).joined(), [UInt32(0x41),0x202e].compactMap(UnicodeScalar.init).map(String.init).joined(),String(UnicodeScalar(0xff21)!)] {
+    // A game can also name the keys with words of up to eight characters, as in the browser.
+    let words = ["face.south":"PRIZE", "face.east":"GO 2X", "face.west":"A", "face.north":"BACK-UPS"]
+    controller.render(["kind":"gamepad", "labels":"standard", "faceLabels":words])
+    XCTAssertEqual((0..<4).map(controller.pad.letter),["PRIZE","GO 2X","A","BACK-UPS"])
+    XCTAssertEqual((0..<4).map(flight.letter),["PRIZE","GO 2X","A","BACK-UPS"])
+    controller.applyControllerSettings(["labels":"playstation"])
+    XCTAssertEqual((0..<4).map { controller.pad.legend($0) },[.text("PRIZE"),.text("GO 2X"),.shape(.cross),.text("BACK-UPS")],"With shapes shown, words stay words")
+    let named = try XCTUnwrap(controller.pad.accessibilityElements).compactMap { $0 as? UIAccessibilityElement }
+    XCTAssertEqual(named.first(where:{ $0.accessibilityIdentifier == "face.south" })?.accessibilityLabel,"Button PRIZE")
+    controller.applyControllerSettings(["labels":"auto"])
+    for bad in ["", "abc", "Prize", "NINE LONG", " GO", "-GO", "GO!", [UInt32(0x41),0x0a].compactMap(UnicodeScalar.init).map(String.init).joined(), [UInt32(0x41),0x202e].compactMap(UnicodeScalar.init).map(String.init).joined(),String(UnicodeScalar(0xff21)!)] {
       var invalid = labels; invalid["face.south"] = bad
       XCTAssertNil(FaceLabels.of(invalid))
     }

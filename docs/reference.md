@@ -39,6 +39,10 @@ Remote adds a 3DoF motion controller beside Gamepad, Wheel and Flight. Its 3D ph
 
 Open **Menu** on your phone to choose a layout. The same screen changes for games with custom controls.
 
+![A gamepad whose four round keys say DASH, FIRE, SWAP and JUMP](images/key-words.webp)
+
+A game can print its own words on the round keys of the gamepad, wheel and flight stick, so you see what each key does. Your choice under **Button letters** applies again when the game ends. Making a game? [Name the keys with `faceLabels`](https://controller.plus/docs/input-api#gamepad-wheel-flight-and-remote).
+
 A game with several players can give you a name and a color. The name, such as `P1 TEAL`, appears on the controller's screen, and the edge around the gamepad, wheel, flight stick or Remote glows in the color. Both end when you leave the game. Making a game? [Send the name and the color with your view](https://controller.plus/docs/private-views).
 
 ## Purchases and validation

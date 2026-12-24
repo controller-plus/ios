@@ -421,7 +421,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     }
   }
   private func paintFire(_ ctx: CGContext) {
-    Kit.faceKey(ctx, center: fireC, radius: fireR, color: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], legend: .text(tr("FIRE")), labelColor: theme.mixed ? theme.labels[1] : .white, down: fireDown, neon: theme.controlFX == .neon && !theme.mixed, mixed: theme.mixed, rim: theme.buttonRims[1])
+    Kit.faceKey(ctx, center: fireC, radius: fireR, color: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], legend: .text(tr("FIRE")), labelColor: theme.mixed ? theme.labels[1] : .white, down: fireDown, neon: theme.controlFX == .neon && !theme.mixed, mixed: theme.mixed, rim: theme.buttonRims[1], ownWord: true)
   }
   private func paintKey(_ ctx: CGContext, _ i: Int) {
     let k = keys[i]

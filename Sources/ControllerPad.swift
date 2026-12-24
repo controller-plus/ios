@@ -109,7 +109,7 @@ final class ControllerPad: UIView {
   var labelSet = FaceLabelSet.classic {
     didSet {
       if oldValue != labelSet {
-        faces.forEach { $0?.setNeedsDisplay() }
+        redrawKeyNames()
         // VoiceOver names follow the printed letters or shapes.
         buildAccessibility()
         // The home's footer draws the key that plays, which can change with the marking.
@@ -126,9 +126,16 @@ final class ControllerPad: UIView {
   }
   var faceLabels: [String]? {
     didSet {
-      if oldValue != faceLabels { faces.forEach { $0?.setNeedsDisplay() }; buildAccessibility() }
+      if oldValue != faceLabels { redrawKeyNames(); buildAccessibility() }
       mirror?.faceLabels = faceLabels
     }
+  }
+  /// The face keys and, on a pad a game built from parts, the keys that stand in for them. A
+  /// caption that repeats its key's name is left out, so the captions follow too.
+  private func redrawKeyNames() {
+    faces.forEach { $0?.setNeedsDisplay() }
+    partLayers.values.forEach { $0.setNeedsDisplay() }
+    if !captions.isEmpty { fittings.setNeedsDisplay() }
   }
   var instruments = GamepadInstruments() { didSet { screen.gameLines = instruments.lcd; mirror?.instruments = instruments } }
   /// The game's colour for this phone's player (`BodyGlow.player`): the edge around the controller
@@ -153,7 +160,7 @@ final class ControllerPad: UIView {
   }
   #if DEBUG
   /// Pixel tests compare a face button with and without its letter or shape.
-  var legendsHidden = false { didSet { if oldValue != legendsHidden { faces.forEach { $0?.setNeedsDisplay() } } } }
+  var legendsHidden = false { didSet { if oldValue != legendsHidden { redrawKeyNames() } } }
   #endif
   var twoButtons = false { didSet { if oldValue != twoButtons { reset(); rebuild() } } }
   var analog = false { didSet { if oldValue != analog { reset(); rebuild() } } }
@@ -714,7 +721,8 @@ final class ControllerPad: UIView {
     if layout.kind != .console {
       for (id, rect) in layout.captionBoxes {
         guard let caption = captions[id], !caption.isEmpty else { continue }
-        if let own = layout.compact?.labels[id], own.trimmingCharacters(in:.whitespacesAndNewlines).caseInsensitiveCompare(caption.trimmingCharacters(in:.whitespacesAndNewlines)) == .orderedSame { continue }
+        // The key already says it: the same word under it is noise.
+        if let own = printedName(id), own.trimmingCharacters(in:.whitespacesAndNewlines).caseInsensitiveCompare(caption.trimmingCharacters(in:.whitespacesAndNewlines)) == .orderedSame { continue }
         let word = caption.uppercased(), base = rect.height*0.8
         let size = max(rect.height*0.48,min(base,base*rect.width/max(1,SurfacePaint.textWidth(word,base,true))))
         SurfacePaint.label(ctx,word,rect.midX,rect.midY,size,t.print,pixel:true,maxWidth:rect.width,deboss:true)
@@ -785,7 +793,7 @@ final class ControllerPad: UIView {
       let e = parts.pods[c.element]
       paintStickCap(ctx, center: c.center, well: e.well, cap: e.cap, value: partStickValue(c), held: partStickClicked(c))
     case .button:
-      paintCap(ctx, center: c.center, radius: c.cap, colour: c.control.color ?? 0, legend: partLegend(c), down: partHeld(c), compactLabel: false, fitted: true)
+      paintCap(ctx, center: c.center, radius: c.cap, colour: c.control.color ?? 0, legend: partLegend(c), down: partHeld(c), compactLabel: false)
     }
   }
   /// What a part button's cap shows: its own name (A B C X Y Z, 1 to 9, or a game's), else the
@@ -1114,11 +1122,20 @@ final class ControllerPad: UIView {
     if let own = layout.compact?.labels[CompactPad.faceIDs[position]], !own.isEmpty { return .text(own) }
     return legend(faceIndex(position))
   }
+  /// The letter or word on the key that `id` captions, if it shows one.
+  private func printedName(_ id: String) -> String? {
+    let legend: FaceLegend?
+    if let parts = layout.parts { legend = parts.controls.first { $0.kind == .button && $0.target == id }.map(partLegend) } else {
+      legend = CompactPad.faceIDs.firstIndex(of: id).map(faceLegend)
+    }
+    if case .text(let name) = legend { return name }
+    return nil
+  }
   /// The letter, word or shape as a filled outline, so every finish inks all three the same way.
   /// A shape is sized and weighted like the letter it replaces.
-  private func faceMark(_ legend: FaceLegend, font: UIFont, center: CGPoint) -> CGPath {
+  private func faceMark(_ legend: FaceLegend, font: UIFont, center: CGPoint, radius: CGFloat) -> CGPath {
     switch legend {
-    case .text(let text): return Paint.glyphs(text, font: font, center: center)
+    case .text(let text): return Paint.keyName(text, font: font, center: center, radius: radius)
     case .shape(let shape): return FaceShapePath.outline(shape, center: center, letterFont: font)
     }
   }
@@ -1127,9 +1144,9 @@ final class ControllerPad: UIView {
     paintCap(ctx, center: c, radius: layout.faceButtonRadius, colour: position, legend: faceLegend(position), down: pressed.buttons[faceIndex(position)] > 0.5, compactLabel: layout.kind == .compact, icon: menuIcon(position))
   }
   /// A face button's cap, built-in or a part's: `colour` is the finish's button colour (top, right,
-  /// bottom, left). A part's name is fitted as the kit fits it: 1.02 r tall (0.5 r for three
-  /// characters), at most 1.65 r wide.
-  private func paintCap(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, colour position: Int, legend: FaceLegend, down: Bool, compactLabel: Bool, fitted: Bool = false, icon: MenuKeyIcon? = nil) {
+  /// bottom, left). Names are sized as in the browser: 1.02 r tall, a game's word 0.5 r, and never
+  /// wider than 1.65 r.
+  private func paintCap(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, colour position: Int, legend: FaceLegend, down: Bool, compactLabel: Bool, icon: MenuKeyIcon? = nil) {
     let color = icon?.cap ?? theme.buttons[position], ink = icon == nil ? theme.labels[position] : .white, circle = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil)
     Paint.drop(ctx, circle, offset: CGSize(width: 0, height: down ? 1 : 6), blur: down ? 2 : 8, color: UIColor.black.withAlphaComponent(0.55))
     ctx.translateBy(x: 0, y: down ? 4 : 0)
@@ -1176,12 +1193,8 @@ final class ControllerPad: UIView {
       }
       return
     }
-    let face = Paint.rounded(r * (fitted && legend.name.count > 2 ? 0.5 : 1.02), .heavy)
-    var letter = icon.map { $0.outline(center: c, radius: r, stroke: FaceShapePath.stem(face)) } ?? faceMark(legend, font: face, center: c)
-    if fitted, case .text = legend, letter.boundingBoxOfPath.width > r * 1.65 {
-      var squeeze = CGAffineTransform(translationX: c.x, y: c.y).scaledBy(x: r * 1.65 / letter.boundingBoxOfPath.width, y: 1).translatedBy(x: -c.x, y: -c.y)
-      letter = letter.copy(using: &squeeze) ?? letter
-    }
+    let face = Paint.rounded(r * (legend.isWord ? 0.5 : 1.02), .heavy)
+    let letter = icon.map { $0.outline(center: c, radius: r, stroke: FaceShapePath.stem(face)) } ?? faceMark(legend, font: face, center: c, radius: r)
     ctx.addPath(letter)
     ctx.setFillColor((neon ? UIColor.white : ink).withAlphaComponent(theme.mixed ? 1 : 0.94).cgColor)
     if neon { ctx.setShadow(offset: .zero, blur: 6, color: color.cgColor) }

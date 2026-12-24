@@ -497,6 +497,91 @@ final class ShapesTests: XCTestCase {
     XCTAssertEqual(Set(keys.filter { ($0.accessibilityIdentifier ?? "").contains(".button") }.compactMap(\.accessibilityLabel)), ["Circle", "Square", "Triangle"])
   }
 
+  /// The round keys that show a name, in picture coordinates, each with the standard button it sends.
+  @MainActor private func roundKeys(_ view: UIView) -> [(index: Int, centre: CGPoint, radius: CGFloat)] {
+    guard let p = view as? ControllerPad else {
+      return (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }.compactMap { e in
+        guard let id = e.accessibilityIdentifier, id.contains(".button"), let index = Int(id.suffix(1)) else { return nil }
+        let f = e.accessibilityFrameInContainerSpace
+        return (index, CGPoint(x: f.midX, y: f.midY), f.width / 2)
+      }
+    }
+    let l = p.layout, k = p.drawnRect.width / l.size.width
+    func at(_ c: CGPoint) -> CGPoint { CGPoint(x: p.drawnRect.minX + c.x * k, y: p.drawnRect.minY + c.y * k) }
+    if let parts = l.parts {
+      return parts.controls.filter { $0.kind == .button }.compactMap { c in
+        FaceLabels.positions.firstIndex(of: c.control.sends ?? "").map { ($0, at(c.center), c.cap * k) }
+      }
+    }
+    return l.facePositions.enumerated().compactMap { position, c in c.map { ([3, 1, 0, 2][position], at($0), l.faceButtonRadius * k) } }
+  }
+  /// WORDS_OUT names a folder for the pictures.
+  @MainActor func testAGamesWordsFitEveryRoundKey() throws {
+    let triggers = PadLayout.Triggers.saved; defer { PadLayout.Triggers.saved = triggers }
+    let words = try XCTUnwrap(FaceLabels.of(["face.south": "PRIZE", "face.east": "ASTEROID", "face.west": "GO 2X", "face.north": "WWWWWWWW"]))
+    func fits(_ view: UIView, _ name: String, keys expected: Int, hide: (Bool) -> Void) throws {
+      hide(true); let blank = Pixels(image(view)); hide(false)
+      let picture = image(view), marked = Pixels(picture), keys = roundKeys(view)
+      if let out = ProcessInfo.processInfo.environment["WORDS_OUT"] { try picture.pngData()!.write(to: URL(fileURLWithPath: out).appendingPathComponent("words-\(name).png")) }
+      XCTAssertEqual(keys.count, expected, name)
+      for key in keys {
+        let word = words[key.index], tag = "\(word) on the \(name) keys"
+        let found = try XCTUnwrap(ink(marked, blank, cap: key.centre, radius: key.radius), tag), at = found.coverage.filter { $0.value >= 0.5 }.keys
+        let xs = at.map { $0 % marked.w }, ys = at.map { $0 / marked.w }
+        let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()! + 1, height: ys.max()! - ys.min()! + 1)
+        XCTAssertLessThanOrEqual(box.width, key.radius * 1.65 + 2, tag + " is too wide")
+        XCTAssertGreaterThan(box.width, key.radius, tag + " uses the room it has")
+        XCTAssertGreaterThan(box.height, key.radius * 0.15, tag + " is too small to read")
+        XCTAssertEqual(box.midX, key.centre.x, accuracy: 1.5, tag); XCTAssertEqual(box.midY, key.centre.y, accuracy: 1.5, tag)
+      }
+    }
+    for (layout, count) in [("classic", 4), ("full-inner", 4), ("two-buttons", 2)] {
+      let p = pad(layout) { $0.skinName = "classic" }; p.faceLabels = words
+      try fits(p, layout, keys: count) { p.legendsHidden = $0 }
+    }
+    let compact = ControllerPad(frame: CGRect(x: 0, y: 0, width: 1000, height: 450)); compact.animation = false
+    compact.compact = CompactPad(move: "stick", labels: ["face.south": "", "face.east": ""], start: true); compact.faceLabels = words; compact.layoutIfNeeded()
+    try fits(compact, "compact", keys: compact.layout.facePositions.compactMap { $0 }.count) { compact.legendsHidden = $0 }
+    let parts = PartsTests.pad(PartsChoice(left: "buttons-4", right: "dpad", shoulders: "lr"), size: CGSize(width: 1000, height: 450)); parts.faceLabels = words
+    try fits(parts, "parts", keys: 4) { parts.legendsHidden = $0 }
+    let surfaces: [(String, DrawnSurface, Int)] = [("wheel", WheelView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460)), 4), ("flight", FlightView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460)), 3)]
+    for (name, v, count) in surfaces {
+      v.effects = false; v.faceLabels = words; v.layoutIfNeeded()
+      try fits(v, name, keys: count) { v.legendsHidden = $0 }
+    }
+  }
+  /// BOOST on the key needs no BOOST under it. A caption that says more stays.
+  @MainActor func testACaptionThatRepeatsItsKeyIsLeftOut() {
+    let triggers = PadLayout.Triggers.saved; defer { PadLayout.Triggers.saved = triggers }
+    let parts = PartsTests.pad(PartsChoice(left: "buttons-4", right: "dpad", shoulders: "lr"), size: CGSize(width: 1000, height: 450))
+    for p in [pad("full-inner") { $0.skinName = "classic" }, parts] {
+      func picture(_ captions: [String: String]) -> [UInt8] { p.captions = captions; return Pixels(image(p)).bytes }
+      p.faceLabels = ["BOOST", "BRAKE", "DRIFT", "RESET"]
+      let bare = picture([:])
+      XCTAssertEqual(picture(["face.south": "Boost", "face.east": "Brake"]), bare)
+      XCTAssertNotEqual(picture(["face.west": "Hold to drift"]), bare)
+      // The caption comes back with the letters, when the game stops naming the keys.
+      _ = picture(["face.south": "Boost"]); p.faceLabels = nil
+      XCTAssertNotEqual(Pixels(image(p)).bytes, picture([:]))
+    }
+  }
+  /// A key on a pad built from parts shows its shape as large as the normal gamepad does.
+  @MainActor func testShapesAreFullSizeOnAPadBuiltFromParts() {
+    let triggers = PadLayout.Triggers.saved; defer { PadLayout.Triggers.saved = triggers }
+    let p = PartsTests.pad(PartsChoice(left: "buttons-4", right: "dpad", shoulders: "lr"), size: CGSize(width: 1000, height: 450))
+    p.legendsHidden = true; let blank = image(p); p.legendsHidden = false
+    p.labelSet = .standard; let letters = image(p)
+    p.labelSet = .playstation; let shapes = image(p)
+    var tally = Tally()
+    let caps = roundKeys(p).compactMap { key -> Cap? in
+      guard case .shape(let shape) = p.legend(key.index) else { return nil }
+      return Cap(name: "part\(key.index)", centre: key.centre, radius: key.radius, shape: shape, unit: key.radius, stroke: FaceShapePath.stem(Paint.rounded(key.radius * 1.02, .heavy)))
+    }
+    XCTAssertEqual(caps.map(\.shape.rawValue).sorted(), ["circle", "cross", "square", "triangle"])
+    measure("parts", blank: blank, letters: letters, shapes: shapes, caps: caps, into: &tally)
+    XCTAssertEqual(tally.failures, [])
+  }
+
   // MARK: The settings row, the LCD's words and spoken names
 
   @MainActor func testTheFinishShelvesHintDrawsTheMenuKeys() {

@@ -68,6 +68,11 @@ enum FaceLegend: Equatable {
     case .shape(let shape): return shape.shownName
     }
   }
+  /// A game's word such as PRIZE, printed smaller than a letter or a short name such as L2.
+  var isWord: Bool {
+    if case .text(let text) = self { return text.count > 2 }
+    return false
+  }
   /// Spoken by VoiceOver: "Button A", or the shape's own name.
   var spokenName: String {
     switch self {
@@ -89,15 +94,16 @@ enum FaceLabelChoice {
     ["classic", "B at the bottom (Nintendo style)"], ["playstation", "Shapes (PlayStation style)"]]
 }
 
-/// Game-provided letters are accepted as a complete set, exactly as in the browser.
+/// Game-provided letters or words are accepted as a complete set, exactly as in the browser: up to
+/// eight characters from A to Z, digits, spaces and hyphens, beginning with a letter or digit.
 enum FaceLabels {
   static let positions = ["face.south", "face.east", "face.west", "face.north"]
   static func of(_ raw: Any?) -> [String]? {
     guard let labels = raw as? [String: Any] else { return nil }
     var result: [String] = []
     for position in positions {
-      guard let label = labels[position] as? String, (1...2).contains(label.utf8.count),
-        label.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) }) else { return nil }
+      guard let label = labels[position] as? String, (1...8).contains(label.utf8.count), label.first != " ", label.first != "-",
+        label.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) || $0 == 32 || $0 == 45 }) else { return nil }
       result.append(label)
     }
     return result

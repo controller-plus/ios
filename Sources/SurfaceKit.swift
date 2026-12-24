@@ -341,7 +341,8 @@ enum Kit {
     ctx.fillPath(using: .evenOdd)
   }
   /// A glossy face key with its letter, word or shape optically centred (the pad's buttons, anywhere).
-  static func faceKey(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, color: UIColor, legend: FaceLegend, labelColor: UIColor, down: Bool, neon: Bool, mixed: Bool = false, rim: UIColor? = nil, legendHidden: Bool = false) {
+  /// `ownWord` is FIRE, the app's own word, which keeps its size in every language.
+  static func faceKey(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, color: UIColor, legend: FaceLegend, labelColor: UIColor, down: Bool, neon: Bool, mixed: Bool = false, rim: UIColor? = nil, legendHidden: Bool = false, ownWord: Bool = false) {
     let circle = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil)
     Paint.drop(ctx, circle, offset: CGSize(width: 0, height: down ? 1 : 6), blur: down ? 2 : 8, color: UIColor.black.withAlphaComponent(0.55))
     ctx.saveGState()
@@ -372,6 +373,7 @@ enum Kit {
     if legendHidden { ctx.restoreGState(); return }
     let letter: CGPath
     switch legend {
+    case .text(let word) where legend.isWord && !ownWord: letter = Paint.keyName(word, font: Paint.rounded(r * (word.count > 4 ? 0.5 : 0.62), .heavy), center: c, radius: r)
     case .text(let label): letter = Paint.glyphs(label, font: Paint.rounded(r * (label.count > 1 ? 0.62 : 1.02), .heavy), center: c, fit: r * 1.7)
     // A shape takes a single letter's place, at that letter's size and stem weight.
     case .shape(let shape): letter = FaceShapePath.outline(shape, center: c, letterFont: Paint.rounded(r * 1.02, .heavy))
@@ -550,7 +552,7 @@ class DrawnSurface: UIView {
   /// one unless B is printed there), as this controller paints it, for the LCD to draw.
   var playKey: LCDKey? {
     let index = labelSet.confirmsAtBottom ? 0 : 1, position = colourPosition(index)
-    return LCDKey(mark: .legend(legend(index)), cap: theme.buttons[position], ink: theme.labels[position])
+    return LCDKey(mark: .legend(FaceLabels.legend(index, set: labelSet, custom: nil)), cap: theme.buttons[position], ink: theme.labels[position])
   }
   var onInput: ((Controls) -> Void)?
   var touchAt: Double?
