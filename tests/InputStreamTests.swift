@@ -83,6 +83,20 @@ final class InputStreamTests: XCTestCase {
     XCTAssertEqual(sent.buttons[7],0.75)
   }
 
+  /// A game opens the cockpit while the phone still points at the TV: that is not the hold to fly from.
+  func testLevelIsTheFirstFlyingHoldNotTheFirstReading() {
+    var hold = FlyingHold()
+    XCTAssertNil(hold.settle(roll: 0, pitch: 0, at: 0), "aimed like a gun, on its long edge")
+    XCTAssertNil(hold.settle(roll: 0, pitch: 1, at: 1.2), "and resting there")
+    XCTAssertNil(hold.settle(roll: 60, pitch: 30, at: 1.4), "on its way")
+    XCTAssertNil(hold.settle(roll: 3, pitch: 44, at: 1.6))
+    XCTAssertNil(hold.settle(roll: 2, pitch: 46, at: 1.8), "not at rest yet")
+    XCTAssertEqual(hold.settle(roll: 2, pitch: 45, at: 1.95), 45)
+    hold = FlyingHold()
+    XCTAssertNil(hold.settle(roll: 0, pitch: 88, at: 0))
+    XCTAssertEqual(hold.settle(roll: 0, pitch: 88, at: 2.6), FlyingHold.usual, "no flying hold in sight: the usual one")
+  }
+
   /// The lever stays where it was while the menu, Control Center or a dropped connection lets go
   /// of everything, and the game gets its position again afterwards.
   @MainActor func testTheThrottleReturnsAfterEveryPause() throws {

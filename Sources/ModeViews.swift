@@ -110,8 +110,8 @@ enum MotionSettings {
   /// Wheel: straight ahead, in degrees from level. Level is straight until CENTER sets another.
   static var wheelCentre: Double { get { d.double(forKey: "wheel.centre") } set { d.set(newValue, forKey: "wheel.centre") } }
   /// Flight: the hold that counts as level (roll from the horizon, pitch from upright). Taken
-  /// from the first reading after launch and by LEVEL, then kept across screens, so closing
-  /// settings or switching modes never moves it.
+  /// from the first flying hold after launch (FlyingHold) and by LEVEL, then kept across screens,
+  /// so closing settings or switching modes never moves it.
   static var flightLevel: (roll: Double, pitch: Double)?
   /// Wheel dead zone around straight ahead, as a fraction of full lock.
   static var deadzone: Double { get { d.object(forKey: "wheel.deadzone") as? Double ?? 0.02 } set { d.set(newValue, forKey: "wheel.deadzone") } }
@@ -249,3 +249,20 @@ func levelAngle(_ o: UIInterfaceOrientation) -> Double {
 }
 /// How far the screen faces up (flight pitch), in degrees.
 func faceUpAngle(_ g: CMAcceleration) -> Double { atan2(-g.z, hypot(g.x, g.y)) * 180 / .pi }
+/// Finds the hold a flight stick counts from. A game can open the cockpit while the phone still
+/// points at the TV, as a Remote does, so the first reading is often not how the player flies.
+/// Level is the first rest with the wings about level and the screen tipped toward the player.
+/// Without such a rest within two and a half seconds it is the usual hold. LEVEL sets any other.
+struct FlyingHold {
+  static let usual = 40.0
+  private var since: TimeInterval?, restAt: TimeInterval = 0, rest: (roll: Double, pitch: Double)?
+  /// Angles in degrees, time in seconds. The pitch that counts as level, once it is known.
+  mutating func settle(roll: Double, pitch: Double, at t: TimeInterval) -> Double? {
+    guard abs(roll) <= 35 else { self = FlyingHold(); return nil }
+    let began = since ?? t
+    since = began
+    if rest.map({ abs($0.roll - roll) > 6 || abs($0.pitch - pitch) > 6 }) ?? true { rest = (roll, pitch); restAt = t }
+    if (12...68).contains(pitch), t - restAt >= 0.3 { return pitch }
+    return t - began >= 2.5 ? Self.usual : nil
+  }
+}

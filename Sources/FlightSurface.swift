@@ -74,6 +74,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   private enum Target: Equatable { case throttle, fire, key(Int), level, menu, select, start, instrument }
   private var lastStep = 0, blink = false, blinkTimer: Timer?
   private var rollFilter = MotionSettings.filter(), pitchFilter = MotionSettings.filter(), filterLevel = MotionSettings.smoothing
+  private var flyingHold = FlyingHold()
 
   // MARK: Parts
 
@@ -479,7 +480,14 @@ final class FlightView: DrawnSurface, ControlSurface {
     guard let r = screenAngle(g) else { loseMotion(); return }
     let p = faceUpAngle(g), level = levelAngle(interfaceOrientation)
     last = (r, p)
-    if MotionSettings.flightLevel == nil { MotionSettings.flightLevel = (0, p) }
+    if MotionSettings.flightLevel == nil {
+      // The stick rests until the phone is held to fly.
+      guard let hold = flyingHold.settle(roll: wrapDegrees(r - level), pitch: p, at: CACurrentMediaTime()) else {
+        if roll != 0 || pitch != 0 { tilt = (0, 0); roll = 0; pitch = 0; update() }
+        return
+      }
+      MotionSettings.flightLevel = (0, hold)
+    }
     let cal = MotionSettings.flightLevel ?? (0, p)
     if filterLevel != MotionSettings.smoothing {
       filterLevel = MotionSettings.smoothing
@@ -497,7 +505,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   }
   func loseMotion() {
     guard last != nil else { return }
-    last = nil; rollFilter = MotionSettings.filter(); pitchFilter = MotionSettings.filter()
+    last = nil; rollFilter = MotionSettings.filter(); pitchFilter = MotionSettings.filter(); flyingHold = FlyingHold()
     tilt = (0,0)
     if held == nil { roll = 0; pitch = 0; update() }
   }
