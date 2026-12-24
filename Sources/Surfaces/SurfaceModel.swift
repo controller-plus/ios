@@ -132,7 +132,7 @@ enum SurfaceModel {
           var key = SurfaceKey(id: string(k["id"] is NSNull ? "key-\(index)" : k["id"] ?? "key-\(index)", 40), label: string(k["label"], 96))
           if let icon = k["icon"] as? String, icons.contains(icon) { key.icon = icon }
           key.color = color(k["color"])
-          if let event = k["event"] as? String { key.event = string(event, 32); key.payload = k["payload"] as? [String: Any] ?? [:] }
+          if let event = k["event"] as? String { key.event = string(event, 48); key.payload = k["payload"] as? [String: Any] ?? [:] }
           if let button = integer(k["button"]), (0...15).contains(button) { key.button = button }
           if let tool = k["tool"] as? String, ["color", "width", "undo", "clear"].contains(tool) { key.tool = tool; key.value = tool == "color" ? color(k["value"]) : number(k["value"], 1, 24, 4) }
           if let toggle = k["toggle"] as? String { key.toggle = string(toggle, 20) }

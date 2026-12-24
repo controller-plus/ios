@@ -2,7 +2,8 @@ import UIKit
 
 /// Every setting explained in plain words: the last page of the guide (AppGuide), in the app's language.
 enum SettingsGuide {
-  static let sections: [(title: String, items: [(name: String, text: String)])] = [
+  /// Made when the page is, so it follows a change of language.
+  static var sections: [(title: String, items: [(name: String, text: String)])] { [
     (tr("The ways out"), [
       (tr("End practice"), tr("Stops the practice game. While you practise, the SELECT key turns red and reads CLOSE: press it to leave.")),
       (tr("Disconnect"), tr("Leaves the game or computer you are connected to and goes back to the pairing screen.")),
@@ -47,5 +48,5 @@ enum SettingsGuide {
       (tr("Crash reports"), tr("Off unless you turn it on. Sends crash reports, launch time, smoothness and connection speed with the random install ID, so problems can be found and fixed. Needs Usage data. Turning it off deletes reports not yet sent.")),
       (tr("Version"), tr("This app's version. A game can ask for a newer one.")),
     ]),
-  ]
+  ] }
 }

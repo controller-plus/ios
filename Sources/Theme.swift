@@ -317,7 +317,7 @@ final class LCDView: UIView {
     run.toValue = -width / 2 - gap
     run.duration = Double(width + room + gap) / 46
     run.repeatCount = .infinity
-    label.layer.add(run, forKey: "marquee")
+    label.layer.keep(run, forKey: "marquee")
   }
   /// A quick bright pulse, used for connect and errors.
   func flash() {

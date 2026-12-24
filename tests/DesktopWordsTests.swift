@@ -25,6 +25,15 @@ final class DesktopWordsTests: XCTestCase {
     XCTAssertNil(DesktopWords.translate("Esc", list: list, catalog: german))
   }
 
+  /// The desktop app numbers its pages of games, sounds and scenes. A key or deck a person called
+  /// "Games Only" is theirs and stays as they wrote it.
+  func testAPagesNumberIsTranslatedAndAPersonsOwnNameIsNot() {
+    let pages = DesktopWords.List(words: [:], templates: ["Games {0}": "Games {0}", "Audio {0}": "Audio {0}", "Scenes {0}": "Scenes {0}"])
+    let german = L10n.Catalog(tag: "de", table: ["Games {0}": "Spiele {0}", "Audio {0}": "Ton {0}", "Scenes {0}": "Szenen {0}"])
+    XCTAssertEqual(DesktopWords.translate("Games 2", list: pages, catalog: german), "Spiele 2")
+    for own in ["Games Only", "Audio Mixer", "Scenes 2 left"] { XCTAssertNil(DesktopWords.translate(own, list: pages, catalog: german), own) }
+  }
+
   func testEnglishShowsExactlyWhatTheDesktopSent() {
     XCTAssertNil(DesktopWords.translate("Click", list: list, catalog: english))
     let view: [String: Any] = ["kind": "surface", "desktop": true, "hint": "Gamepad: ready to play.", "surface": ["root": ["type": "lcd", "title": "Keyboard"]]]

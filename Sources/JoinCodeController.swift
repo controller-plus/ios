@@ -418,7 +418,7 @@ final class JoinCodeCells: UIView {
       blink.fromValue = 1; blink.toValue = 0.12
       blink.duration = 0.5; blink.autoreverses = true; blink.repeatCount = .infinity
       blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      slot.bar.layer.add(blink, forKey: "blink")
+      slot.bar.layer.keep(blink, forKey: "blink")
     }
   }
   override func layoutSubviews() {

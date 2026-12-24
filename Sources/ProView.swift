@@ -17,7 +17,8 @@ final class ProView: UIView {
   private var storeUnavailable: Bool { requestedStore && !loadingPrices && priceText(selectedPlan) == nil }
   /// Whether the page last showed Pro as active (it follows `Purchases.changed`).
   private var shownActive = false
-  private var finishIndex = 0
+  /// Gold is shown first; the keys go through every Pro finish from there.
+  private lazy var finishIndex = finishes.firstIndex { $0.id == "gold" } ?? 0
   private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
   private var finishes: [PadTheme] { PadTheme.all.filter(\.pro) }
 
@@ -372,7 +373,6 @@ final class ProView: UIView {
       apply = { [self] in showcase.look = look; showcase.connectionText = tr("MY LOOK"); finishName.text = tr("Mix and match") }
     } else {
       guard !finishes.isEmpty else { return }
-      if finishIndex == 0, let gold = finishes.firstIndex(where: { $0.id == "gold" }) { finishIndex = gold }
       let finish = finishes[finishIndex % finishes.count]
       apply = { [self] in showcase.skinName = finish.id; showcase.connectionText = tr("EVERY FINISH"); finishName.text = tr(finish.name) }
     }

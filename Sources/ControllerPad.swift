@@ -494,6 +494,10 @@ final class ControllerPad: UIView {
   }
   private func makeLayout() -> PadLayout {
     if console { return PadLayout.console(screen:fit,portrait:ControllerMode.saved == .remote && bounds.height > bounds.width) }
+    return ownLayout()
+  }
+  /// The gamepad's own layout, also while the menu's hardware is on the screen.
+  private func ownLayout() -> PadLayout {
     if let parts, let l = PadLayout.parts(parts.choice, compactBody: parts.compactBody, start: parts.start, screen: fit) { return l }
     if let compact { return PadLayout.compact(compact, screen: fit) }
     return PadLayout.make(complete: completeControls, twoButtons: twoButtons && !completeControls, analog: analog && !completeControls, screen: fit)
@@ -592,7 +596,7 @@ final class ControllerPad: UIView {
         breathe.duration = 1.1
         breathe.autoreverses = true
         breathe.repeatCount = .infinity
-        proGlow.add(breathe, forKey: "breathe")
+        proGlow.keep(breathe, forKey: "breathe")
       }
     } else { proGlow.removeFromSuperlayer() }
     place(lightLayer, lightRect, pad: 10)
@@ -1116,6 +1120,17 @@ final class ControllerPad: UIView {
   }
   /// Button index for a face position (north, east, south, west).
   private func faceIndex(_ position: Int) -> Int { [3, 1, 0, 2][position] }
+  /// The face and D-pad buttons this gamepad has: what practice may ask for.
+  var playableButtons: Set<Int> {
+    let own = ownLayout()
+    guard let built = own.parts else {
+      return Set((0..<4).filter { own.facePositions[$0] != nil }.map(faceIndex)).union(own.hasDpad ? Set(12...15) : [])
+    }
+    return built.controls.reduce(into: Set<Int>()) { all, c in
+      if c.kind == .dpad { if c.control.sends == "dpad" { all.formUnion(12...15) } }
+      else if c.kind == .button, let i = StandardControls.index(c.control.sends) { all.insert(i) }
+    }
+  }
   /// A compact pad's button carries the game's own name, as written. Any other face button
   /// carries its letter or shape.
   private func faceLegend(_ position: Int) -> FaceLegend {
@@ -1449,7 +1464,7 @@ final class ControllerPad: UIView {
     blink.duration = 0.6
     blink.autoreverses = true
     blink.repeatCount = .infinity
-    lightLayer.add(blink, forKey: "blink")
+    lightLayer.keep(blink, forKey: "blink")
   }
   private var effectsOn: Bool { animation && theme.fx != .none && !UIAccessibility.isReduceMotionEnabled }
   private func configureFX() {
@@ -1555,7 +1570,7 @@ final class ControllerPad: UIView {
       pulse.duration = 3.6
       pulse.beginTime = CACurrentMediaTime() + 0.6 + Double(n) * 0.32
       pulse.repeatCount = .infinity
-      glow.add(pulse, forKey: "attract")
+      glow.keep(pulse, forKey: "attract")
       fx.addSublayer(glow)
       attractLayers.append(glow)
     }

@@ -693,7 +693,7 @@ import UIKit
     // Cancelling the old surface must release its mouse before changing event adapters.
     gameSurfaceIsDesktop = latestView["kind"] as? String == "desktop"
     if freshPlayableView, session.ready, !connectionBlocksSurface { surfaceNeedsView = false }
-    gameSurface?.shared(latest)
+    gameSurface?.shared(latest, watching: watchesDrawing)
     refreshLCDNotice()
     if settingsMenu != nil {
       gameSurface?.isHidden = true
@@ -815,7 +815,7 @@ import UIKit
       return
     case .gamepad:
       // Practice has no game: the buttons are called by the player's own letters or shapes.
-      game = PadPractice(legend: { [weak self] i in FaceLabels.legend(i, set: self?.pad.labelSet ?? .classic, custom: nil) })
+      game = PadPractice(legend: { [weak self] i in FaceLabels.legend(i, set: self?.pad.labelSet ?? .classic, custom: nil) }, playable: pad.playableButtons)
     }
     pad.linkStatus = ControllerLinkStatus()
     practice = game
@@ -1048,6 +1048,8 @@ import UIKit
   }
   /// The throttle lever stays where the player left it while the menu, Control Center or a dropped
   /// connection lets go of everything, so the game gets its position again afterwards.
+  /// In the older drawing view everybody but the artist watches: the game's picture is the whole one.
+  private var watchesDrawing: Bool { latestView["kind"] as? String == "drawing" && latestView["artist"] as? Bool != true }
   private func resendThrottle() {
     if settingsMenu == nil, let flight = surface as? FlightView { flight.restoreThrottle(flight.throttle) }
   }
@@ -1460,7 +1462,7 @@ import UIKit
     }
     if type == "state" {
       latest = f["game"] as? [String: Any] ?? [:]
-      gameSurface?.shared(latest)
+      gameSurface?.shared(latest, watching: watchesDrawing)
       if latestView["kind"] as? String == "keypad", let adapted = LegacyPrivateSurface.make(latestView,shared:latest,selectedDial:selectedDial) {
         _ = showGameSurface(["surface":adapted],freshPlayableView:false)
       }
@@ -1493,7 +1495,7 @@ import UIKit
         pendingViewResult = (id,resultStatus,viewRevision); scheduleViewResult()
       }
     }
-    let supported = ["surface","gamepad","remote","waiting","secret-role","drawing","keypad","desktop"]
+    let supported = ["surface","gamepad","remote","waiting","choices","secret-role","drawing","keypad","desktop"]
     guard supported.contains(v["kind"] as? String ?? "waiting") else {
       if let legacy = v["legacy"] as? [String:Any], supported.contains(legacy["kind"] as? String ?? ""), legacy["kind"] as? String != "surface" {
         resultStatus = "fallback"; render(legacy,receipt:false)
@@ -1516,6 +1518,8 @@ import UIKit
     {
       session.neutral()
       pad.reset()
+      // The throttle has no spring: its lever still stands where it was, so the game gets it again.
+      resendThrottle()
     }
     let partsBefore = effectiveParts()
     latestView = v

@@ -162,7 +162,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     breathe.duration = 1.1
     breathe.repeatCount = .infinity
     breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    brackets.add(breathe, forKey: "breathe")
+    brackets.keep(breathe, forKey: "breathe")
     let run = CABasicAnimation(keyPath: "position.y")
     run.fromValue = win.minY + 12 * k
     run.toValue = win.maxY - 12 * k
@@ -170,7 +170,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     run.autoreverses = true
     run.repeatCount = .infinity
     run.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    sweep.add(run, forKey: "sweep")
+    sweep.keep(run, forKey: "sweep")
   }
   private func unavailable(_ text: String) {
     issue.isHidden = false

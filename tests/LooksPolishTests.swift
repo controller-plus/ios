@@ -357,6 +357,33 @@ final class LooksPolishTests: XCTestCase {
     menu.cursor=4;screen.confirm();XCTAssertEqual(saved,"sand");XCTAssertEqual(choices,["sand"])
     XCTAssertTrue(menu.navigationHint.contains("◀︎▶︎ SHELF"))
   }
+  /// iOS takes an animation off its layer when the app goes to the background, unless it is kept. A
+  /// moving look stood still after coming back, and Neon was a plain white line.
+  @MainActor func testMovingLooksKeepMovingAfterTheAppWasInTheBackground() {
+    var moving = Set<String>()
+    func check(_ root: CALayer, _ name: String) {
+      for layer in layers(root) { for key in layer.animationKeys() ?? [] {
+        guard let a = layer.animation(forKey:key), a.repeatCount == .infinity else { continue }
+        moving.insert(name); XCTAssertFalse(a.isRemovedOnCompletion,"\(name) \(key)")
+      } }
+    }
+    let window = UIWindow(frame:CGRect(x:0,y:0,width:874,height:402)); window.isHidden = false; defer { window.isHidden = true }
+    for theme in PadTheme.all where theme.fx != .none {
+      let pad = ControllerPad(frame:window.bounds); window.addSubview(pad); pad.skinName = theme.id; pad.layoutIfNeeded()
+      check(pad.layer,theme.id); pad.removeFromSuperview()
+    }
+    XCTAssertTrue(moving.contains("neon"),"\(moving.sorted())"); XCTAssertGreaterThan(moving.count,3)
+  }
+  /// The arrows on the Pro page go through every Pro finish, from gold round to gold again.
+  @MainActor func testTheProPageShowsEveryFinish() throws {
+    let page = ProView(frame:CGRect(x:0,y:0,width:402,height:874)); page.layoutIfNeeded()
+    func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
+    let pad = try XCTUnwrap(all(page).compactMap { $0 as? ControllerPad }.first)
+    let next = try XCTUnwrap(all(page).first { $0.accessibilityIdentifier == "pro-finish-next" } as? UIControl)
+    let ids = PadTheme.all.filter(\.pro).map(\.id); XCTAssertEqual(pad.skinName,"gold")
+    var seen = [String](); for _ in ids { next.sendActions(for:.touchUpInside); seen.append(pad.skinName) }
+    XCTAssertEqual(Set(seen),Set(ids)); XCTAssertEqual(seen.last,"gold")
+  }
   @MainActor func testALookChangedInPlacePaintsWhatAFreshPadPaints() {
     var worst=0,differing=0
     // Each layout in three of the six finishes (solid, effect, see-through, material), each

@@ -50,7 +50,7 @@ final class FinishEffectLayer: CALayer {
       turn.byValue = CGFloat.pi * 2
       turn.duration = 5
       turn.repeatCount = .infinity
-      spin.add(turn, forKey: "spin")
+      spin.keep(turn, forKey: "spin")
       box.addSublayer(spin)
       box.shadowColor = UIColor.white.cgColor
       box.shadowOpacity = 0.6
@@ -73,12 +73,12 @@ final class FinishEffectLayer: CALayer {
       hue.values = theme.accent.map(\.cgColor)
       hue.duration = 6
       hue.repeatCount = .infinity
-      rim.add(hue, forKey: "hue")
+      rim.keep(hue, forKey: "hue")
       let glow = CAKeyframeAnimation(keyPath: "shadowColor")
       glow.values = theme.accent.map(\.cgColor)
       glow.duration = 6
       glow.repeatCount = .infinity
-      rim.add(glow, forKey: "glow")
+      rim.keep(glow, forKey: "glow")
       shellFX.addSublayer(rim)
       let comet = CAShapeLayer()
       comet.path = outline
@@ -98,8 +98,8 @@ final class FinishEffectLayer: CALayer {
       end.values = [0.06, 1]
       end.duration = 4.5
       end.repeatCount = .infinity
-      comet.add(run, forKey: "start")
-      comet.add(end, forKey: "end")
+      comet.keep(run, forKey: "start")
+      comet.keep(end, forKey: "end")
       shellFX.addSublayer(comet)
     case .crystal, .afterglow, .indigo, .sheen:
       // Light sweeping across the shell. It sits in a holder that keeps the shell's outline, so it
@@ -123,7 +123,7 @@ final class FinishEffectLayer: CALayer {
       sweep.toValue = [1.2, 1.4, 1.6]
       sweep.duration = theme.fx == .crystal ? 4.5 : 7
       sweep.repeatCount = .infinity
-      sheen.add(sweep, forKey: "sweep")
+      sheen.keep(sweep, forKey: "sweep")
       shellFX.addSublayer(holder)
       if theme.fx == .afterglow {
         // Slowly drifting colour bands.
@@ -141,7 +141,7 @@ final class FinishEffectLayer: CALayer {
         drift.duration = 9
         drift.autoreverses = true
         drift.repeatCount = .infinity
-        bands.add(drift, forKey: "drift")
+        bands.keep(drift, forKey: "drift")
         shellFX.addSublayer(bands)
       }
     case .none:
@@ -169,7 +169,7 @@ final class FinishEffectLayer: CALayer {
     move.autoreverses = true
     move.repeatCount = .infinity
     move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    b.add(move, forKey: "move")
+    b.keep(move, forKey: "move")
     return b
   }
   private func configureBodyFX(outline: CGPath) {
@@ -239,7 +239,7 @@ final class FinishEffectLayer: CALayer {
       roll.byValue = (b.height - horizon) / 8
       roll.duration = 0.9
       roll.repeatCount = .infinity
-      row.add(roll, forKey: "roll")
+      row.keep(roll, forKey: "roll")
       rows.addSublayer(row)
       bodyFX.addSublayer(rows)
     case .aurora:
@@ -256,4 +256,13 @@ final class FinishEffectLayer: CALayer {
     UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 16, height: 16)).fill()
   }.cgImage
 
+}
+
+extension CALayer {
+  /// Adds an animation that runs for as long as the layer is there. iOS takes the others off when the
+  /// app goes to the background, and a look that was moving stood still after coming back.
+  func keep(_ animation: CAAnimation, forKey key: String) {
+    animation.isRemovedOnCompletion = false
+    add(animation, forKey: key)
+  }
 }

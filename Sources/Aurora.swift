@@ -37,7 +37,7 @@ final class AuroraLayer: CALayer {
       drift.autoreverses = true
       drift.repeatCount = .infinity
       drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      blob.add(drift, forKey: "drift")
+      blob.keep(drift, forKey: "drift")
     }
   }
 }

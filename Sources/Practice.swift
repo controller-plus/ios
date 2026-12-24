@@ -45,10 +45,13 @@ import UIKit
   private var target = 0, score = 0, streak = 0, best = 0, good = 0.0, bad = 0.0, clock = 3.0
   /// What each face button shows on the controller: its letter, or its shape.
   private let legend: (Int) -> FaceLegend
-  /// Standard indices the game asks for: face buttons and the D-pad.
-  private let pool = [0, 1, 2, 3, 12, 13, 14, 15]
-  init(legend: @escaping (Int) -> FaceLegend, target: Int? = nil) {
+  /// Standard indices the game asks for: the face buttons and the D-pad this gamepad has (all of
+  /// them when it was built with fewer than two).
+  private let pool: [Int]
+  init(legend: @escaping (Int) -> FaceLegend, playable: Set<Int>? = nil, target: Int? = nil) {
+    let every = [0, 1, 2, 3, 12, 13, 14, 15], here = every.filter { playable?.contains($0) ?? true }
     self.legend = legend
+    pool = here.count > 1 ? here : every
     self.target = target ?? pool.randomElement()!
   }
   /// The call names the button in words: PRESS A, or PRESS CROSS when the buttons show shapes.

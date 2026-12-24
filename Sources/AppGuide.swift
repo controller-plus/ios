@@ -45,6 +45,8 @@ final class AppGuide: UIView, UIScrollViewDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    // A new size (a turned phone, a resized window) moves the pager by itself. That is not a swipe.
+    pager.delegate = nil; defer { pager.delegate = self }
     pager.frame = bounds
     pager.contentSize = CGSize(width:bounds.width*CGFloat(pages.count),height:bounds.height)
     for (i,page) in pages.enumerated() {
@@ -319,19 +321,13 @@ final class AppGuide: UIView, UIScrollViewDelegate {
     page.tick = { t in showFinish(Int(t / 2.2)); press(t) }
     return page
   }
-  /// Plays a sound pack twice (a face key, then the D-pad), then goes back to the player's own.
+  /// Plays a sound pack twice (a face key, then the D-pad), the Pro packs too: it is a sample.
   private static func hear(_ pack: PressFeedback.Sound) {
-    sound(pack, .button)
+    KeySounds.shared.play(.button, preview: pack)
     Task { @MainActor in
       try? await Task.sleep(nanoseconds: 160_000_000)
-      sound(pack, .dpad)
+      KeySounds.shared.play(.dpad, preview: pack)
     }
-  }
-  private static func sound(_ pack: PressFeedback.Sound, _ kind: Haptics.Kind) {
-    let saved = PressFeedback.sound
-    PressFeedback.sound = pack
-    KeySounds.shared.play(kind)
-    PressFeedback.sound = saved
   }
 
   private func computer() -> Page {

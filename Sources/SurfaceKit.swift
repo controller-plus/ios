@@ -312,7 +312,7 @@ enum Kit {
       breathe.fromValue = 0.3; breathe.toValue = 1
       breathe.duration = 1.1; breathe.autoreverses = true; breathe.repeatCount = .infinity
       breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      ring.add(breathe, forKey: "attract")
+      ring.keep(breathe, forKey: "attract")
     }
     return ring
   }

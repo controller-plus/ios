@@ -796,6 +796,15 @@ final class ShapesTests: XCTestCase {
     XCTAssertEqual(game.call, "PRESS TRIANGLE")
     XCTAssertEqual(PadPractice(legend: { FaceLabels.legend($0, set: .classic, custom: nil) }, target: 0).call, "PRESS B")
     XCTAssertEqual(PadPractice(legend: { FaceLabels.legend($0, set: .playstation, custom: nil) }, target: 12).call, "PRESS UP")
+    // It never asks for a button the gamepad was built without.
+    func asked(_ playable: Set<Int>?) -> Set<String> {
+      Set((0..<200).map { _ in PadPractice(legend: { FaceLabels.legend($0, set: .classic, custom: nil) }, playable: playable).call })
+    }
+    XCTAssertEqual(asked([0, 1]), ["PRESS A", "PRESS B"]); XCTAssertEqual(asked(nil).count, 8); XCTAssertEqual(asked([]).count, 8)
+    let pad = ControllerPad(frame: CGRect(x: 0, y: 0, width: 874, height: 402)); pad.layoutIfNeeded()
+    pad.twoButtons = true; XCTAssertEqual(pad.playableButtons, [0, 1, 12, 13, 14, 15])
+    pad.twoButtons = false; pad.completeControls = true; XCTAssertEqual(pad.playableButtons, [0, 1, 2, 3, 12, 13, 14, 15])
+    pad.console = true; XCTAssertEqual(pad.playableButtons, [0, 1, 2, 3, 12, 13, 14, 15], "The menu's hardware does not count")
     let lcd = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 160)).image { game.draw($0.cgContext, CGRect(x: 0, y: 0, width: 240, height: 160), ink: .black, glow: false) }
     XCTAssertNotNil(lcd.cgImage)
     // The Remote's help and motion notices name its keys as they are drawn.

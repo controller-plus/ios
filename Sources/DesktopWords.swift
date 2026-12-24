@@ -60,6 +60,7 @@ enum DesktopWords {
     return List.parse(data) ?? .empty
   }()
 
+  private static let numbered: Set<String> = ["Audio {0}", "Games {0}", "Scenes {0}"]
   /// `text` in the catalog's language when it is exactly one of the desktop app's own strings,
   /// else nil. `capitals`: drawn in capitals on a surface, so the language's capitals come now
   /// (Turkish İ) and a template's values keep English ones.
@@ -68,6 +69,8 @@ enum DesktopWords {
     if let own = word(text, list: list, catalog: catalog) { return capitals ? catalog.surfaceCapitals(own) : own }
     for t in list.templates {
       guard let values = t.values(text) else { continue }
+      // The desktop app numbers these pages. "Games Only" or "Scenes left" is somebody's own name.
+      if numbered.contains(t.english), !values[0].allSatisfy(\.isNumber) { continue }
       guard catalog.text(t.key) != t.key else { return nil }
       // A value that is itself one of the app's words (a built-in preset's name) takes the
       // language with the rest; any other value stays as sent, in English capitals.

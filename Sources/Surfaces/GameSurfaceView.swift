@@ -239,9 +239,11 @@ final class GameSurfaceView: UIView {
     raw = merged; desc = next
     updateLayout(); redraw(); return true
   }
-  func shared(_ shared: [String: Any]) {
+  /// The game's picture. A phone that only watches (`watching`) shows it as it is now; one that draws
+  /// takes it once, for the strokes made before it joined, and keeps its own from there.
+  func shared(_ shared: [String: Any], watching: Bool = false) {
     guard drawing == nil, let canvas = shared["canvas"] as? [[String: Any]] else { return }
-    if strokes.isEmpty && !canvas.isEmpty {
+    if (watching || strokes.isEmpty) && !canvas.isEmpty {
       strokes = canvas.compactMap { s in
         guard let raw = s["points"] as? [[Double]] else { return nil }
         let points = raw.compactMap { p -> CGPoint? in guard p.count == 2, p.allSatisfy({ $0.isFinite }) else { return nil }; return CGPoint(x: max(0,min(1,p[0])),y:max(0,min(1,p[1]))) }

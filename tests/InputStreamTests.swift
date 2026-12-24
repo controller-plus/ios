@@ -116,6 +116,7 @@ final class InputStreamTests: XCTestCase {
     plane.onMenu?(); XCTAssertEqual(throttle(),0,accuracy:0.001, "the open menu lets go of everything")
     c.pad.screen.goBack(); XCTAssertEqual(throttle(),0.7,accuracy:0.001, "closed again")
     XCTAssertTrue(c.pad.mirror === plane)
+    c.render(["kind":"gamepad","phase":"race"]); XCTAssertEqual(throttle(),0.7,accuracy:0.001, "the game's next phase")
     NotificationCenter.default.post(name:UIApplication.willResignActiveNotification,object:nil)
     XCTAssertEqual(throttle(),0,accuracy:0.001, "Control Center lets go of everything")
     NotificationCenter.default.post(name:UIApplication.didBecomeActiveNotification,object:nil)

@@ -4,7 +4,7 @@ import CryptoKit
 /// Older public game views use the same bundled hardware and privacy boundary as surfaces.
 enum LegacyPrivateSurface {
   static func make(_ view: [String: Any], shared: [String: Any] = [:], selectedDial: Int = 0) -> [String: Any]? {
-    guard let kind = view["kind"] as? String, ["secret-role","drawing","keypad"].contains(kind) else { return nil }
+    guard let kind = view["kind"] as? String, ["choices","secret-role","drawing","keypad"].contains(kind) else { return nil }
     // The game's own title is a name: capitals by the name rule.
     let title = (view["title"] as? String).map { L10n.current.surfaceName(SurfaceModel.string($0,80), keeping: L10n.englishNames) } ?? SurfaceModel.string(view["title"] ?? "Controller+",80)
     let phase = view["phase"] as? String ?? "", submitted = view["submitted"] as? Bool == true
@@ -21,14 +21,18 @@ enum LegacyPrivateSurface {
       if let columns { node["columns"] = columns }; return node
     }
     switch kind {
-    case "secret-role":
-      var secret = lcd(SurfaceModel.string(view["role"]),sub:SurfaceModel.string(view["clue"],256))
-      secret["secret"] = true; secret["cover"] = L10n.current.capitals("Hold to view")
-      parts.append(secret)
-      parts.append(lcd(SurfaceModel.string(view["text"],512)))
+    case "choices", "secret-role":
+      if kind == "secret-role" {
+        var secret = lcd(SurfaceModel.string(view["role"]),sub:SurfaceModel.string(view["clue"],256))
+        secret["secret"] = true; secret["cover"] = L10n.current.capitals("Hold to view")
+        parts.append(secret)
+      }
+      parts.append(lcd(SurfaceModel.string(view["text"],512),sub:kind == "choices" && submitted ? SurfaceModel.string(view["status"],256) : ""))
+      // An event left empty is none: engines write every field of a choice.
+      let usual = kind == "choices" ? "choice" : "choose"
       let choices = (view["choices"] as? [[String: Any]] ?? []).prefix(24).enumerated().map { index, choice -> [String: Any] in
         ["id":"choice-\(index)","label":choice["label"].map { SurfaceModel.string($0,96) } ?? L10n.current.surfaceCapitals(tr("Choose")),
-         "event":SurfaceModel.string(choice["event"] ?? "choose",32),"payload":["target":choice["id"] ?? ""],"disabled":submitted]
+         "event":(choice["event"] as? String).map { SurfaceModel.string($0,48) }.flatMap { $0.isEmpty ? nil : $0 } ?? usual,"payload":["target":choice["id"] ?? ""],"disabled":submitted]
       }
       if !choices.isEmpty { parts.append(keys(choices)) }
     case "drawing":
