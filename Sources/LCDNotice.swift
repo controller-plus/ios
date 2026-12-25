@@ -47,6 +47,9 @@ final class LCDNoticeView: UIControl {
   /// its small labels grow by this factor with its frame. 1 on phones.
   var scale: CGFloat = 1 { didSet { if oldValue != scale { setNeedsLayout() } } }
   var onDetails: (() -> Void)?
+  /// Whether a tap on a one-page notice opens something. The scanner's strip opens nothing: it
+  /// says so by leaving DETAILS out, and its words take that row.
+  var opensDetails = true { didSet { if oldValue != opensDetails { setNeedsLayout() } } }
   var onReadThrough: (() -> Void)?
   /// Shared with the browser renderer's LCD_PAGE_MS.
   static let pageDuration: TimeInterval = 2.5
@@ -61,7 +64,6 @@ final class LCDNoticeView: UIControl {
     for label in [body,badge,navigation] { label.isAccessibilityElement = false; addSubview(label) }
     isAccessibilityElement = true; accessibilityTraits = .button
     addAction(UIAction { [weak self] _ in self?.advance() },for:.touchUpInside)
-    accessibilityCustomActions = [UIAccessibilityCustomAction(name:tr("Connection details"),actionHandler: { [weak self] _ in self?.onDetails?(); return true })]
   }
   required init?(coder: NSCoder) { fatalError() }
   deinit { pageTimer?.invalidate() }
@@ -133,9 +135,12 @@ final class LCDNoticeView: UIControl {
     badge.frame = CGRect(x:area.minX,y:area.minY,width:codeWidth,height:11 * s)
     badge.layer.cornerRadius = 2 * s
     navigation.font = Theme.pixel(7 * s)
-    navigation.isHidden = compact
+    // Nothing to open and no code: the row above the words belongs to the words.
+    let bare = !opensDetails && code.isEmpty && !compact
+    navigation.isHidden = compact || bare
     navigation.frame = CGRect(x:area.minX+codeWidth+4 * s,y:area.minY,width:max(1,area.width-codeWidth-4 * s),height:11 * s)
-    body.frame = CGRect(x:area.minX,y:area.minY+header,width:area.width,height:max(1,area.height-header))
+    let belowHeader = CGRect(x:area.minX,y:area.minY+header,width:area.width,height:max(1,area.height-header))
+    body.frame = bare ? area : belowHeader
     let text = notice?.shownText ?? ""
     var size = min(14 * s,max(8 * s,body.bounds.height*0.24))
     var next = paginate(text,size:size,box:body.bounds.size)
@@ -161,12 +166,19 @@ final class LCDNoticeView: UIControl {
         }
       }
     }
+    if bare, next.count > 1 {
+      // More than one page after all: NEXT needs its row.
+      navigation.isHidden = false; body.frame = belowHeader
+      next = paginate(text,size:size,box:body.bounds.size)
+    }
     if next != pages { readPages.removeAll(); pageTimer?.invalidate(); pageTimer = nil }
     pages = next; page = min(page,max(0,pages.count-1))
     body.font = Theme.pixel(size); body.text = pages[page].trimmingCharacters(in:.whitespacesAndNewlines)
     navigation.text = pages.count > 1 ? tr("NEXT {0}/{1} >", page+1, pages.count) : tr("DETAILS >")
     accessibilityValue = pages.count > 1 ? tr("Page {0} of {1}", page+1, pages.count) : nil
-    accessibilityHint = pages.count > 1 ? tr("Tap for the next LCD page.") : tr("Open connection details.")
+    accessibilityHint = pages.count > 1 ? tr("Tap for the next LCD page.") : opensDetails ? tr("Open connection details.") : nil
+    accessibilityTraits = opensDetails || pages.count > 1 ? .button : .staticText
+    accessibilityCustomActions = opensDetails ? [UIAccessibilityCustomAction(name:tr("Connection details"),actionHandler: { [weak self] _ in self?.onDetails?(); return true })] : nil
     schedulePage()
   }
   private func schedulePage() {

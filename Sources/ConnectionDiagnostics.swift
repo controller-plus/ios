@@ -115,7 +115,7 @@ struct ConnectionIssue: Equatable {
     func a(_ template: String) -> Words { words(template, [keys.a], shown: [shownKeys.a]) }
     let entries: [String: (Words, Words)] = [
       "S1": (w("The camera is off for Controller+."), w("Open Settings and allow Camera, or press ENTER CODE and type the code under the QR.")),
-      "S2": (w("That is not a Controller+ code."), w("Scan the code on the game or computer screen.")),
+      "S2": (w("That is not a Controller+ code."), Newcomer.here ? w("Open controller.plus on your computer. Point your phone at the QR code on that page.") : w("Scan the code on the game or computer screen.")),
       "S3": (w("This code has expired."), w("Scan the code that is on the screen now.")),
       "S4": (w("Camera scanning is not available here."), w("Press ENTER CODE and type the code under the computer’s QR.")),
       "J1": (you ? w("Waiting for your computer to let you in.") : c("Waiting for {0} to let you in."), w("Click Let in next to this phone on the computer.")),

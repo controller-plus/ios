@@ -11,7 +11,7 @@ final class JoinCodeUITests: XCTestCase {
   @MainActor private func launch(_ mode: String, origin: String? = nil, screen: String = "scanner") -> XCUIApplication {
     XCUIDevice.shared.orientation = mode == "remote" ? .portrait : .landscapeLeft
     let app = XCUIApplication()
-    app.launchArguments = ["--capture", "--initial-mode", mode, "--screen", screen, "-controller-mode", mode, "-player-name", "Ada",
+    app.launchArguments = ["--capture", "--initial-mode", mode, "--screen", screen, "-controller-mode", mode, "-played-once", "YES", "-player-name", "Ada",
       "-press.sound", "off", "-feedback.sound", "NO", "-analytics.enabled", "NO", "--join-code-origin", origin ?? fixture]
     app.launch(); XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 8))
     return app

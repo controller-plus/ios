@@ -21,9 +21,6 @@ import UniformTypeIdentifiers
   var mailUnavailable = false
   private let shell = SupportShell(), header = InsetLCD(), document = InsetLCD(), picture = UIImageView()
   private var keys: [KeyButton] = [], includeScreenshot = false, editingReport = false
-  /// Whether EMAIL has opened the page for writing once: the next tap opens the mail sheet, where
-  /// a report can be written too.
-  private var askedToWrite = false
   private let keyboard = ReportKeyboard()
   private(set) lazy var pasteControl: UIPasteControl = {
     let configuration = UIPasteControl.Configuration()
@@ -120,8 +117,9 @@ import UniformTypeIdentifiers
         let names = ComputerStore.all().map(\.name) + [report.target]
         document.show([(String(body[..<marker.lowerBound]), true)] + L10n.parts(String(body[marker.lowerBound...]), own: false, names: names))
       } else { document.text = body }
+      // Somebody who has never played is most often here for want of a code: where it is comes first.
       // Without a mail account the page still names the address: COPY, then paste it there.
-      header.text = SupportEmail.canSendMail() ? tr("To: {0}", ProblemReport.recipient) : tr("Paste into an email to {0}.", ProblemReport.recipient)
+      header.text = Newcomer.here ? Newcomer.scan : SupportEmail.canSendMail() ? tr("To: {0}", ProblemReport.recipient) : tr("Paste into an email to {0}.", ProblemReport.recipient)
     }
   }
   private func rebuildKeys() {
@@ -264,9 +262,13 @@ import UniformTypeIdentifiers
     editor.scrollRangeToVisible(editor.selectedRange)
     keyboard.shift = typingState.shift; document.updatePosition()
   }
-  /// A report nobody wrote in tells nothing: the first tap opens it for writing.
+  /// A report nobody wrote in tells nothing, and the mail sheet sends it with one tap: EMAIL opens
+  /// it for writing until something is written.
   private func emailReport() {
-    if !askedToWrite, !ProblemReport.written(document.text) { askedToWrite = true; edit(true); return }
+    guard ProblemReport.written(document.text) else {
+      edit(true); header.heading = tr("What happened?")
+      return
+    }
     compose()
   }
   private func compose() {

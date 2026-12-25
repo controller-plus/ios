@@ -203,7 +203,7 @@ final class LCDScreen: UIView {
   private var shownPlayer: String { L10n.current.playerLine(player, isName: playerIsName, keeping: L10n.englishNames) }
   var connection = "" { didSet { if oldValue != connection { setNeedsDisplay() } } }
   var diagnosticCode: String? { didSet { if oldValue != diagnosticCode { setNeedsDisplay() } } }
-  var onStatus: (() -> Void)?
+  var onStatus: (() -> Void)? { didSet { noticeView.opensDetails = onStatus != nil } }
   var hint = "" { didSet { if oldValue != hint { setNeedsDisplay() } } }
   /// The hint is the computer's or game's own words: English capitals, as sent.
   var hintFromGame = false { didSet { if oldValue != hintFromGame { setNeedsDisplay() } } }
@@ -264,7 +264,7 @@ final class LCDScreen: UIView {
     accessibilityTraits = .staticText
     accessibilityIdentifier = "lcd"
     addSubview(noticeView)
-    noticeView.onDetails = { [weak self] in self?.onStatus?() }
+    noticeView.onDetails = { [weak self] in self?.onStatus?() }; noticeView.opensDetails = false
     refreshNotice()
     // Drag on the screen to move through a long menu, a row per notch.
     addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(drag(_:))))
@@ -791,9 +791,12 @@ final class LCDScreen: UIView {
       let d = t * 0.7, height = CGFloat(detailLines) * d * 1.3
       y += t * 0.3
       // Two even lines, not a long one over a short one: ON YOUR GAME / OR COMPUTER.
-      let lines = detailLines == 2 ? Self.evenLines(detail, width: box.width) { ($0 as NSString).size(withAttributes: [.font: self.font(d, bold: false)]).width } : [detail]
+      let measure = { (line: String) in (line as NSString).size(withAttributes: [.font: self.font(d, bold: false)]).width }
+      let lines = detailLines == 2 ? Self.evenLines(detail, width: box.width, measure: measure) : [detail]
+      // One sentence, one size: the longer line's, where a language needs more than the width.
+      let widest = lines.map(measure).max() ?? 0, size = widest > box.width ? d * box.width * 0.99 / widest : d
       for (i, line) in lines.enumerated() {
-        text(ctx, line, CGRect(x: box.minX, y: y + CGFloat(i) * d * 1.3, width: box.width, height: d * 1.3), size: d, align: .center, bold: false)
+        text(ctx, line, CGRect(x: box.minX, y: y + CGFloat(i) * d * 1.3, width: box.width, height: d * 1.3), size: size, align: .center, bold: false)
       }
       y += height
     }

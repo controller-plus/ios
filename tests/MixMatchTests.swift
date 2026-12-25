@@ -298,8 +298,14 @@ final class MixMatchTests: XCTestCase {
       r.theme=ControllerLook(body:"snow",buttons:"cobalt",screen:"paper",effect:"none").theme;r.configure(view:[:])
       // The deck is judged against the black screen: the glow under the body is set aside.
       r.layoutIfNeeded();r.glow.isHidden=true
-      let shot=image(r),pixels=Pixels(shot),x=hand=="right" ? 389 : 430-1-389
-      for y in [540,550,560] {XCTAssertLessThan(LookContrast.luminance(pixels.colour(x,y)),0.001,"The raised deck escaped the body: \(hand)/\(stick)/\(y)")}
+      // Just outside the body's own edge and its rim (3 points), on the side the deck leans to.
+      let shot=image(r),pixels=Pixels(shot),l=RemoteLayout(size:r.bounds.size,safe:.zero,left:hand=="left",hasStick:stick,buttons:2),body=RemoteLayout.outline(l.shell.size),out:CGFloat=hand=="right" ? 1 : -1
+      for y in [540,550,560] {
+        var x=out==1 ? l.deck.maxX : l.deck.minX
+        XCTAssertTrue(body.contains(CGPoint(x:x-l.shell.minX,y:CGFloat(y)-l.shell.minY)),"The deck ends inside the body: \(hand)/\(stick)/\(y)")
+        while x>0,x<430,body.contains(CGPoint(x:x-l.shell.minX,y:CGFloat(y)-l.shell.minY)) {x+=out}
+        XCTAssertLessThan(LookContrast.luminance(pixels.colour(Int(x+5*out),y)),0.001,"The raised deck escaped the body: \(hand)/\(stick)/\(y)")
+      }
       if stick {try save(shot,"ios-remote-tall-"+hand)}
     }}
   }

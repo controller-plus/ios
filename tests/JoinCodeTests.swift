@@ -9,6 +9,10 @@ final class JoinCodeTests: XCTestCase {
   /// Nothing listens on 49641: joining it only starts connecting, which the tests then close.
   static let link = "http://127.0.0.1:49641/#v=1&room=CODEJOIN&token=local-join-code-placeholder"
   private func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
+  /// The short words of somebody who has played before; a newcomer's are in NewcomerTests.
+  private var playedBefore: Any?
+  override func setUp() { playedBefore = UserDefaults.standard.object(forKey: Newcomer.key); Newcomer.played() }
+  override func tearDown() { UserDefaults.standard.set(playedBefore, forKey: Newcomer.key) }
 
   // MARK: The code
 

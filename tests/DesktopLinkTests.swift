@@ -8,7 +8,6 @@ final class DesktopLinkTests: XCTestCase {
   func testTheWordsLinksAndColourAreExactlyTheOnesAgreed() {
     XCTAssertEqual(DesktopLink.key, "WEBSITE / APP")
     XCTAssertEqual(DesktopLink.shareKey, "SHARE")
-    XCTAssertEqual(DesktopLink.scannerLine, "No computer yet? Get the free app for Mac, Windows and Linux.")
     XCTAssertEqual(DesktopLink.shareText, "Turn your phone into a gamepad: get the free Controller+ desktop app at https://controller.plus/?ref=app-share")
     XCTAssertEqual(DesktopLink.openURL.absoluteString, "https://controller.plus/?ref=app-open")
     XCTAssertEqual(DesktopLink.teal, UIColor.hex("#18B4C8"))
@@ -307,7 +306,7 @@ final class ContactEmailTests: XCTestCase {
     XCTAssertTrue((editor.text as NSString).substring(to: editor.selectedRange.location).hasSuffix("\n"))
     XCTAssertEqual((editor.text as NSString).substring(to: editor.selectedRange.location).split(separator: "\n").count, 1, "the cursor is under the first question")
     key("report-edit-done")?.sendActions(for: .touchUpInside)
-    XCTAssertNotNil(key("report-email"), "EMAIL stays for a player who writes in the mail sheet")
+    XCTAssertNotNil(key("report-email"))
   }
 
   @MainActor func testTheSupportPagesShowTheAddressAndOfferAPlainEmail() throws {

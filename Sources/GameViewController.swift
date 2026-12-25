@@ -198,6 +198,7 @@ import UIKit
     session.onReady = { [weak self] ready in
       self?.playReview.pause()
       if !ready { self?.modeReporter.joined() }
+      if ready { Newcomer.played() }
       if ready, self?.joinPending == true {
         self?.joinPending = false
         Analytics.shared.track("join")

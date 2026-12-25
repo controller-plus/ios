@@ -68,7 +68,7 @@ final class ControllerLookFixesUITests: XCTestCase {
     wait { (app.textViews["guide-heading"].value as? String) == "Four controller modes." }
     app.buttons["guide-previous"].tap()
     wait { (app.textViews["guide-heading"].value as? String) == "Your phone is a controller." }
-    app.buttons["Scan a code"].tap()
+    app.buttons["SCAN QR"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Close scanner"].waitForExistence(timeout:6))
     app.buttons["Close scanner"].tap(); app.terminate()
     let close = launch("remote","guide")

@@ -204,13 +204,15 @@ final class AppGuide: UIView, UIScrollViewDelegate {
 
   private func welcome(scan: Bool) -> Page {
     let page = Page(eyebrow: tr("WELCOME TO CONTROLLER+"), title: tr("Your phone is a controller."),
-      body: tr("Open Controller+ on your computer, then scan its QR code with this phone. Play games that accept a controller or game keys.") + "\n\n" + tr("A game with Controller+ built in can show its own code. No computer app is needed for that game."))
+      body: ["1. " + Newcomer.home, "2. " + tr("Press SCAN QR and point your phone at the QR code on that page."),
+        "3. " + tr("Play. Friends scan the same code to join the game."), "",
+        tr("For all your other games: the free app for Mac, Windows and Linux."), "controller.plus/downloads"].joined(separator: "\n"))
     let phone = PhoneFrame(), pad = pad("classic", player: tr("PLAYER {0}", 1), connection: tr("Same Wi-Fi") + " · " + tr("{0} ms", 4))
     phone.content = pad
     page.visual.addSubview(phone)
     page.arrange = { r in phone.frame = PhoneFrame.fit(r.insetBy(dx: 4, dy: 10)) }
     page.tick = presser(pad)
-    if scan { page.actions = [actionKey(tr("Scan a code")) { [weak self] in self?.closeGuide(then: self?.onScan) }] }
+    if scan { page.actions = [actionKey(tr("SCAN QR")) { [weak self] in self?.closeGuide(then: self?.onScan) }] }
     return page
   }
 

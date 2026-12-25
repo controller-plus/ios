@@ -44,6 +44,7 @@
 		3138A08155ED9B5B65CF262A /* SDKFeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E8E77A9C65533E53110946C /* SDKFeaturesTests.swift */; };
 		319A87150A301612F408CB55 /* ControllerLook.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE316809DDEC2F0A8B73716 /* ControllerLook.swift */; };
 		332B1F6EA593C4EFC37C846C /* layouts.json in Resources */ = {isa = PBXBuildFile; fileRef = 62206557528DD6B27FEB51EB /* layouts.json */; };
+		33D7FC33B2D1FDD25698856F /* Newcomer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1775F350BC6695C57942232 /* Newcomer.swift */; };
 		35BE3A6280405B2E5A81E560 /* JoinCodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6D973AF43518691AF62C8D0 /* JoinCodeTests.swift */; };
 		36B3B34FD980795FC4C38C4A /* remote-motion-vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = D4F5092030CC66A9563080E1 /* remote-motion-vectors.json */; };
 		37527ED4280C866A776484B8 /* SurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 023568FDB94960713CBCA057 /* SurfaceTests.swift */; };
@@ -111,6 +112,7 @@
 		8D343F0D885456C238B7F821 /* LooksUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23440081AD185529630E762 /* LooksUITests.swift */; };
 		8D9BE598E22766AE50E18FFB /* LooksPolishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA3182839AA5C7E6C3A0D621 /* LooksPolishTests.swift */; };
 		8E77E84EAB45E953216CD21F /* ShapesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C531B196258B5A98263307D /* ShapesUITests.swift */; };
+		9038C05975486C2B7C2EEE60 /* NewcomerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AA00F2FE2BAF2D75DB523EC /* NewcomerTests.swift */; };
 		910C4A1AE95D10C7623C4C56 /* ReviewEighthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 854635B49BD15D8D5AD82A3F /* ReviewEighthTests.swift */; };
 		91C8BCDC47B11A52475C8060 /* InputStreamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3180A2D8BECFC17CB294B11E /* InputStreamTests.swift */; };
 		938282ECFEF2F934D50DB049 /* RemoteTransparencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EFB7D036F6B886E59E3893A /* RemoteTransparencyTests.swift */; };
@@ -353,6 +355,7 @@
 		679B078B22AB4FC4EA096002 /* SurfaceDeltaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfaceDeltaTests.swift; sourceTree = "<group>"; };
 		695B1A631E105454613BE5CC /* CrashReportsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportsTests.swift; sourceTree = "<group>"; };
 		696552FF90BD234DD88C7978 /* DirectUpgradeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectUpgradeUITests.swift; sourceTree = "<group>"; };
+		6AA00F2FE2BAF2D75DB523EC /* NewcomerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewcomerTests.swift; sourceTree = "<group>"; };
 		6BEEB1C5CABFE1D1F67DC4C5 /* ReviewSixthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewSixthTests.swift; sourceTree = "<group>"; };
 		6C447EEE70A062C217670C30 /* ControllerLookPolishUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerLookPolishUITests.swift; sourceTree = "<group>"; };
 		6C557D2A9DFE45C53BD19416 /* MotionGlassColourTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionGlassColourTests.swift; sourceTree = "<group>"; };
@@ -451,6 +454,7 @@
 		BE48FAA7820F28087E71E508 /* MixMatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixMatchTests.swift; sourceTree = "<group>"; };
 		BF0338834749EF8C6937875E /* PlayReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayReviewTests.swift; sourceTree = "<group>"; };
 		BFCA5F92E5ACFB61F2CF6E1E /* DirectUpgradeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectUpgradeTests.swift; sourceTree = "<group>"; };
+		C1775F350BC6695C57942232 /* Newcomer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Newcomer.swift; sourceTree = "<group>"; };
 		C3940C23C22318A34C81CFA6 /* InnerShadowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InnerShadowTests.swift; sourceTree = "<group>"; };
 		C3FBA26E6F7EA613CF72AD95 /* QRScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScanner.swift; sourceTree = "<group>"; };
 		C434AAFDE2B7203684A9BCBD /* FaceShapes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceShapes.swift; sourceTree = "<group>"; };
@@ -607,6 +611,7 @@
 				3B4655F7B02ECA4C7AF7755C /* LookMaterial.swift */,
 				37EE3411F5AEF64565708CBD /* LookTilt.swift */,
 				903D0D8B2E34436C19282EA4 /* ModeViews.swift */,
+				C1775F350BC6695C57942232 /* Newcomer.swift */,
 				0069899616D7792CACC3E525 /* OptionsPanel.swift */,
 				8F15B98C5E08FCB993F1E163 /* PadDesign.swift */,
 				53B3CFD79E7E0ECB1A52B92E /* PairingBay.swift */,
@@ -708,6 +713,7 @@
 				B91A1850EA0008257FF2BAB9 /* MenuBarTests.swift */,
 				BE48FAA7820F28087E71E508 /* MixMatchTests.swift */,
 				6C557D2A9DFE45C53BD19416 /* MotionGlassColourTests.swift */,
+				6AA00F2FE2BAF2D75DB523EC /* NewcomerTests.swift */,
 				15DC8E36F4699905DB1661D7 /* parts-macos.swift */,
 				705B360E3D993C155B24B01E /* parts-vectors.json */,
 				F61FCFF0C61BF4B35C58F6E2 /* PartsTests.swift */,
@@ -1131,6 +1137,7 @@
 				69A52DCECD216F5586780237 /* LookMaterial.swift in Sources */,
 				8936C1E774B680307A74FAB7 /* LookTilt.swift in Sources */,
 				17DC42A47EBCFF8B75840D4A /* ModeViews.swift in Sources */,
+				33D7FC33B2D1FDD25698856F /* Newcomer.swift in Sources */,
 				C6A877D6B93CD4137D2ECC1B /* OptionsPanel.swift in Sources */,
 				B4E3B0A9B444CF123E49FEB9 /* PadDesign.swift in Sources */,
 				7534E692F6726A4C90B75933 /* PairingBay.swift in Sources */,
@@ -1211,6 +1218,7 @@
 				2672E16C72821764AB167C96 /* MenuBarTests.swift in Sources */,
 				2DB0133EC967ABF47F80993B /* MixMatchTests.swift in Sources */,
 				C56D13C17A56A800E7717BE4 /* MotionGlassColourTests.swift in Sources */,
+				9038C05975486C2B7C2EEE60 /* NewcomerTests.swift in Sources */,
 				9A6E4512963B0565C03F0F59 /* PartsTests.swift in Sources */,
 				A8940599CE11F7099D4488C7 /* PerformanceMetricsTests.swift in Sources */,
 				9439BE140346159E41A1E87C /* PinFixtures.swift in Sources */,

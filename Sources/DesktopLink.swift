@@ -6,7 +6,9 @@ import UIKit
 enum DesktopLink {
   static var key: String { tr("WEBSITE / APP") }
   static var shareKey: String { tr("SHARE") }
-  static var scannerLine: String { tr("No computer yet? Get the free app for Mac, Windows and Linux.") }
+  /// Beside the keys on the scanner: where a code is for somebody who has never played, the free app
+  /// for everybody else.
+  static var scannerLine: String { Newcomer.here ? Newcomer.sign : tr("For all your other games: the free app for Mac, Windows and Linux.") }
   static var shareText: String { tr("Turn your phone into a gamepad: get the free Controller+ desktop app at {0}", "https://controller.plus/?ref=app-share") }
   static let openURL = URL(string: "https://controller.plus/?ref=app-open")!
   /// Its own colour: no other key is teal (the face buttons are red, yellow, blue and green).
@@ -19,7 +21,7 @@ enum DesktopLink {
   @MainActor static var track: (String, [String: Any]) -> Void = { Analytics.shared.track($0, $1) }
 
   /// The scanner offers the website while this phone has no saved computer.
-  @MainActor static var showsOnScanner: Bool {
+  static var showsOnScanner: Bool {
     #if DEBUG
     let args = ProcessInfo.processInfo.arguments
     if let i = args.firstIndex(of: "--saved-computers"), args.indices.contains(i + 1), let count = Int(args[i + 1]) { return count == 0 }

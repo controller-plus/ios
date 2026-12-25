@@ -22,7 +22,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
   }
   private lazy var reportKey = KeyButton(tr("REPORT A PROBLEM"), style: .dark) { [weak self] in self?.dismiss(animated:true) { [weak self] in self?.onReport?() } }
-  /// While no computer is saved: the free app's website and its link, beside the camera window.
+  /// While no computer is saved: the website and its link, beside the camera window.
   var showsDesktopApp = false
   private let desktopLine = InsetLCD()
   private lazy var websiteKey = KeyButton(DesktopLink.key, style: .teal) { DesktopLink.open(surface: "scanner") }
@@ -51,7 +51,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     sweep.endPoint = CGPoint(x: 1, y: 0.5)
     for l in [shade, brackets, sweep] { view.layer.addSublayer(l) }
     screen.style = LCDScreen.Style(back: Theme.lcd, ink: Theme.lcdText, glow: true)
-    screen.say(tr("POINT THE CAMERA AT THE CODE ON YOUR COMPUTER OR GAME"), seconds: .infinity)
+    screen.say(Newcomer.here ? Newcomer.scan : tr("POINT THE CAMERA AT THE CODE ON YOUR COMPUTER OR GAME"), seconds: .infinity)
     codeKey.isHidden = onCode == nil
     codeKey.accessibilityIdentifier = "scanner-enter-code"; codeKey.accessibilityLabel = tr("Enter code")
     settingsKey.isHidden = true
@@ -248,7 +248,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
       // The camera reports what it sees many times a second: one warning for each code.
       guard code != refused else { return }
       refused = code
-      screen.say("S2 · " + tr("Not a Controller+ code. Scan the code on your game or computer screen."), seconds: .infinity)
+      screen.say("S2 · " + (Newcomer.here ? Newcomer.otherCode : tr("Not a Controller+ code. Scan the code on your game or computer screen.")), seconds: .infinity)
       onIssue?("S2")
       reportKey.isHidden = onReport == nil
       Theme.warning()

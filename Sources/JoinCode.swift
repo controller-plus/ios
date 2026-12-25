@@ -101,9 +101,9 @@ enum JoinCode {
 
   /// The LCD's words, as the owner's contract gives them.
   enum Message {
-    static var prompt: String { tr("TYPE THE CODE UNDER THE QR") }
+    static var prompt: String { Newcomer.here ? Newcomer.type.shownUppercased : tr("TYPE THE CODE UNDER THE QR") }
     static var checking: String { tr("CHECKING THE CODE…") }
-    static var notFound: String { tr("CODE NOT FOUND. CHECK IT ON YOUR COMPUTER.") }
+    static var notFound: String { Newcomer.here ? Newcomer.notFound.shownUppercased : tr("CODE NOT FOUND. CHECK IT ON YOUR COMPUTER.") }
     static var limited: String { tr("TOO MANY TRIES. WAIT A MINUTE.") }
     static var offline: String { tr("NO INTERNET. SCAN THE QR INSTEAD.") }
     static var unavailable: String { tr("CAN'T CHECK THE CODE RIGHT NOW. SCAN THE QR INSTEAD.") }

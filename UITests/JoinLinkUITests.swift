@@ -7,6 +7,8 @@ import XCTest
 /// TEST_RUNNER_JOIN_LINK_PICTURES=<folder> saves the screens.
 final class JoinLinkUITests: XCTestCase {
   private let fixture = "http://127.0.0.1:49410"
+  /// Seconds after launch at which the link arrives: a launch under test alone can take seven.
+  private static let linkDelay = "16"
   override func setUpWithError() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["JOIN_LINK_FIXTURE"] == "1", "Run tests/join_link_fixture.py")
     continueAfterFailure = false
@@ -68,24 +70,24 @@ final class JoinLinkUITests: XCTestCase {
   }
 
   @MainActor func testALinkWhileTheScannerIsOpenClosesItAndJoins() throws {
-    let app = try launch(["--screen", "scanner", "--open-link", try link(), "--open-link-delay", "5"])
+    let app = try launch(["--screen", "scanner", "--open-link", try link(), "--open-link-delay", Self.linkDelay])
     let enter = app.buttons["scanner-enter-code"]
     XCTAssertTrue(enter.waitForExistence(timeout: 8))
     XCTAssertEqual(try request("/state")["joins"] as? Int, 0)
     capture("ios-jlink-scanner-open")
-    try assertJoinedOverTLS(14)
+    try assertJoinedOverTLS(24)
     wait(8, "the scanner closed") { !enter.exists }
     wait(10, "the controller shows its player") { self.lcd(app).label.contains("PLAYER 1") }
     captureJoined("ios-jlink-scanner-closed-joined")
   }
 
   @MainActor func testALinkWhileSettingsAreOpenClosesThemAndJoins() throws {
-    let app = try launch(["--screen", "options", "--open-link", try link(), "--open-link-delay", "5"])
-    wait(8, "settings open") { self.lcd(app).label.hasPrefix("Settings") }
+    let app = try launch(["--screen", "options", "--open-link", try link(), "--open-link-delay", Self.linkDelay])
+    wait(8, "settings open") { self.lcd(app).label.hasPrefix("Menu") }
     capture("ios-jlink-settings-open")
-    try assertJoinedOverTLS(14)
+    try assertJoinedOverTLS(24)
     wait(10, "settings closed and the controller shows its player") {
-      !self.lcd(app).label.hasPrefix("Settings") && self.lcd(app).label.contains("PLAYER 1")
+      !self.lcd(app).label.hasPrefix("Menu") && self.lcd(app).label.contains("PLAYER 1")
     }
     captureJoined("ios-jlink-settings-closed-joined")
   }
@@ -93,11 +95,11 @@ final class JoinLinkUITests: XCTestCase {
   @MainActor func testALinkReplacesAJoinWaitingForTheFirstName() throws {
     // A game's link (no certificate) waits for the first name; the computer's link arrives meanwhile.
     let game = fixture + "/join#v=1&room=QRGAME&token=local-qr-link-waiting-game-token"
-    let app = try launch(["--join", game, "--open-link", try link(), "--open-link-delay", "5"], name: nil)
+    let app = try launch(["--join", game, "--open-link", try link(), "--open-link-delay", Self.linkDelay], name: nil)
     let panel = app.otherElements["join-name-controller"]
     XCTAssertTrue(panel.waitForExistence(timeout: 8))
     capture("ios-jlink-name-panel-waiting")
-    try assertJoinedOverTLS(14, name: "Player")
+    try assertJoinedOverTLS(24, name: "Player")
     wait(8, "the name panel closed") { !panel.exists }
     Thread.sleep(forTimeInterval: 3)
     XCTAssertFalse(panel.exists, "the replaced game join does not ask for a name again")

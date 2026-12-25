@@ -392,9 +392,9 @@ final class ControllerLookPolishTests: XCTestCase {
     }
   }
   @MainActor func testTheScannersBoxNeverEndsWithAWordAlone() {
-    // The scanner's NO COMPUTER YET? box, at the widths it takes beside or under the camera window:
-    // its last line used to be LINUX. alone.
-    let line = "No computer yet? Get the free app for Mac, Windows and Linux.".uppercased().keepingLastWordsTogether
+    // The scanner's box about the free app, at the widths it takes beside or under the camera
+    // window: its last line used to be LINUX. alone.
+    let line = "For all your other games: the free app for Mac, Windows and Linux.".uppercased().keepingLastWordsTogether
     for width in [300, 286, 272, 260, 240, 360] as [CGFloat] {
       let lcd = InsetLCD(frame:CGRect(x:0,y:0,width:width,height:68))
       lcd.text = line; lcd.textSize = 11; lcd.fitsText = true; lcd.layoutIfNeeded()

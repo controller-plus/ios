@@ -62,7 +62,7 @@ import UIKit
     let next: LCDPrompt
     switch mode {
     case .pair, .code:
-      next = LCDPrompt(title: tr("Scan QR code"), detail: tr("on your game or computer"),
+      next = LCDPrompt(title: tr("Scan QR code"), detail: Newcomer.here ? Newcomer.home : tr("on your game or computer"),
         footer: lastComputer.map { tr("play on {0}", $0) } ?? "", footerKey: lastComputer != nil, pointsAtScanKey: true,
         names: lastComputer.map { [$0] } ?? []) { [weak self] in self?.onScan?() }
     case .waiting(let game, let isName):
