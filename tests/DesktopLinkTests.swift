@@ -261,11 +261,15 @@ final class ContactEmailTests: XCTestCase {
     XCTAssertEqual(emails, 1)
   }
 
-  @MainActor func testAPlainEmailGoesToTheAddressAloneAndFallsBackWithoutAMailApp() async {
+  @MainActor func testAnEmailHasTheAddressAndASubjectAndFallsBackWithoutAMailApp() async throws {
     let saved = (SupportEmail.canSendMail, SupportEmail.composer, SupportEmail.opener)
     defer { (SupportEmail.canSendMail, SupportEmail.composer, SupportEmail.opener) = saved }
     XCTAssertEqual(ProblemReport.recipient, "hello@controller.plus")
-    XCTAssertEqual(SupportEmail.url.absoluteString, "mailto:hello@controller.plus", "no subject, body or attachment")
+    XCTAssertEqual(SupportEmail.subject, "Controller+ iOS question · " + AppVersion.current)
+    let parts = try XCTUnwrap(URLComponents(url: SupportEmail.url, resolvingAgainstBaseURL: false))
+    XCTAssertEqual(parts.scheme, "mailto"); XCTAssertEqual(parts.path, "hello@controller.plus")
+    XCTAssertEqual(parts.queryItems, [URLQueryItem(name: "subject", value: SupportEmail.subject)], "a subject, no text or attachment")
+    XCTAssertTrue(SupportEmail.url.absoluteString.contains("Controller%2B%20iOS"), "the plus sign is no space")
     XCTAssertEqual(SupportEmail.route(canSendMail: true), .compose)
     XCTAssertEqual(SupportEmail.route(canSendMail: false), .mailApp)
     var composed = 0, opened: [URL] = [], fallbacks = 0, mailApp = false
@@ -312,6 +316,9 @@ final class ContactEmailTests: XCTestCase {
   @MainActor func testTheSupportPagesShowTheAddressAndOfferAPlainEmail() throws {
     let saved = (SupportEmail.canSendMail, SupportEmail.composer, SupportEmail.opener)
     defer { (SupportEmail.canSendMail, SupportEmail.composer, SupportEmail.opener) = saved }
+    let played = UserDefaults.standard.object(forKey: Newcomer.key)
+    defer { UserDefaults.standard.set(played, forKey: Newcomer.key) }
+    Newcomer.played()
     var composed = 0
     SupportEmail.composer = { _ in composed += 1 }; SupportEmail.opener = { _ in true }
     let report = ProblemReport(app: "Controller+", version: "2.0", build: "1", os: "18.0", device: "iPhone", network: "Wi-Fi", target: "Not connected",

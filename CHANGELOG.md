@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.29.2 (2026-12-26)
+
+- New to Controller+? The email address in the menu opens a page that first tells you where to find the QR code. You can write to us from there.
+- An email to us from the app starts with a subject.
+
 ## 1.29.1 (2026-12-26)
 
 - The large Flight button now shows and speaks the action the game assigns, such as BOOST. It still says FIRE when the game supplies no labels.

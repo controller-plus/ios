@@ -50,6 +50,8 @@ import UniformTypeIdentifiers
     header.text = page == .contact ? ProblemReport.recipient : page == .report ? tr("Edit, copy or email. Nothing sends itself.") : tr("Email {0}.", ProblemReport.recipient)
     if notice != nil { header.text = tr("Update this phone to connect.") }
     if mailUnavailable { header.heading = tr("Mail could not open") }
+    // Before the first game most questions are about the code: where it is stands over the address.
+    else if page == .contact, Newcomer.here { header.heading = tr("Scan QR code"); header.text = Newcomer.scan }
     if page == .version { header.heading = tr("Version"); header.text = Self.versionLine() }
     header.accessibilityIdentifier = "support-header"
     document.showsPosition = true
@@ -164,7 +166,7 @@ import UniformTypeIdentifiers
         }
         if page == .contact {
           add(tr("DOWNLOADS"),id:"desktop-downloads") { UIApplication.shared.open(URL(string:"https://controller.plus/downloads")!) }
-          // A plain email to the address on show, apart from the report: nothing is attached.
+          // An email to the address on show, apart from the report: nothing is attached.
           add(tr("EMAIL"),id:"contact-email") { [weak self] in self?.email() }
           add(tr("COPY EMAIL"),id:"contact-copy") { [weak self] in
             UIPasteboard.general.string = ProblemReport.recipient; self?.header.text = tr("Email copied: {0}", ProblemReport.recipient)
@@ -319,12 +321,14 @@ final class SupportShell: UIView {
   }
 }
 
-/// A plain email to hello@controller.plus, only ever started by a tap: the system's compose sheet
-/// addressed to it and nothing else (no subject, text, report or picture), else the phone's own
-/// mail app, else `unavailable` (the caller shows the address with COPY EMAIL). Separate from
-/// Report a problem, which prepares connection details.
+/// An email to hello@controller.plus, only ever started by a tap: the system's compose sheet with
+/// the address and a subject, nothing else (no text, report or picture), else the phone's own mail
+/// app, else `unavailable` (the caller shows the address with COPY EMAIL). Separate from Report a
+/// problem, which prepares connection details.
 @MainActor enum SupportEmail {
-  static let url = URL(string: "mailto:" + ProblemReport.recipient)!
+  /// Says where the email comes from. Without it one short sentence arrives as an email about nothing.
+  static var subject: String { "Controller+ iOS question · " + AppVersion.current }
+  static var url: URL { URL(string: "mailto:" + ProblemReport.recipient + "?subject=" + (subject.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))! }
   enum Route: Equatable { case compose, mailApp }
   static func route(canSendMail: Bool) -> Route { canSendMail ? .compose : .mailApp }
   /// What the paths do; tests replace them, so a test never opens a compose sheet or mail app.
@@ -337,11 +341,11 @@ final class SupportShell: UIView {
     case .mailApp: Task { if await !opener(url) { unavailable() } }
     }
   }
-  /// The compose sheet with the address alone.
+  /// The compose sheet with the address and the subject.
   static func composeSheet() -> MFMailComposeViewController {
     let mail = MFMailComposeViewController()
     mail.mailComposeDelegate = closer
-    mail.setToRecipients([ProblemReport.recipient])
+    mail.setToRecipients([ProblemReport.recipient]); mail.setSubject(subject)
     return mail
   }
   private static func presentCompose(from host: UIViewController) { host.present(composeSheet(), animated: true) }

@@ -2930,9 +2930,11 @@ import UIKit
       mode: ControllerMode.saved.title, issue: session.issue, journal: session.journal)
   }
   private func showConnectionDetails() { showSupport(.details) }
-  /// The address printed under the menu console's screen: a plain email to it, or the Contact
-  /// page with the address and COPY EMAIL when this phone has no mail app.
+  /// The address printed under the menu console's screen: an email to it, or the Contact page with
+  /// the address and COPY EMAIL when this phone has no mail app. Before the first game the Contact
+  /// page comes first: whoever writes then is most often looking for the code, and it says where that is.
   private func emailUs() {
+    if Newcomer.here { showSupport(.contact); return }
     session.neutral(); surface?.reset(); pad.reset()
     SupportEmail.start(from: presentedViewController ?? self) { [weak self] in self?.showSupport(.contact, mailUnavailable: true) }
   }

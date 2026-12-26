@@ -34,6 +34,25 @@ final class NewcomerTests: XCTestCase {
     XCTAssertEqual(ConnectionIssue.make("S2").action, "Scan the code on the game or computer screen.")
   }
 
+  /// The address in the menu opens this page before the first game: most who write then look for the code.
+  @MainActor func testTheContactPageSaysWhereTheCodeIsUntilTheFirstGame() {
+    let report = ProblemReport(app: "Controller+", version: "2.0", build: "1", os: "18.0", device: "iPhone", network: "Wi-Fi", target: "Not connected",
+      hostVersion: "", route: "Not connected", player: "Not assigned", mode: "Gamepad", issue: nil, journal: ConnectionJournal())
+    func header(mailUnavailable: Bool = false) -> [String] {
+      let page = SupportController(page: .contact, report: report); page.mailUnavailable = mailUnavailable
+      page.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390); page.view.layoutIfNeeded()
+      let glasses = page.view.subviews.compactMap { $0 as? InsetLCD }
+      XCTAssertTrue(glasses.contains { $0.text.contains("hello@controller.plus") }, "the address stays on the page")
+      XCTAssertTrue(page.view.subviews.contains { $0.accessibilityIdentifier == "contact-email" }, "and an email one tap away")
+      let top = glasses.first { $0.accessibilityIdentifier == "support-header" }
+      return [top?.heading ?? "", top?.text ?? ""]
+    }
+    XCTAssertEqual(header(), ["Scan QR code", "Open controller.plus on your computer. Point your phone at the QR code on that page."])
+    XCTAssertEqual(header(mailUnavailable: true), ["Mail could not open", "hello@controller.plus"], "an address that opened nothing is there to copy")
+    Newcomer.played()
+    XCTAssertEqual(header(), ["Contact & desktop app", "hello@controller.plus"])
+  }
+
   func testAPhoneWithASavedComputerIsNoNewcomer() {
     let computer = RememberedComputer(id: "newcomer-" + UUID().uuidString, name: "Studio Mac", os: "macOS", host: "127.0.0.1",
       port: 49639, path: "/ws", fingerprint: PinFixtures.leafPin, origin: "http://127.0.0.1:49631", lastUsed: Date())
