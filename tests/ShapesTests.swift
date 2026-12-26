@@ -416,6 +416,25 @@ final class ShapesTests: XCTestCase {
     XCTAssertEqual(tally.failures, []); XCTAssertEqual(tally.shapes, mixes.count * 4)
   }
 
+  @MainActor func testFlightActionFollowsGameAndRestoresFire() {
+    let flight = FlightView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460))
+    flight.labelSet = .playstation
+    flight.layoutIfNeeded()
+    func spoken() -> String? {
+      (flight.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+        .first { $0.accessibilityIdentifier == "flight.fire" }?.accessibilityLabel
+    }
+    for action in ["BOOST", "AIRBRAKE", "A"] {
+      flight.faceLabels = [action, "BRAKE", "HORN", "CAM"]
+      let expected = FaceLegend.of(action, set: .playstation)
+      XCTAssertEqual(flight.playKey?.mark, .legend(expected))
+      XCTAssertEqual(spoken(), expected.spokenName)
+    }
+    flight.faceLabels = nil
+    XCTAssertEqual(flight.playKey?.mark, .legend(.text(tr("FIRE"))))
+    XCTAssertEqual(spoken(), tr("Fire"))
+  }
+
   @MainActor func testShapesOnTheWheelTheFlightStickAndTheRemote() throws {
     var tally = Tally(), remoteKeys = 0, seen = Set<String>(), expected = 0
     // Each surface in ten finishes spread over the shelves, every finish on one surface

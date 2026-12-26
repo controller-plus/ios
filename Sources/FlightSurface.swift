@@ -7,10 +7,13 @@ import UIKit
 /// LEVEL recentres. The game sees a standard controller: left stick rolls and pitches, the right
 /// stick Y (and RT) is throttle, A fires.
 final class FlightView: DrawnSurface, ControlSurface {
-  /// FIRE sends the bottom button, so with A (or Cross) at the bottom the home's play key is FIRE.
+  // The guarded key sends the bottom button. Keep its translated default until a game names it.
+  private var customAction: FaceLegend? { faceLabels?.count == 4 ? legend(0) : nil }
+  private var flightAction: FaceLegend { customAction ?? .text(tr("FIRE")) }
+
   override var playKey: LCDKey? {
     guard labelSet.confirmsAtBottom else { return super.playKey }
-    return LCDKey(mark: .legend(.text(tr("FIRE"))), cap: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], ink: theme.mixed ? theme.labels[1] : .white)
+    return LCDKey(mark: .legend(flightAction), cap: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], ink: theme.mixed ? theme.labels[1] : .white)
   }
   var mode: ControllerMode { .flight }
 
@@ -421,7 +424,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     }
   }
   private func paintFire(_ ctx: CGContext) {
-    Kit.faceKey(ctx, center: fireC, radius: fireR, color: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], legend: .text(tr("FIRE")), labelColor: theme.mixed ? theme.labels[1] : .white, down: fireDown, neon: theme.controlFX == .neon && !theme.mixed, mixed: theme.mixed, rim: theme.buttonRims[1], ownWord: true)
+    Kit.faceKey(ctx, center: fireC, radius: fireR, color: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], legend: flightAction, labelColor: theme.mixed ? theme.labels[1] : .white, down: fireDown, neon: theme.controlFX == .neon && !theme.mixed, mixed: theme.mixed, rim: theme.buttonRims[1], legendHidden: hidesLegends, ownWord: customAction == nil)
   }
   private func paintKey(_ ctx: CGContext, _ i: Int) {
     let k = keys[i]
@@ -670,7 +673,7 @@ final class FlightView: DrawnSurface, ControlSurface {
         e.accessibilityFrameInContainerSpace = rect.applying(mapping)
         items.append(e)
       }
-      element(tr("Fire"), "flight.fire", CGRect(x: fireC.x - fireR, y: fireC.y - fireR, width: fireR * 2, height: fireR * 2))
+      element(customAction?.spokenName ?? tr("Fire"), "flight.fire", CGRect(x: fireC.x - fireR, y: fireC.y - fireR, width: fireR * 2, height: fireR * 2))
       for k in keys { element(legend(k.index).spokenName, "flight.button\(k.index)", CGRect(x: k.c.x - keyR, y: k.c.y - keyR, width: keyR * 2, height: keyR * 2)) }
       element(tr("Throttle"), "flight.throttle", track)
       element(tr("Level"), "flight.level", dashHits[3])
