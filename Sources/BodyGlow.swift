@@ -31,8 +31,10 @@ enum BodyGlow {
   ///   stick and down the grips of the two-stick pad (321 points at 0; +8 leaves 55 at 3x).
   /// - Carbon +4: its weave along the flight stick's edge at three pixels per point (51 points).
   static var shifts: [String: CGFloat] = ["slate": -8, "smoke": 5, "graphite": 6, "midnight-six": 8, "crystal": 10, "carbon": 4]
+  /// A shell in the player's own colour has the plain glow: its light rim (LookColour) is judged
+  /// against that, and a designed body's shift was tuned for that body alone.
   static func color(_ theme: PadTheme) -> UIColor {
-    let shift = shifts[theme.sourceBody] ?? 0
+    let shift = theme.ownColours.contains("body") ? 0 : shifts[theme.sourceBody] ?? 0
     return UIColor(red: (65 + shift) / 255, green: (65 + shift) / 255, blue: (76 + shift) / 255, alpha: 1)
   }
   /// The brightest a player's colour glows, on the scale of 0 to 255: a pale body keeps its own edge.

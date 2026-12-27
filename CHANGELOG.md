@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.30.0 (2026-12-27)
+
+- **Paint your controller.** Open the menu, then **Colours**, and choose a color for the body, the buttons, the D-pad and the accent. Each has a bar for the color, its strength and its brightness, and **Reset** goes back to the original. It works on every finish, camo and metal included. Try it for free. Keeping your own colors needs Pro.
+- **Glossy or matte.** Set **Surface** to Matte for a soft body with a fine grain. Keeping Matte needs Pro.
+- When you play a keyboard game through the computer app, the key names beside the buttons are in your language, easier to read and clear of the other buttons.
+- Dark controllers have a light rim, so their edge stands out on a black screen.
+- With VoiceOver, a spoken tap no longer lets go of a key that a finger still holds.
+- When the QR scanner shows a problem, the app counts its status code, such as S1, with the usage data. That tells us how many people cannot scan. [What the app counts](https://controller.plus/privacy)
+
 ## 1.29.2 (2026-12-26)
 
 - New to Controller+? The email address in the menu opens a page that first tells you where to find the QR code. You can write to us from there.

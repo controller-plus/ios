@@ -241,15 +241,12 @@ extension BodyGlowTests {
   /// The finishes on the shapes at `scale`: every shape in `each` finishes spread over the list
   /// and every finish on at least one shape (TestMatrix; FULL_MATRIX=1 paints every pair).
   /// `finishes` narrows it.
-  /// Not met either, and named in the report: four dark v2 looks (20 Dec 2026) whose camo patches or
-  /// shadowed metal meet the glow's grey along part of the outline. No glow shift separates them (the
-  /// SDK's body-glow test tried lighter and darker greys: a lighter one steps by more than 2 levels, a
-  /// darker one only moves the crossing). Every other limit holds for them; their outline needs a
-  /// decision (a rim, or a palette step).
-  static let darkEdges: Set<String> = ["urban-camo", "gunmetal", "night-camo", "black-gold"]
+  /// The four dark v2 looks whose camo patches or shadowed metal met the glow's grey (Urban Camo,
+  /// Gunmetal, Night Camo, Black & Gold) now have the light rim (LookColour): every look must stand
+  /// apart, with no exceptions.
   @MainActor func matrix(scale: CGFloat, finishes: [PadTheme] = PadTheme.all, each: Int, tag: String) {
     let saved = PadLayout.Triggers.saved; defer { PadLayout.Triggers.saved = saved }
-    var failures = [String](), darkEdges = [String](), cases = 0, worst = Measure(), worstProfile = ""
+    var failures = [String](), cases = 0, worst = Measure(), worstProfile = ""
     worst.near = 255; worst.lowest = 255
     var geometry: (key: Outline, geometry: Geometry)?
     for (name, theme) in TestMatrix.pairs(Self.shapes, finishes, each: each) {
@@ -269,8 +266,7 @@ extension BodyGlowTests {
         if m.far >= 6 { why.append(String(format: "60 points %.1f", m.far)) }
         if m.profileWorst > 4 { why.append(String(format: "profile %.1f", m.profileWorst)) }
         if m.lowShare > 0.08 || m.longestLow > 48 {
-          let line = String(format: "body against glow %.1f%%, %.0f points", m.lowShare * 100, m.longestLow)
-          if Self.darkEdges.contains(theme.id) { darkEdges.append("\(theme.id)/\(name): " + line) } else { why.append(line) }
+          why.append(String(format: "body against glow %.1f%%, %.0f points", m.lowShare * 100, m.longestLow))
         }
         // At most 2 levels between neighbouring pixels (a change of 2 on every channel is 2.0000000000000004).
         if m.step > 2.001 { why.append(String(format: "step %.2f at %d,%d %.1f points out %@", m.step, m.stepAt.0, m.stepAt.1, m.stepAt.2, m.stepAt.3.map(String.init).joined(separator: " "))) }
@@ -278,8 +274,7 @@ extension BodyGlowTests {
       }
     }
     print("GLOW_\(tag) \(cases) cases at \(Int(scale))x: least 8-point luminance \(String(format: "%.1f", worst.near)), most 60-point \(String(format: "%.1f", worst.far)), largest step \(String(format: "%.2f", worst.step)), worst profile \(String(format: "%.1f", worst.profileWorst)) (\(worstProfile)), body against glow: most \(String(format: "%.1f", worst.lowShare * 100))% of an outline, longest \(String(format: "%.0f", worst.longestLow)) points; \(failures.count) failures")
-    if !darkEdges.isEmpty { print("GLOW_\(tag)_DARK_EDGES " + darkEdges.joined(separator: "; ")) }
-    // The whole contract, every case (PH-03); only the dark v2 edges above are named instead.
+    // The whole contract, every case (PH-03).
     XCTAssertTrue(failures.isEmpty, failures.prefix(80).joined(separator: "\n"))
   }
 
@@ -313,6 +308,41 @@ extension BodyGlowTests {
       }
       print("GLOW_EXPLORE \(finish) at \(Int(scale))x: " + lines.joined(separator: "; "))
     }
+  }
+  /// Body colours of the player's own, sampled where they come nearest the glow's grey (the SDK's
+  /// RGB_BODIES), on Classic, Camo, Pixel Camo and Gunmetal: each on Classic's pad and on two more
+  /// shapes in turn, so every shape sees dark, grey and light bodies. One grey also Matte.
+  static let rgbBodies = ["#26262b", "#2f2f36", "#3b3b44", "#44444e", "#4f4f58", "#5a5a5a", "#1c2c42", "#2e3324", "#3a1f2a", "#6c6c78", "#101010", "#d6d3cd"]
+  @MainActor func testOwnBodyColoursNearTheGlowStandApart() {
+    let saved = PadLayout.Triggers.saved; defer { PadLayout.Triggers.saved = saved }
+    var failures = [String](), cases = 0, longest = 0.0, share = 0.0, turn = 0
+    var geometries = [String: Geometry]()
+    for id in ["classic", "camo", "pixel-camo", "gunmetal"] {
+      for body in Self.rgbBodies {
+        for surface in body == "#3b3b44" ? ["glossy", "matte"] : ["glossy"] {
+          var look = ControllerLook.matched(id); look.colours = body + ",,,"; look.surface = surface
+          let others = Self.shapes.filter { $0 != "pad:classic" }
+          for name in ["pad:classic", others[turn % others.count], others[(turn + 5) % others.count]] { autoreleasepool {
+            let v = Self.ownView(name, look)
+            let g = geometries[name] ?? Self.geometry(v, scale: 2); geometries[name] = g
+            let m = Self.measure(g, Self.picture(v, scale: 2), color: Self.rgb(BodyGlow.color(look.theme)))
+            cases += 1; longest = max(longest, m.longestLow); share = max(share, m.lowShare)
+            if m.lowShare > 0.08 || m.longestLow > 48 || m.near < 30 || m.far >= 6 || m.step > 2.001 {
+              failures.append(String(format: "%@ body %@%@ on %@: against glow %.1f%%, %.0f points; 8 points %.1f; step %.2f", id, body, surface == "matte" ? " matte" : "", name, m.lowShare * 100, m.longestLow, m.near, m.step))
+            }
+          } }
+          turn += 1
+        }
+      }
+    }
+    print("GLOW_RGB \(cases) cases at 2x: longest crossing \(String(format: "%.0f", longest)) points, largest share \(String(format: "%.1f", share * 100))%")
+    XCTAssertTrue(failures.isEmpty, failures.prefix(80).joined(separator: "\n"))
+  }
+  /// A shape in a look of the player's own (colours, surface), as `view` lays out a finish.
+  @MainActor static func ownView(_ name: String, _ look: ControllerLook) -> UIView {
+    let v = view(name, look.theme)
+    if let p = v as? ControllerPad { p.look = look; p.layoutIfNeeded() }
+    return v
   }
   @MainActor func testDarkLightAndClearFinishesAtThreePixelsPerPoint() {
     matrix(scale: 3, finishes: ["arcade", "carbon", "graphite", "neon", "classic", "snow", "slate", "smoke", "crystal", "midnight-six"].map { PadTheme.named($0) }, each: 2, tag: "3X")

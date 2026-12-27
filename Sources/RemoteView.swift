@@ -391,7 +391,7 @@ final class RemoteStick: UIControl {
   var zone: CGRect?
   private var wellColor = UIColor.hex("#c4bdb3")
   func palette(_ theme:PadTheme) {
-    wellColor = theme.dpadRecess; nub.color = theme.sourceButtons == "classic" ? .hex("#615d68") : theme.stick; nub.rim = theme.stickRim
+    wellColor = theme.dpadRecess; nub.color = theme.sourceButtons == "classic" && !theme.ownColours.contains("dpad") ? .hex("#615d68") : theme.stick; nub.rim = theme.stickRim
     setNeedsDisplay()
   }
   private let nub = RemoteStickCap()
@@ -747,11 +747,13 @@ final class RemoteView: UIView, ControlSurface {
   private func applyTheme() {
     let palette=theme.remotePalette
     effectLayoutKey=""
-    a.usesTheme=theme.sourceButtons != "classic";b.usesTheme=theme.sourceButtons != "classic"
+    // Classic's own mould and keys stay, unless the player gave those parts colours of their own.
+    let classicKeys=theme.sourceButtons == "classic" && !theme.ownColours.contains("buttons"), classicBody=theme.sourceBody == "classic" && !theme.ownColours.contains("body")
+    a.usesTheme = !classicKeys;b.usesTheme = !classicKeys
     a.mixed=theme.mixed;b.mixed=theme.mixed;a.contrastRim=palette.buttonRims[2];b.contrastRim=palette.buttonRims[1];stick.palette(palette)
     shell.backgroundColor = theme.bodyTop; shell.layer.borderColor = theme.bodyTop.mix(.white, 0.08).cgColor
-    deckGradient.colors = theme.sourceBody != "classic" ? [theme.dish.cgColor,theme.dish.cgColor,theme.dish.cgColor] : [UIColor.hex("#dbd6cd").cgColor,UIColor.hex("#c7c1b8").cgColor,UIColor.hex("#b9b2ac").cgColor]
-    bodyGradient.colors = theme.sourceBody == "classic" ? [UIColor.hex("#e3e0d8").cgColor,UIColor.hex("#cac6bd").cgColor,UIColor.hex("#aaa69e").cgColor] : [theme.bodyTop.cgColor,theme.bodyTop.mix(theme.bodyBottom,0.55).cgColor,theme.bodyBottom.cgColor]
+    deckGradient.colors = !classicBody ? [theme.dish.cgColor,theme.dish.cgColor,theme.dish.cgColor] : [UIColor.hex("#dbd6cd").cgColor,UIColor.hex("#c7c1b8").cgColor,UIColor.hex("#b9b2ac").cgColor]
+    bodyGradient.colors = classicBody ? [UIColor.hex("#e3e0d8").cgColor,UIColor.hex("#cac6bd").cgColor,UIColor.hex("#aaa69e").cgColor] : [theme.bodyTop.cgColor,theme.bodyTop.mix(theme.bodyBottom,0.55).cgColor,theme.bodyBottom.cgColor]
     a.color=palette.buttons[2];b.color=palette.buttons[1]
     a.label.textColor=palette.labels[2];b.label.textColor=palette.labels[1]
     setNeedsLayout()
@@ -759,7 +761,7 @@ final class RemoteView: UIView, ControlSurface {
     screen.style=LCDScreen.Style(back:palette.lcdBack,ink:palette.lcdInk,glow:palette.lcdGlow)
     motionGlass.usesCustomGlass=theme.sourceScreen != "finish:classic";motionGlass.glassStyle=screen.style;motionGlass.layer.borderColor=palette.bezel.cgColor
     flash.textColor=palette.lcdInk;flash.backgroundColor=palette.lcdBack
-    brand.textColor = theme.sourceBody == "classic" && !theme.mixed ? .hex("#77716f") : theme.print
+    brand.textColor = classicBody && !theme.mixed ? .hex("#77716f") : theme.print
   }
   private func button(_ index: Int, _ down: Bool, _ t: Double) {
     controls.buttons[index] = down ? 1 : 0
@@ -888,7 +890,9 @@ final class RemoteView: UIView, ControlSurface {
     let effectKey = "\(shell.bounds)|\(brand.frame)|\(ribs.frame)|\(theme.id)|\(effects)|\(UIAccessibility.isReduceMotionEnabled)|\(contentScaleFactor)"
     if effectKey != effectLayoutKey {
       effectLayoutKey = effectKey
-      materialLayer.frame=shell.bounds;materialLayer.painter={ [weak self] ctx in guard let self else{return};LookMaterial.paint(ctx,outline,self.theme) };materialLayer.setNeedsDisplay()
+      // The material, and the light rim where a dark shell would meet the glow (LookColour).
+      let unit=l.scale,height=shell.bounds.height
+      materialLayer.frame=shell.bounds;materialLayer.painter={ [weak self] ctx in guard let self else{return};LookMaterial.paint(ctx,outline,self.theme);LookColour.paintRim(ctx,[outline],self.theme,top:0,bottom:height,unit:unit) };materialLayer.setNeedsDisplay()
       brand.layer.displayIfNeeded()
       ribs.layer.displayIfNeeded()
       bodyEffectLayer.frame = shell.bounds

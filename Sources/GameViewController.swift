@@ -921,8 +921,10 @@ import UIKit
     let screen = lcd
     if pressed(12) || pushed(1, -1) { screen.move(-1) }
     if pressed(13) || pushed(1, 1) { screen.move(1) }
-    if pressed(14) || pushed(0, -1) { screen.adjust(-1) }
-    if pressed(15) || pushed(0, 1) { screen.adjust(1) }
+    if pressed(14) || pushed(0, -1) { screen.adjust(-1); screen.hold(-1) }
+    if pressed(15) || pushed(0, 1) { screen.adjust(1); screen.hold(1) }
+    // Letting go of left or right ends a held bar's steps.
+    if c.buttons[14] <= 0.5 && c.buttons[15] <= 0.5 && abs(c.axes[0]) <= 0.6 && (was.buttons[14] > 0.5 || was.buttons[15] > 0.5 || abs(was.axes[0]) > 0.6) { screen.hold(0) }
     if pressed(confirm) || pressed(9) { screen.confirm() }
     if pressed(cancel) || pressed(8) { screen.goBack() }
   }
@@ -1143,7 +1145,12 @@ import UIKit
       Analytics.shared.milestone(.scanned)
       self?.join(text, method: "qr")
     }
-    qr.onIssue = { [weak self] code in self?.session.showIssue(.make(code)) }
+    qr.onIssue = { [weak self] code in
+      guard let self else { return }
+      // Each new problem counts once.
+      if session.issue?.code != code { Analytics.shared.track("status_code", ["code": code]) }
+      session.showIssue(.make(code))
+    }
     qr.onReport = { [weak self] in self?.showReport() }
     qr.onCode = { [weak self] link in self?.joinByCode(link) }
     // No computer yet: the scanner offers the free app's website and its link.
@@ -1644,7 +1651,8 @@ import UIKit
     ("look-screen","Screen","The LCD's glass and ink. The screen keeps its own bezel. Mixing parts needs Pro."),
     ("look-effect","Effect","Light and motion on the body, under the controls. None removes the effect. Mixing parts needs Pro.")]
 
-  func chooseLook(_ next: ControllerLook, proAvailable: Bool? = nil) {
+  /// `quiet`: a step of a colour bar, reported once when its page closes (showSlotColour).
+  func chooseLook(_ next: ControllerLook, proAvailable: Bool? = nil, quiet: Bool = false) {
     guard next.valid else { return }
     lookPreviewTimer?.invalidate();lookPreviewTimer=nil
     let locked=next.needsPro && !(proAvailable ?? Purchases.shared.available)
@@ -1657,17 +1665,17 @@ import UIKit
     previewingLook=locked;pad.look=next;gameSurface?.theme=pad.theme
     if held {
       proSource=nil
-      Analytics.shared.track("look_mix_preview",next.fields)
+      if !quiet { Analytics.shared.track("look_mix_preview",next.fields) }
     } else if locked {
       proSource = next.finish == "mix" ? "mix" : nil
-      Analytics.shared.track("look_mix_preview",next.fields)
+      if !quiet { Analytics.shared.track("look_mix_preview",next.fields) }
       lookPreviewTimer=Timer(timeInterval:4,repeats:false) { [weak self] _ in
         MainActor.assumeIsolated { self?.finishLookPreview() }
       }
       if let lookPreviewTimer {RunLoop.main.add(lookPreviewTimer,forMode:.common)}
     } else {
       lookStore.commit(next);proSource=nil
-      Analytics.shared.track("look_mix_set",next.fields)
+      if !quiet { Analytics.shared.track("look_mix_set",next.fields) }
     }
     refreshSettingsMenu();lcd.setNeedsDisplay();view.setNeedsLayout();session.settings.changed()
   }
@@ -1743,6 +1751,57 @@ import UIKit
       }
       openMenu(LCDMenu(title:"Own colours",rows:rows,footer:"< > colour · B back") { [weak self] in self?.returnToLookRow("Buttons") })
     }
+  }
+  // MARK: The look's own colours (LookColour)
+  // COLOURS lists the four slots with a swatch each; a slot's page has three bars and Reset. B
+  // steps out one page at a time, and the controller around the glass is the preview.
+  private static let slotNames = ["body":"Body","buttons":"Buttons","dpad":"D-pad","accent":"Accent"]
+  private static let slotHelp = ["body":"The controller's body and its pattern.","buttons":"The four round buttons.","dpad":"The D-pad and the sticks.","accent":"The + in the logo and the effect's light."]
+  /// The look as designed: what each slot starts from and goes back to.
+  private var designedTheme: PadTheme { var look=pad.look;look.colours="";return look.theme }
+  private func slotNow(_ slot:String)->String { LookColour.parse(pad.look.colours)[slot] ?? designedTheme.slotColour(slot) }
+  /// A colour equal to the slot's own is not kept: Reset and "back to where it was" are the same.
+  private func setSlot(_ slot:String,_ colour:String?,quiet:Bool=false) {
+    var colours=LookColour.parse(pad.look.colours)
+    colours[slot]=colour.flatMap { $0 == designedTheme.slotColour(slot) ? nil : $0 }
+    var next=pad.look;next.colours=LookColour.format(colours)
+    chooseLook(next,proAvailable:Purchases.shared.available,quiet:quiet)
+  }
+  private func showColourPage(at slot:String?=nil) {
+    let rows=LookColour.slots.map { slot -> LCDMenu.Row in
+      var row=LCDMenu.Row(title:Self.slotNames[slot]!,value:{ [weak self] in LookColour.parse(self?.pad.look.colours ?? "")[slot] == nil ? "" : tr("Own colour") },
+        help:Self.slotHelp[slot],adjustable:false) { [weak self] _ in self?.showSlotColour(slot) }
+      row.swatch={ [weak self] in .hex(self?.slotNow(slot) ?? "#000000") }
+      return row
+    }
+    let menu=LCDMenu(title:"Colours",rows:rows,footer:"A choose · B back") { [weak self] in self?.returnToLookRow("Colours") }
+    menu.cursor=slot.flatMap { LookColour.slots.firstIndex(of:$0) } ?? 0
+    openMenu(menu)
+  }
+  private func showSlotColour(_ slot:String) {
+    var hsl=LookColour.hsl(slotNow(slot))
+    let start=pad.look.colours
+    func bar(_ bar:LookColour.Bar,_ title:String,_ help:String)->LCDMenu.Row {
+      var row=LCDMenu.Row(title:title,value:{ bar == .hue ? "\(hsl[0])°" : "\(hsl[bar == .strength ? 1 : 2])%" },help:help,adjustable:true) { [weak self] delta in
+        guard let self else{return}
+        hsl=LookColour.stepBar(bar,hsl,delta)
+        setSlot(slot,hsl == LookColour.hsl(designedTheme.slotColour(slot)) ? nil : LookColour.hexOfHsl(hsl[0],hsl[1],hsl[2]),quiet:true)
+      }
+      row.bar={ (LookColour.barStops(bar,hsl).map { UIColor.hex($0) },LookColour.barAt(bar,hsl)) }
+      row.repeats=true
+      return row
+    }
+    let reset=LCDMenu.Row(title:"Reset",help:"Go back to the original colour.",adjustable:false) { [weak self] _ in
+      guard let self else{return}
+      setSlot(slot,nil,quiet:true);hsl=LookColour.hsl(slotNow(slot))
+    }
+    let rows=[bar(.hue,"Colour","Left and right change the colour."),bar(.strength,"Strength","From grey to the full colour."),bar(.light,"Brightness","From dark to light."),reset]
+    openMenu(LCDMenu(title:Self.slotNames[slot]!,rows:rows,footer:"< > change · B back") { [weak self] in
+      guard let self else{return}
+      // The page's changes were quiet: the look is reported once, as it is now.
+      if pad.look.colours != start { Analytics.shared.track(pad.look.needsPro && !Purchases.shared.available ? "look_mix_preview" : "look_mix_set",pad.look.fields) }
+      showColourPage(at:slot)
+    })
   }
   private func saveCurrentLook() {
     let look=pad.look
@@ -1937,8 +1996,28 @@ import UIKit
       row.display = { [weak self] in guard let self else{return ""};return pad.look.shownOption(id) }
       rows.append(row)
     }
+    // Your own colour for each part, and the surface (LookColour). On the wire "designed" is the
+    // look's own colours; on the glass the row opens the COLOURS page (menuRow).
+    var colours=choice("look-colours","Colours","Change the colour of the body, buttons, D-pad or accent. Your own colours need Pro.",
+      [[LookColour.designed,"As designed"]]+(pad.look.colours.isEmpty ? [] : [[pad.look.colours,"Your own colours"]]),
+      read:{ [weak self] in self?.pad.look.coloursValue ?? LookColour.designed },write:{ [weak self] value in
+        guard let self else{return}
+        var next=pad.look;next.colours=value == LookColour.designed ? "" : value
+        guard next.valid else{return};chooseLook(next,proAvailable:pro())
+      })
+    colours.custom="slots"
+    colours.display={ [weak self] in tr(self?.pad.look.colours.isEmpty != false ? "As designed" : "Your own colours") }
+    rows.append(colours)
+    var surface=choice("look-surface","Surface","Glossy shines and catches the light as you tilt. Matte is soft, with a fine grain. Matte needs Pro.",
+      [["glossy","Glossy"],["matte","Matte"]],read:{ [weak self] in self?.pad.look.surface ?? "glossy" },write:{ [weak self] value in
+        guard let self, LookColour.surfaces.contains(value) else{return}
+        var next=pad.look;next.surface=value;chooseLook(next,proAvailable:pro())
+      })
+    surface.permitted={ $0 == "glossy" || pro() }
+    rows.append(surface)
     rows.append(choice("look-surprise","Surprise me","Try a random body, buttons, screen and effect. Keeping a mix needs Pro.",[["random","Surprise me"]],read:{"random"},write:{ [weak self] _ in
-      Analytics.shared.track("look_surprise");self?.chooseLook(.surprise(),proAvailable:pro())
+      guard let self else { return }
+      Analytics.shared.track("look_surprise");chooseLook(.surprise(surface:pad.look.surface),proAvailable:pro())
     }))
     rows.append(choice("look-save","Save this look","Name this look and keep it on this phone. You can save up to six.",[["save","Save this look"]],read:{"save"},write:{ [weak self] _ in self?.saveCurrentLook() }))
     var effects = choice("effects", "Effects", "Moving light on the controller body. Needs Pro on this phone.", onOff,
@@ -2071,7 +2150,7 @@ import UIKit
   func applyControllerSettings(_ raw: Any?) {
     guard let set = raw as? [String: Any] else { return }
     // Resolve look parts together, before writing any of them. Unknown rows remain ignored.
-    let lookKeys = ["finish"] + ControllerLook.rowIDs
+    let lookKeys = ["finish"] + ControllerLook.fieldIDs
     applyingComputerSettings = true; defer { applyingComputerSettings = false }
     if lookKeys.contains(where: { set[$0] != nil }), let next=pad.look.applying(set,saved:lookStore.saved) {
       let options=controllerSettings().first { $0.id=="finish" }?.report?["options"] as? [[String]] ?? []
@@ -2263,7 +2342,7 @@ import UIKit
     rows = rows.map { row in
       var row = row
       let name = row.title.lowercased()
-      row.section = ["finish","body","buttons","screen","effect","surprise me","save this look","effects","button sparks","lcd","orientation"].contains(name) ? "LOOK" :
+      row.section = ["finish","body","buttons","screen","effect","colours","surface","surprise me","save this look","effects","button sparks","lcd","orientation"].contains(name) ? "LOOK" :
         name.contains("sound") || name.contains("haptic") || name.contains("rumble") ? "FEEL" :
         name.contains("scan") || name.contains("disconnect") || name.contains("connection") || name.contains("problem") || name.contains("computer") || name.contains("contact") || name == "name" || name == "mouse & keys" ? "CONNECTION" :
         name.contains("pro") || ["website / app","guide","usage data","crash reports","version","close"].contains(name) ? "ABOUT" : "PLAY"
@@ -2273,6 +2352,11 @@ import UIKit
   }
   /// One setting as its LCD row.
   private func menuRow(_ setting: ControllerSetting) -> LCDMenu.Row {
+    if setting.id == "look-colours" {
+      // The glass opens the COLOURS page; a computer sets all four at once.
+      var row=setting.row;row.adjustable=false;row.value=nil
+      row.action={ [weak self] _ in self?.showColourPage() };return row
+    }
     if setting.id == "look-surprise" || setting.id == "look-save" {
       var row=setting.row;row.adjustable=false;row.value=nil
       row.action={ _ in _ = setting.apply(setting.id == "look-save" ? "save" : "random") };return row

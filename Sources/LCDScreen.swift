@@ -33,6 +33,12 @@ enum MenuBar {
     var section = ""
     var swatches: (() -> [UIColor])?
     var selectedSwatch: (() -> Int)?
+    /// One colour before the value (a look's colour slot).
+    var swatch: (() -> UIColor)?
+    /// A colour bar in the value's place: its colours left to right and where the choice is, 0 to 1.
+    var bar: (() -> (stops: [UIColor], at: CGFloat))?
+    /// Holding left or right keeps stepping, faster after a while (the colour bars).
+    var repeats = false
     var value: (() -> String)? = nil
     var tone: Tone = .normal
     /// What the row does, in plain words: shown at the foot of the screen while it is selected.
@@ -207,7 +213,7 @@ final class LCDScreen: UIView {
   var hint = "" { didSet { if oldValue != hint { setNeedsDisplay() } } }
   /// The hint is the computer's or game's own words: English capitals, as sent.
   var hintFromGame = false { didSet { if oldValue != hintFromGame { setNeedsDisplay() } } }
-  var menu: LCDMenu? { didSet { scroll = 0; setNeedsDisplay() } }
+  var menu: LCDMenu? { didSet { scroll = 0; hold(0); setNeedsDisplay() } }
   /// The home's big words (no menu, message or practice game is on the glass then).
   var prompt: LCDPrompt? { didSet { if oldValue != prompt { setNeedsDisplay() } } }
   /// Where SCAN QR sits on the controller this glass is set in, asked when the words are drawn
@@ -375,6 +381,27 @@ final class LCDScreen: UIView {
     }
     guard menu.rows.indices.contains(menu.cursor), menu.rows[menu.cursor].adjustable else { return }
     perform(delta)
+  }
+  /// Holding left or right on a bar keeps stepping it: the first repeat after a moment, then
+  /// quickly, and five steps at a time once held a while (LookColour's repeat). `delta` 0 lets go.
+  private var repeatTimer: Timer?, repeatDelta = 0, repeatSince: CFTimeInterval = 0
+  func hold(_ delta: Int) {
+    repeatTimer?.invalidate(); repeatTimer = nil; repeatDelta = 0
+    guard delta != 0, let menu, menu.rows.indices.contains(menu.cursor), menu.rows[menu.cursor].repeats else { return }
+    repeatDelta = delta; repeatSince = CACurrentMediaTime()
+    scheduleRepeat(after: LookColour.repeatDelay)
+  }
+  private func scheduleRepeat(after seconds: Double) {
+    let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.repeatStep() } }
+    RunLoop.main.add(timer, forMode: .common)
+    repeatTimer = timer
+  }
+  private func repeatStep() {
+    guard repeatDelta != 0, let menu, menu.rows.indices.contains(menu.cursor), menu.rows[menu.cursor].repeats else { return hold(0) }
+    let fast = CACurrentMediaTime() - repeatSince >= LookColour.repeatAfter
+    menu.rows[menu.cursor].action(repeatDelta * (fast ? LookColour.repeatFast : 1))
+    setNeedsDisplay()
+    scheduleRepeat(after: LookColour.repeatEvery)
   }
   func goBack() {
     guard let back = menu?.back else { return }
@@ -846,6 +873,21 @@ final class LCDScreen: UIView {
   func menuHelp(_ menu: LCDMenu) -> String {
     menu.rows[safe:menu.cursor]?.shownHelp ?? tr("Choose a row, then press OK.")
   }
+  /// A colour bar on the glass (the look's colour pages): its colours left to right and a marker
+  /// at `at` (0 to 1), framed in the row's ink; the marker's body is the row's background.
+  private func drawBar(_ ctx: CGContext, _ r: CGRect, stops: [UIColor], at: CGFloat, ink: UIColor, glass: UIColor) {
+    guard r.width > 0, stops.count > 1 else { return }
+    let path = UIBezierPath(roundedRect: r, cornerRadius: r.height * 0.25).cgPath
+    ctx.saveGState(); ctx.addPath(path); ctx.clip()
+    ctx.drawLinearGradient(Paint.gradient(stops, stops.indices.map { CGFloat($0) / CGFloat(stops.count - 1) }), start: CGPoint(x: r.minX, y: 0), end: CGPoint(x: r.maxX, y: 0), options: [])
+    ctx.restoreGState()
+    ctx.addPath(path); ctx.setStrokeColor(ink.cgColor); ctx.setLineWidth(max(1, r.height * 0.1)); ctx.strokePath()
+    let x = r.minX + min(1, max(0, at)) * r.width
+    for (width, colour) in [(max(1.5, r.height * 0.16), glass), (max(1, r.height * 0.08), ink)] {
+      ctx.move(to: CGPoint(x: x, y: r.minY - r.height * 0.3)); ctx.addLine(to: CGPoint(x: x, y: r.maxY + r.height * 0.3))
+      ctx.setStrokeColor(colour.cgColor); ctx.setLineWidth(width); ctx.strokePath()
+    }
+  }
   private func drawMenu(_ ctx: CGContext, _ menu: LCDMenu) {
     let w = bounds.width, h = bounds.height, l = line, pad = max(6,w*0.025)
     // Seventeen characters across the glass: longer titles shrink or wrap rather than all rows
@@ -893,22 +935,45 @@ final class LCDScreen: UIView {
       let r = CGRect(x:0,y:y,width:w,height:l), selected = index == menu.cursor, ink = selected ? style.back : style.ink
       rowRects[index] = r
       if selected { ctx.setFillColor(style.ink.cgColor); ctx.fill(r.insetBy(dx:2,dy:1).inset(by:UIEdgeInsets(top:0,left:0,bottom:0,right:8))) }
+      let right = w-pad-10, room = right-pad, gap: CGFloat = 8
+      // Right to left, the row reads from the right: its name there, its value at the left. The
+      // glass itself (scroll bar, swatch order, a colour bar) keeps its place.
+      func across(_ a: CGFloat, _ b: CGFloat) -> CGRect { CGRect(x:rtl ? pad+right-b : a,y:y,width:b-a,height:l) }
+      if let bar = row.bar?() {
+        // A bar takes the value's place, between the arrows when the row is chosen.
+        let bw = (room-gap)*0.5, arrow = selected ? size*0.9 : 0, area = across(right-bw,right)
+        text(ctx,"\(index+1) \(row.shownTitle.shownUppercased(naming: row.names))",across(pad,pad+room-bw-gap),size:size,align:rtl ? .right : .left,color:ink)
+        if selected {
+          // Right-to-left text turns these two characters round, so they change places there.
+          text(ctx,rtl ? "›" : "‹",CGRect(x:area.minX,y:y,width:arrow,height:l),size:size*0.92,align:.left,color:ink,bold:false)
+          text(ctx,rtl ? "‹" : "›",CGRect(x:area.maxX-arrow,y:y,width:arrow,height:l),size:size*0.92,align:.right,color:ink,bold:false)
+        }
+        drawBar(ctx,CGRect(x:area.minX+arrow,y:y+l*0.3,width:bw-arrow*2,height:l*0.4),stops:bar.stops,at:bar.at,ink:ink,glass:selected ? style.ink : style.back)
+        continue
+      }
       let value = (row.value?()).map { row.valueIsPlayerName ? L10n.playerCapitals($0) : $0.shownUppercased } ?? tr("OPEN")
       let shown = selected && row.adjustable ? "‹ "+value+" ›" : value
-      let right = w-pad-10, room = right-pad, gap: CGFloat = 8
       let vw = min(ceil((shown as NSString).size(withAttributes:[.font:font(size*0.92,bold:false)]).width)+2,(room-gap)*0.44)
       let swatches=row.swatches?() ?? []
       let title="\(index+1) \(row.shownTitle.shownUppercased(naming: row.names))"
-      let titleWidth=swatches.isEmpty ? room-vw-gap : min(room*0.28,ceil((title as NSString).size(withAttributes:[.font:font(size)]).width)+2)
-      // Right to left, the row reads from the right: its name there, its value at the left. The
-      // glass itself (scroll bar, swatch order) keeps its place.
-      func across(_ a: CGFloat, _ b: CGFloat) -> CGRect { CGRect(x:rtl ? pad+right-b : a,y:y,width:b-a,height:l) }
+      // A row with one swatch (a look's colour slot) keeps the swatch's room beside its value.
+      let titleWidth=swatches.isEmpty ? room-vw-gap-(row.swatch == nil ? 0 : l*0.5+gap) : min(room*0.28,ceil((title as NSString).size(withAttributes:[.font:font(size)]).width)+2)
       text(ctx,title,across(pad,pad+titleWidth),size:size,align:rtl ? .right : .left,color:ink)
       if !swatches.isEmpty {
         let start=pad+(rtl ? vw : titleWidth)+gap, available=max(1,right-(rtl ? titleWidth : vw)-gap-start)
         let step=available/CGFloat(swatches.count), side=min(size,step*0.78)
         for (i,color) in swatches.enumerated() {let box=CGRect(x:start+CGFloat(i)*step,y:y+(l-side)/2,width:side,height:side)
           ctx.setFillColor(color.cgColor);ctx.fill(box);ctx.setStrokeColor(ink.cgColor);ctx.stroke(box,width:row.selectedSwatch?()==i ? 2 : 0.5)}
+      }
+      if let colour = row.swatch?() {
+        // The slot's colour, just before its value.
+        let side = l*0.5, shownWidth = value.isEmpty ? 0 : min(ceil((shown as NSString).size(withAttributes:[.font:font(size*0.92,bold:false)]).width)+2,(room-gap)*0.44)
+        let edge = right-shownWidth-(shownWidth > 0 ? gap : 0), place = across(edge-side,edge)
+        let box = CGRect(x:place.minX,y:y+(l-side)/2,width:side,height:side), path = UIBezierPath(roundedRect:box,cornerRadius:side*0.2).cgPath
+        ctx.addPath(path);ctx.setFillColor(colour.cgColor);ctx.fillPath()
+        ctx.addPath(path);ctx.setStrokeColor(ink.cgColor);ctx.setLineWidth(max(1,side*0.08));ctx.strokePath()
+        if shownWidth > 0 { text(ctx,shown,across(right-shownWidth,right),size:size*0.92,align:rtl ? .left : .right,color:ink,bold:false) }
+        continue
       }
       text(ctx,shown,across(right-vw,right),size:size*0.92,align:rtl ? .left : .right,color:ink,bold:false)
     }

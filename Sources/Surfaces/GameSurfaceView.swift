@@ -686,7 +686,8 @@ final class GameSurfaceView: UIView {
       let unavailable = disabled || connectionSuspended && target.kind != .menu
       if unavailable { traits.insert(.notEnabled) }; if selected { traits.insert(.selected) }
       _ = element(label,id,target.rect,traits) { [weak self] in guard let self, !disabled, !self.connectionSuspended || target.kind == .menu else { return }; PressFeedback.press(target.kind == .board ? .small : .button); if let button = target.key?.button { self.accessibleReleases[button]?.cancel(); self.buttonInput(button,true)
-        let release = DispatchWorkItem { [weak self] in guard let self, self.accessibleReleases.removeValue(forKey:button) != nil else { return }; self.buttonInput(button,false) }
+        // A finger that still holds the same key keeps it down.
+        let release = DispatchWorkItem { [weak self] in guard let self, self.accessibleReleases.removeValue(forKey:button) != nil, !self.pointers.values.contains(where:{ $0.key?.button == button }) else { return }; self.buttonInput(button,false) }
         self.accessibleReleases[button] = release; DispatchQueue.main.asyncAfter(deadline:.now() + 0.1,execute:release) } else { self.activate(target) } }
     }
     for part in layout.parts {

@@ -4,22 +4,25 @@ import UIKit
 final class FinishEffectLayer: CALayer {
   private let bodyFX = CALayer(), shellFX = CALayer()
   private var theme = PadTheme.classic
-  /// The sweeping sheen, and how far it moves for the body's width when it follows a tilt.
+  /// The layer that carries the sweeping sheen along when it follows a tilt, and the shell's width
+  /// in layout units with the points one unit takes.
   private weak var sheen: CALayer?
-  private var sheenWidth: CGFloat = 0
+  private var sheenWidth: CGFloat = 0, sheenUnit: CGFloat = 1
   /// The sheen follows a move of the phone, then drifts on (LookTilt.sheenShift).
   func follow(_ light: LookLight) {
     guard let sheen else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    sheen.transform = CATransform3DMakeTranslation(LookTilt.sheenShift(light) * sheenWidth, 0, 0)
+    sheen.transform = CATransform3DMakeTranslation(LookTilt.sheenShift(light) * sheenWidth * sheenUnit, 0, 0)
     CATransaction.commit()
   }
   override init() { super.init(); addSublayer(bodyFX); addSublayer(shellFX) }
   override init(layer: Any) { super.init(layer: layer) }
   required init?(coder: NSCoder) { fatalError() }
   override func action(forKey event: String) -> CAAction? { nil }
-  func configure(theme: PadTheme, outline: CGPath, size: CGSize, enabled: Bool, scale: CGFloat) {
+  /// `layout` maps the shell's layout units onto this layer and `width` is the layout's width, the
+  /// units the sweep runs in (LookTilt.sweep); a shell drawn in its own points passes neither.
+  func configure(theme: PadTheme, outline: CGPath, size: CGSize, enabled: Bool, scale: CGFloat, layout: CGAffineTransform = .identity, width: CGFloat? = nil) {
     self.theme = theme
     contentsScale = scale
     frame = CGRect(origin: .zero, size: size)
@@ -102,29 +105,44 @@ final class FinishEffectLayer: CALayer {
       comet.keep(end, forKey: "end")
       shellFX.addSublayer(comet)
     case .crystal, .afterglow, .indigo, .sheen:
-      // Light sweeping across the shell. It sits in a holder that keeps the shell's outline, so it
-      // can slide with a tilt (follow) without its mask sliding too.
-      let holder = CALayer(), sheen = CAGradientLayer()
-      holder.frame = bounds
-      sheen.frame = bounds
-      let tint = theme.fx == .afterglow ? UIColor.hex("#ffd2a8") : .white
-      sheen.colors = [UIColor.clear.cgColor, tint.withAlphaComponent(theme.fx == .crystal ? 0.28 : theme.fx == .sheen ? 0.2 : 0.14).cgColor, UIColor.clear.cgColor]
-      sheen.startPoint = CGPoint(x: 0, y: 0.2)
-      sheen.endPoint = CGPoint(x: 1, y: 0.8)
-      sheen.locations = [-0.6, -0.4, -0.2]
-      let mask = CAShapeLayer(); mask.contentsScale = contentsScale
-      mask.path = outline
-      holder.mask = mask
-      holder.addSublayer(sheen)
-      self.sheen = sheen
-      sheenWidth = outline.boundingBoxOfPath.width
-      let sweep = CABasicAnimation(keyPath: "locations")
-      sweep.fromValue = [-0.6, -0.4, -0.2]
-      sweep.toValue = [1.2, 1.4, 1.6]
-      sweep.duration = theme.fx == .crystal ? 4.5 : 7
-      sweep.repeatCount = .infinity
-      sheen.keep(sweep, forKey: "sweep")
-      shellFX.addSublayer(holder)
+      // Light sweeping across the shell: LookTilt.sweep's band, the same on every platform, in
+      // layout units. It sits in a holder that keeps the shell's outline, on a layer that carries
+      // it along with a tilt (follow) without the mask moving too. A matte shell has no gloss for
+      // it to run along (LookColour); Afterglow's colour bands stay.
+      if !theme.matte {
+        let holder = CALayer(), carrier = CALayer(), band = CAGradientLayer()
+        holder.frame = bounds
+        carrier.frame = bounds
+        let mask = CAShapeLayer(); mask.contentsScale = contentsScale
+        mask.path = outline
+        holder.mask = mask
+        let unit = hypot(layout.a, layout.b), units = width ?? bounds.width / unit
+        let start = LookTilt.sweep(0, width: units, fx: theme.fx), tint = UIColor.hex(start.tint)
+        band.colors = [tint.withAlphaComponent(0).cgColor, tint.withAlphaComponent(CGFloat(start.alpha) / 255).cgColor, tint.withAlphaComponent(0).cgColor]
+        band.locations = [0, 0.5, 1]
+        band.startPoint = CGPoint(x: 0, y: 0.5)
+        band.endPoint = CGPoint(x: 1, y: 0.5)
+        band.contentsScale = contentsScale
+        // A level band as long as the sweep's run, turned to its slope and tall enough to cross the
+        // whole shell; its middle runs from `lead` before the left edge to `lead` past the right.
+        let run = CGPoint(x: start.to.x - start.from.x, y: start.to.y - start.from.y)
+        band.bounds = CGRect(x: 0, y: 0, width: hypot(run.x, run.y) * unit, height: 2 * hypot(bounds.width, bounds.height))
+        band.setAffineTransform(CGAffineTransform(rotationAngle: atan2(run.y, run.x)))
+        let middle = { (x: CGFloat) in CGPoint(x: x, y: (start.from.y + start.to.y) / 2).applying(layout) }
+        band.position = middle(-LookTilt.sweepLead)
+        let sweep = CABasicAnimation(keyPath: "position.x")
+        sweep.fromValue = middle(-LookTilt.sweepLead).x
+        sweep.toValue = middle(units + LookTilt.sweepLead).x
+        sweep.duration = theme.fx == .crystal ? LookTilt.sweepCrystalPeriod : LookTilt.sweepPeriod
+        sweep.repeatCount = .infinity
+        band.keep(sweep, forKey: "sweep")
+        carrier.addSublayer(band)
+        holder.addSublayer(carrier)
+        sheen = carrier
+        sheenWidth = units
+        sheenUnit = unit
+        shellFX.addSublayer(holder)
+      }
       if theme.fx == .afterglow {
         // Slowly drifting colour bands.
         let bands = CAGradientLayer()

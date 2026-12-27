@@ -69,6 +69,8 @@ final class ControllerSettingsTests: XCTestCase {
     let expected = ["mode":"gamepad", "layout":"auto", "finish":"classic", "effects":"on", "labels":"auto",
       "button-sound":"click", "button-haptics":"2", "game-rumble":"on", "game-sounds":"on", "steering":"off", "pixel-fx":"off", "stick-origin":"fixed", "stick-tick":"off", "trigger-drag":"off",
       "look-body":"classic", "look-buttons":"classic", "look-screen":"finish:classic", "look-effect":"none", "look-surprise":"random", "look-save":"save",
+      // Your own colours and the surface (Pro): as designed and Glossy until chosen.
+      "look-colours":"designed", "look-surface":"glossy",
       // Build your own controller: the parts the pad shows (Follow the game, no game: the D-pad layout).
       "part-left":"dpad", "part-right":"buttons-4", "part-shoulders":"lr"]
     XCTAssertEqual(Dictionary(uniqueKeysWithValues:rows.map { ($0["id"] as! String,$0["value"] as! String) }),expected)

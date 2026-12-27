@@ -650,7 +650,8 @@ final class ControllerPad: UIView {
       Paint.linear(ctx, path, [t.bodyTop, t.bodyTop.mix(t.bodyBottom, 0.55), t.bodyBottom], from: CGPoint(x: 0, y: 0), to: CGPoint(x: 0, y: box.height), locations: [0, 0.55, 1])
     }
     paintTexture(ctx, path, box)
-    Paint.radial(ctx, path, [UIColor.white.withAlphaComponent(t.materialFX == .none ? 0.22 : 0.10), .clear], center: CGPoint(x: box.midX, y: box.height * 0.18), radius: box.width * 0.42)
+    // Matte keeps a soft light from above and drops the shine (LookColour).
+    Paint.radial(ctx, path, [UIColor.white.withAlphaComponent((t.materialFX == .none ? 0.22 : 0.10) * (t.matte ? LookColour.matteHighlight : 1)), .clear], center: CGPoint(x: box.midX, y: box.height * 0.18), radius: box.width * 0.42)
     // The grips round away under the palms.
     for g in layout.grips {
       let r = max(g.base.y - g.peak.y, abs(g.peak.x - g.side.x) * 2) * 0.65
@@ -658,12 +659,16 @@ final class ControllerPad: UIView {
     }
     if t.materialFX == .crystal { paintCircuit(ctx, path) }
     grain(ctx, path)
+    if t.matte { LookColour.paintGrain(ctx, path) }
     // Moulded edges: light catches the top, the bottom falls into shade.
-    Paint.inner(ctx, path, offset: CGSize(width: 0, height: 5), blur: 6, color: t.rimLight, keep: true)
+    Paint.inner(ctx, path, offset: CGSize(width: 0, height: 5), blur: 6, color: t.matte ? t.rimLight.withAlphaComponent(t.rimLight.cgColor.alpha * LookColour.matteEdge) : t.rimLight, keep: true)
     Paint.inner(ctx, path, offset: CGSize(width: 0, height: -6), blur: 10, color: UIColor.black.withAlphaComponent(0.32), keep: true)
   }
   private func paintFittings(_ ctx: CGContext) {
     let t = theme
+    // The light rim inside the outline, where a dark shell would meet the glow (LookColour).
+    let shell = layout.bodyPath(), span = shell.boundingBoxOfPath
+    LookColour.paintRim(ctx, [shell], t, top: span.minY, bottom: span.maxY)
     if layout.parts != nil { paintPartRecesses(ctx) } else {
     // Recesses.
     if layout.leftStick == nil || layout.kind == .complete {
@@ -713,7 +718,7 @@ final class ControllerPad: UIView {
     let left = layout.brand.x - (bw + gap + pw) / 2
     var tb = CGAffineTransform(translationX: left + bw / 2, y: layout.brand.y), tp = CGAffineTransform(translationX: left + bw + gap + pw / 2, y: layout.brand.y - layout.brandSize * 0.05)
     deboss(ctx, brand.copy(using: &tb)!, t.print)
-    deboss(ctx, plus.copy(using: &tp)!, t.mixed ? t.print : t.fx == .none ? UIColor.hex("#c8323a") : (t.accent.first ?? t.print))
+    deboss(ctx, plus.copy(using: &tp)!, LookColour.plusColour(t))
     if layout.kind != .console {
       let menuWord = Paint.glyphs(tr("MENU"), font: Paint.rounded(layout.keyNameSize, .bold), center: CGPoint(x: layout.menu.x, y: layout.menu.y + layout.menuRadius + (layout.kind == .complete ? 11 : 13)), tracking: 0.5, fit: layout.menuRadius * 2 + 24)
       printName(ctx, menuWord, t.print)
@@ -723,13 +728,26 @@ final class ControllerPad: UIView {
       printName(ctx, Paint.glyphs(ProblemReport.recipient, font: Paint.rounded(PadLayout.contactSize, .bold), center: c, tracking: 0.3, fit: layout.lcd.width - 16), t.print)
     }
     if layout.kind != .console {
+      // What a caption in a fixed place keeps clear of (face captions sit in the dish), worked out once a drawing.
+      var clearOf: [Bool: [PrintedShape]] = [:]
       for (id, rect) in layout.captionBoxes {
         guard let caption = captions[id], !caption.isEmpty else { continue }
         // The key already says it: the same word under it is noise.
         if let own = printedName(id), own.trimmingCharacters(in:.whitespacesAndNewlines).caseInsensitiveCompare(caption.trimmingCharacters(in:.whitespacesAndNewlines)) == .orderedSame { continue }
         let word = caption.uppercased(), base = rect.height*0.8
-        let size = max(rect.height*0.48,min(base,base*rect.width/max(1,SurfacePaint.textWidth(word,base,true))))
-        SurfacePaint.label(ctx,word,rect.midX,rect.midY,size,t.print,pixel:true,maxWidth:rect.width,deboss:true)
+        // A stick's caption takes the clear stretch beside its stick, on up to three lines.
+        if id.hasPrefix("stick.") {
+          for line in layout.stickCaption(id, word, width: { SurfacePaint.textWidth($0, $1, true) }) {
+            SurfacePaint.label(ctx, line.text, line.center.x, line.center.y, line.size, t.print, pixel: true, maxWidth: line.room, deboss: true)
+          }
+          continue
+        }
+        let size = max(rect.height*0.45,min(base,base*rect.width/max(1,SurfacePaint.textWidth(word,base,true))))
+        // Moved sideways only where its ink would meet something printed beside it.
+        let dish = !id.hasPrefix("face."), shapes = clearOf[dish] ?? layout.printedShapes(besides: id, dish: dish, captions: false)
+        clearOf[dish] = shapes
+        let x = PadLayout.captionCenterX(rect, ink: SurfacePaint.labelInk(word, rect.midX, rect.midY, size, pixel: true, maxWidth: rect.width), shapes: shapes)
+        SurfacePaint.label(ctx,word,x,rect.midY,size,t.print,pixel:true,maxWidth:rect.width,deboss:true)
       }
     }
     if layout.kind == .complete, layout.parts == nil {
@@ -1021,6 +1039,8 @@ final class ControllerPad: UIView {
       Kit.heldLight(ctx, path, base)
       ctx.restoreGState()
     }
+    let span = layout.bodyPath().boundingBoxOfPath
+    LookColour.paintRim(ctx, [path], theme, top: span.minY, bottom: span.maxY)
     let text = (left ? "L" : "R") + (trigger ? "2" : "")
     let g = Paint.glyphs(text, font: Paint.rounded(layout.shoulderLabelSize(left: left, trigger: trigger), .black), center: layout.shoulderLabel(left: left, trigger: trigger))
     deboss(ctx, g, theme.print.shade(-0.1))
@@ -1472,7 +1492,7 @@ final class ControllerPad: UIView {
     pressLight.sublayers?.forEach { $0.removeFromSuperlayer() }
     var t = mapping
     guard let outline = layout.bodyPath().copy(using: &t) else { return }
-    finishFX.configure(theme: theme, outline: outline, size: bounds.size, enabled: effectsOn, scale: contentScaleFactor)
+    finishFX.configure(theme: theme, outline: outline, size: bounds.size, enabled: effectsOn, scale: contentScaleFactor, layout: mapping, width: layout.size.width)
     bodyEffectLayer.mask = FinishEffectLayer.shellMask(outline: outline, size: bounds.size, scale: contentScaleFactor)
   }
   #if DEBUG

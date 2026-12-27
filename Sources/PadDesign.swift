@@ -1,4 +1,5 @@
 import UIKit
+import CoreText
 
 /// The screen a drawn controller fills, in design units. The drawing covers all of it, edge to
 /// edge; controls keep clear of the sides (the Dynamic Island or notch, which the safe area
@@ -749,6 +750,14 @@ struct PadTheme {
   var mixed = false
   var buttonRims: [UIColor?] = [nil,nil,nil,nil]
   var dpadRim: UIColor? = nil, stickRim: UIColor? = nil
+  /// Matte (LookColour): no sheen sweep, a softer highlight and edge light, a weaker and slower
+  /// metal light, and a fine fixed grain. Glossy is the look as designed.
+  var matte = false
+  /// The + in the logo when the accent slot has the player's own colour (nil: as designed).
+  var plus: UIColor? = nil
+  /// The colour slots the player recoloured (LookColour.slots), so a part drawn its own way for
+  /// Classic (the Remote's mould) shows the colour instead.
+  var ownColours: Set<String> = []
 
   /// Shelf order comes from the shared finish catalogue.
   static let all: [PadTheme] = shelves.flatMap(\.finishes)
@@ -779,7 +788,7 @@ struct PadTheme {
     labels: [.white, .white, .hex("#4a3605"), .hex("#06311e")],
     rubber: .hex("#33404e"), print: .hex("#c4d3e2"), bumper: .hex("#8ea3b8").withAlphaComponent(0.7), stick: .hex("#1d2530"),
     bezel: .hex("#1a222c"), lcdBack: .hex("#0d1a24"), lcdInk: .hex("#bfe8ff"), lcdGlow: true,
-    accent: [.white, .hex("#bfe8ff")])
+    accent: [.hex("#bfe8ff"), .white])
   static let afterglow = PadTheme(
     id: "afterglow", name: "Afterglow", pro: true, fx: .afterglow,
     bodyTop: .hex("#43246b"), bodyBottom: .hex("#e2603a"), rimLight: .hex("#ffd2a8").withAlphaComponent(0.7),
@@ -1068,5 +1077,303 @@ extension UIColor {
     getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
     other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
     return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: a1 + (a2 - a1) * t)
+  }
+}
+
+// MARK: Stick captions
+
+/// Something printed or pressed that a caption keeps clear of, in design units: a round well or
+/// button, or a straight-edged shape (a key along its lean, a printed name, a box).
+enum PrintedShape: Equatable {
+  case circle(CGPoint, CGFloat)
+  case polygon([CGPoint])
+
+  static func box(_ r: CGRect) -> PrintedShape {
+    .polygon([CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)])
+  }
+  /// A pill `length` x `thickness` centred on `c` and turned by `degrees`: SELECT's and START's wells, L2's and R2's inside the body.
+  static func capsule(_ c: CGPoint, _ length: CGFloat, _ thickness: CGFloat, _ degrees: CGFloat) -> PrintedShape {
+    let r = thickness / 2, reach = max(0, length / 2 - r)
+    let ends = (0...8).map { i -> CGPoint in let a = (-90 + CGFloat(i) * 22.5) * .pi / 180; return CGPoint(x: reach + r * cos(a), y: r * sin(a)) }
+    let a = degrees * .pi / 180, cs = cos(a), sn = sin(a)
+    return .polygon((ends + ends.map { CGPoint(x: -$0.x, y: -$0.y) }).map { CGPoint(x: c.x + $0.x * cs - $0.y * sn, y: c.y + $0.x * sn + $0.y * cs) })
+  }
+  /// A w x h box centred on `c` and turned by `degrees`, as SELECT and START lean with their names.
+  static func turned(_ c: CGPoint, _ w: CGFloat, _ h: CGFloat, _ degrees: CGFloat) -> PrintedShape {
+    let a = degrees * .pi / 180, cs = cos(a), sn = sin(a)
+    return .polygon([(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)].map { CGPoint(x: c.x + $0.0 * cs - $0.1 * sn, y: c.y + $0.0 * sn + $0.1 * cs) })
+  }
+  /// The stretch of x it covers between the heights y0 and y1 (nil when it lies wholly above or below).
+  func span(_ y0: CGFloat, _ y1: CGFloat) -> ClosedRange<CGFloat>? {
+    switch self {
+    case .circle(let c, let r):
+      let dy = max(0, y0 - c.y, c.y - y1)
+      guard dy < r else { return nil }
+      let half = (r * r - dy * dy).squareRoot()
+      return (c.x - half)...(c.x + half)
+    case .polygon(let p):
+      var xs: [CGFloat] = []
+      for (i, a) in p.enumerated() {
+        let b = p[(i + 1) % p.count]
+        if a.y >= y0 && a.y <= y1 { xs.append(a.x) }
+        for y in [y0, y1] where (a.y - y) * (b.y - y) < 0 { xs.append(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) }
+      }
+      guard let lo = xs.min(), let hi = xs.max() else { return nil }
+      return lo...hi
+    }
+  }
+  /// Whether it overlaps a rectangle (touching is not overlapping). Polygons here are convex.
+  func meets(_ r: CGRect) -> Bool {
+    switch self {
+    case .circle(let c, let radius):
+      let dx = max(r.minX - c.x, c.x - r.maxX, 0), dy = max(r.minY - c.y, c.y - r.maxY, 0)
+      return dx * dx + dy * dy < radius * radius
+    case .polygon:
+      guard let s = span(r.minY, r.maxY) else { return false }
+      return s.upperBound > r.minX && s.lowerBound < r.maxX
+    }
+  }
+}
+
+/// One line of a stick's caption as the pad prints it: centred on `center`, at `size`, in a stretch
+/// `room` wide (squeezed to it only when nothing smaller was left, which no shipped caption needs).
+struct CaptionLine: Equatable {
+  var text: String, center: CGPoint, size: CGFloat, room: CGFloat
+}
+
+extension PadLayout {
+  /// How far a stick's caption keeps from the printed names, keys and wells round it, and from the body's edge.
+  static let captionClearance: CGFloat = 4
+  /// The pixel face's size whose capitals stand as tall as the printed SELECT, MENU and START: a
+  /// stick's caption shrinks no smaller before it takes a second line.
+  var captionFloor: CGFloat {
+    let printed = Paint.rounded(keyNameSize, .bold).capHeight, pixel = SurfacePaint.font(100, true).capHeight / 100
+    return pixel > 0 ? printed / pixel : keyNameSize
+  }
+  /// A stick's centre and well, for its caption.
+  private func captionStick(_ id: String) -> (center: CGPoint, well: CGFloat)? {
+    if let parts {
+      guard let c = parts.controls.first(where: { $0.kind == .stick && $0.target == id }) else { return nil }
+      return (c.center, parts.pods[c.element].well)
+    }
+    return (id == "stick.left" ? leftStick : id == "stick.right" ? rightStick : nil).map { ($0, stickWell) }
+  }
+  /// What is printed or pressed on the plastic: the face buttons (and their dish unless `dish` is
+  /// false: their own captions sit in it), the D-pad's and the sticks' wells, the screen, SELECT,
+  /// MENU and START with the longest name each prints, L3 and R3, the shoulders' names, L2 and R2
+  /// inside the body and the brand; with `captions`, every caption's place but `id`'s.
+  func printedShapes(besides id: String, dish: Bool = true, captions: Bool = true) -> [PrintedShape] {
+    var out: [PrintedShape] = []
+    func ink(_ path: CGPath) { let b = path.boundingBoxOfPath; if !b.isNull && b.width > 0 { out.append(.box(b)) } }
+    if let parts {
+      for e in parts.pods {
+        if dish && e.dish > 0 { out.append(.circle(e.center, e.dish)) }
+        if let plate = e.plate, dish { out.append(.box(CGRect(x: e.center.x - plate.half, y: e.center.y - plate.half, width: plate.half * 2, height: plate.half * 2))) }
+        if e.type == .dpad { out.append(.circle(e.center, e.recess)) }
+        if e.type == .stick { out.append(.circle(e.center, e.well)) }
+      }
+      for c in parts.controls where c.kind == .button {
+        if c.radius != nil { out.append(.circle(c.center, c.cap)) } else if let w = c.width { out.append(.box(CGRect(x: c.center.x - w / 2, y: c.center.y - w / 2, width: w, height: w))) }
+      }
+    } else {
+      if dish && faceDish > 0 { out.append(.circle(face, faceDish)) }
+      for c in facePositions.compactMap({ $0 }) { out.append(.circle(c, faceButtonRadius)) }
+      if hasDpad { out.append(.circle(dpad, dpadRecess)) }
+      for c in [leftStick, rightStick].compactMap({ $0 }) { out.append(.circle(c, stickWell)) }
+    }
+    out.append(.box(lcd.insetBy(dx: -8, dy: -8)))
+    let brandInk = Paint.glyphs("Controller", font: Paint.rounded(brandSize, .heavy), center: .zero).boundingBoxOfPath
+    let plusWidth = Paint.glyphs("+", font: Paint.rounded(brandSize * 1.05, .black), center: .zero).boundingBoxOfPath.width
+    let brandWidth = brandInk.width + brandSize * 0.08 + plusWidth
+    out.append(.box(CGRect(x: brand.x - brandWidth / 2, y: brand.y - brandInk.height / 2 - brandSize * 0.05, width: brandWidth, height: brandInk.height + brandSize * 0.1)))
+    if kind != .console {
+      for (key, isSelect, shown) in [(select, true, hasSelect), (start, false, hasStart)] where shown {
+        // The key in its well, and the widest name it prints (SCAN QR, ENTER CODE...) along its lean.
+        out.append(.capsule(key, pillLength + 6, pillThickness + 6, pillAngle))
+        let names: [(String, CGFloat)] = isSelect ? [(tr("SELECT"), keyNameSize), (tr("SCAN QR"), keyNameSize), (tr("CLOSE"), keyNameSize), (tr("DISCONNECT"), 9)]
+          : [(tr("START"), keyNameSize), (tr("ENTER CODE"), keyNameSize)]
+        var w: CGFloat = 0, h: CGFloat = 0
+        for (name, size) in names {
+          let b = Paint.glyphs(name, font: Paint.rounded(size, .bold), center: .zero, tracking: 0.5, fit: 66).boundingBoxOfPath
+          w = max(w, b.width); h = max(h, b.height)
+        }
+        out.append(.turned(labelCenter(below: key, gap: nameGap), w, h, pillAngle))
+      }
+      out.append(.circle(menu, menuRadius + 3))
+      ink(Paint.glyphs(tr("MENU"), font: Paint.rounded(keyNameSize, .bold), center: CGPoint(x: menu.x, y: menu.y + menuRadius + (kind == .complete ? 11 : 13)), tracking: 0.5, fit: menuRadius * 2 + 24))
+    }
+    if kind != .compact && kind != .console && grips.count == 2 {
+      for left in [true, false] {
+        for trigger in triggers ? [false, true] : [false] {
+          ink(Paint.glyphs((left ? "L" : "R") + (trigger ? "2" : ""), font: Paint.rounded(shoulderLabelSize(left: left, trigger: trigger), .black), center: shoulderLabel(left: left, trigger: trigger)))
+        }
+        if triggers && triggerStyle == .inner { let t = innerTrigger(left: left); out.append(.capsule(t.center, 90 + 12, 36 + 12, t.angle)) }
+      }
+    }
+    if kind == .complete, parts == nil {
+      for (word, c) in [("L3", leftStick), ("R3", rightStick)] {
+        if let c { ink(Paint.glyphs(word, font: Paint.rounded(11, .heavy), center: CGPoint(x: c.x + stickWell * 0.82, y: c.y + stickWell * 0.86))) }
+      }
+    }
+    for c in parts?.controls ?? [] where c.kind == .stick && c.control.press != nil {
+      let r = c.radius ?? 0
+      ink(Paint.glyphs(c.control.press == "stick.right.press" ? "R3" : "L3", font: Paint.rounded(11, .heavy), center: CGPoint(x: c.center.x + r * 0.82, y: c.center.y + r * 0.86)))
+    }
+    if captions { for (other, box) in captionBoxes where other != id && !other.hasPrefix("stick.") { out.append(.box(box)) } }
+    return out
+  }
+  /// The body's outline as rings of points, its curves in short straight steps.
+  static func outline(_ path: CGPath) -> [[CGPoint]] {
+    var rings: [[CGPoint]] = [], ring: [CGPoint] = []
+    path.applyWithBlock { e in
+      let p = e.pointee.points, s = ring.last ?? .zero
+      switch e.pointee.type {
+      case .moveToPoint: if ring.count > 2 { rings.append(ring) }; ring = [p[0]]
+      case .addLineToPoint: ring.append(p[0])
+      case .addQuadCurveToPoint:
+        for i in 1...24 { let t = CGFloat(i) / 24, u = 1 - t; ring.append(CGPoint(x: u * u * s.x + 2 * u * t * p[0].x + t * t * p[1].x, y: u * u * s.y + 2 * u * t * p[0].y + t * t * p[1].y)) }
+      case .addCurveToPoint:
+        for i in 1...32 {
+          let t = CGFloat(i) / 32, u = 1 - t
+          ring.append(CGPoint(x: u * u * u * s.x + 3 * u * u * t * p[0].x + 3 * u * t * t * p[1].x + t * t * t * p[2].x,
+                              y: u * u * u * s.y + 3 * u * u * t * p[0].y + 3 * u * t * t * p[1].y + t * t * t * p[2].y))
+        }
+      case .closeSubpath: break
+      @unknown default: break
+      }
+    }
+    if ring.count > 2 { rings.append(ring) }
+    return rings
+  }
+  /// How far the body (`outline`) reaches either side of x at the heights y0, y1 and between, `margin` inside its edge.
+  static func bodySpan(_ outline: [[CGPoint]], x: CGFloat, _ y0: CGFloat, _ y1: CGFloat, margin: CGFloat) -> ClosedRange<CGFloat>? {
+    var lo = -CGFloat.infinity, hi = CGFloat.infinity
+    for y in [y0, (y0 + y1) / 2, y1] {
+      var xs: [CGFloat] = []
+      for ring in outline {
+        for i in ring.indices {
+          let a = ring[i], b = ring[(i + 1) % ring.count]
+          if (a.y > y) != (b.y > y) { xs.append(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) }
+        }
+      }
+      xs.sort()
+      guard let k = stride(from: 0, to: xs.count - 1, by: 2).first(where: { x >= xs[$0] && x <= xs[$0 + 1] }) else { return nil }
+      lo = max(lo, xs[k] + margin); hi = min(hi, xs[k + 1] - margin)
+    }
+    return lo < hi ? lo...hi : nil
+  }
+  /// The clear stretch of the band y0...y1 that holds x, else the widest one that reaches into
+  /// `near` (the stick's own width), inside `within` and at least `gap` from every shape.
+  static func clearSpan(around x: CGFloat, _ y0: CGFloat, _ y1: CGFloat, within: ClosedRange<CGFloat>, shapes: [PrintedShape], gap: CGFloat, near: ClosedRange<CGFloat>? = nil) -> ClosedRange<CGFloat>? {
+    let blocked = shapes.compactMap { $0.span(y0 - gap, y1 + gap) }.map { ($0.lowerBound - gap, $0.upperBound + gap) }.sorted { $0.0 < $1.0 }
+    var free: [ClosedRange<CGFloat>] = [], at = within.lowerBound
+    for (lo, hi) in blocked where at < within.upperBound {
+      if lo > at { free.append(at...min(lo, within.upperBound)) }
+      at = max(at, hi)
+    }
+    if at < within.upperBound { free.append(at...within.upperBound) }
+    free = free.filter { f in f.upperBound - f.lowerBound > 1 && (near.map { f.upperBound > $0.lowerBound && f.lowerBound < $0.upperBound } ?? true) }
+    return free.first { $0.contains(x) } ?? free.max { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }
+  }
+  /// `word` on `lines` lines, or nil when it has too few breaks. Without `spaces`, it breaks only
+  /// where a " · " stands (dropped at the break), grouping the pieces so the widest line is
+  /// shortest. With `spaces`, used only when the dots give fewer lines: each piece on a line of its
+  /// own, then the widest line broken between its words where that leaves the longer half shortest.
+  static func captionBreaks(_ word: String, lines: Int, spaces: Bool, width: (String) -> CGFloat) -> [String]? {
+    if lines == 1 { return spaces ? nil : [word] }
+    let pieces = word.components(separatedBy: " · ").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    if !spaces {
+      guard pieces.count >= lines else { return nil }
+      var best: [String]?, bestWidth = CGFloat.greatestFiniteMagnitude
+      func choose(_ from: Int, _ left: Int, _ done: [String]) {
+        if left == 1 {
+          let all = done + [pieces[from...].joined(separator: " · ")], w = all.map(width).max() ?? 0
+          if w < bestWidth - 0.01 { best = all; bestWidth = w }
+          return
+        }
+        for to in (from + 1)...(pieces.count - left + 1) { choose(to, left - 1, done + [pieces[from..<to].joined(separator: " · ")]) }
+      }
+      choose(0, lines, [])
+      return best
+    }
+    guard pieces.count < lines else { return nil }
+    var out = pieces
+    while out.count < lines {
+      guard let i = out.indices.filter({ out[$0].contains(" ") }).max(by: { width(out[$0]) < width(out[$1]) }) else { return nil }
+      let words = out[i].split(separator: " ").map(String.init)
+      guard words.count > 1 else { return nil }
+      func longer(_ k: Int) -> CGFloat { max(width(words[..<k].joined(separator: " ")), width(words[k...].joined(separator: " "))) }
+      let cut = (1..<words.count).min { longer($0) < longer($1) }!
+      out[i] = words[..<cut].joined(separator: " "); out.insert(words[cut...].joined(separator: " "), at: i + 1)
+    }
+    return out
+  }
+  /// The most lines a stick's caption takes: past three it would read as a paragraph.
+  static let captionMostLines = 3
+  /// A stick's caption, printed in the clear stretch beside its stick: above the lower stick, below
+  /// the upper one, as before, now bounded by the printed names, keys and wells round it and the
+  /// body's edge as this layout places them, instead of a fixed 150 units. One line shrinks no
+  /// smaller than the printed names; then it breaks into two lines at a " · " (the break that
+  /// leaves the longer line shortest), then three; then between words as well; only then smaller.
+  /// A person's own words are never cut. `width` measures a line at a size (the pixel face).
+  func stickCaption(_ id: String, _ word: String, width: (String, CGFloat) -> CGFloat) -> [CaptionLine] {
+    guard let box = captionBoxes[id] else { return [] }
+    let base = box.height * 0.8, last = box.height * 0.48, floor = min(base, max(last, captionFloor)), gap = Self.captionClearance
+    // A line's height for its size: the earlier box held one line at the base size.
+    let lead = box.height / base
+    let earlier = [CaptionLine(text: word, center: CGPoint(x: box.midX, y: box.midY), size: max(last, min(base, base * box.width / max(1, width(word, base)))), room: box.width)]
+    guard let stick = captionStick(id) else { return earlier }
+    let above = box.midY < stick.center.y, shapes = printedShapes(besides: id), body = Self.outline(bodyPath())
+    let reach = (stick.center.x - stick.well)...(stick.center.x + stick.well)
+    // The clear stretch for the line `i` places from the stick (0 nearest), lines `step` apart.
+    func span(_ i: Int, _ step: CGFloat) -> ClosedRange<CGFloat>? {
+      let near = above ? box.maxY - CGFloat(i) * step : box.minY + CGFloat(i) * step
+      let y0 = above ? near - step : near, y1 = above ? near : near + step
+      guard let inside = Self.bodySpan(body, x: stick.center.x, y0, y1, margin: gap) else { return nil }
+      return Self.clearSpan(around: stick.center.x, y0, y1, within: inside, shapes: shapes, gap: gap, near: reach)
+    }
+    // The lines at a size, read from the top, each centred on the stick as far as its stretch
+    // allows; nil if one does not fit (or, with `squeeze`, only if one has no stretch at all).
+    func place(_ lines: [String], _ size: CGFloat, squeeze: Bool = false) -> [CaptionLine]? {
+      let step = size * lead
+      var out: [CaptionLine] = []
+      for (j, text) in lines.enumerated() {
+        let i = above ? lines.count - 1 - j : j
+        guard let s = span(i, step) else { return nil }
+        let room = s.upperBound - s.lowerBound, w = width(text, size)
+        if w > room && !squeeze { return nil }
+        let half = min(w, room) / 2, y = above ? box.maxY - (CGFloat(i) + 0.5) * step : box.minY + (CGFloat(i) + 0.5) * step
+        out.append(CaptionLine(text: text, center: CGPoint(x: min(max(stick.center.x, s.lowerBound + half), s.upperBound - half), y: y), size: size, room: room))
+      }
+      return out
+    }
+    // The largest size from `top` down to `bottom`, in quarter steps, at which the lines fit.
+    func fit(_ lines: [String], _ top: CGFloat, _ bottom: CGFloat) -> [CaptionLine]? {
+      var size = top
+      while size >= bottom - 0.001 { if let placed = place(lines, size) { return placed }; size -= 0.25 }
+      return nil
+    }
+    var ways: [[String]] = []
+    for spaces in [false, true] {
+      for n in (spaces ? 2 : 1)...Self.captionMostLines {
+        if let way = Self.captionBreaks(word, lines: n, spaces: spaces, width: { width($0, base) }), !ways.contains(way) { ways.append(way) }
+      }
+    }
+    for lines in ways { if let placed = fit(lines, base, floor) { return placed } }
+    // Nothing fits at the printed names' size: the largest size below it, then squeezed into the stretch.
+    if let placed = ways.compactMap({ fit($0, floor - 0.25, last) }).max(by: { $0[0].size < $1[0].size }) { return placed }
+    for lines in ways.reversed() { if let placed = place(lines, last, squeeze: true) { return placed } }
+    return earlier
+  }
+  /// Where a caption in a fixed place is centred across: its place's middle, moved sideways only as
+  /// far as it takes for its `ink` (as printed in the middle) to clear `shapes` beside it, at most
+  /// half its place's width. Touching (half a unit) is not overlapping: L2's and R2's captions sit
+  /// against their wells by design.
+  static func captionCenterX(_ box: CGRect, ink: CGRect, shapes: [PrintedShape]) -> CGFloat {
+    let spans = shapes.compactMap { $0.span(ink.minY + 0.5, ink.maxY - 0.5) }
+    func clear(_ dx: CGFloat) -> Bool { !spans.contains { $0.upperBound > ink.minX + dx + 0.5 && $0.lowerBound < ink.maxX + dx - 0.5 } }
+    if clear(0) { return box.midX }
+    for d in 1...max(1, Int(box.width / 2) * 4) { for dx in [-CGFloat(d) / 4, CGFloat(d) / 4] where clear(dx) { return box.midX + dx } }
+    return box.midX
   }
 }

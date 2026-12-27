@@ -50,10 +50,29 @@ enum LookTilt {
   }
   /// Looks whose light follows the phone: polished metal, gold keys, and the glossy and see-through sheens.
   static func reacts(_ t: PadTheme) -> Bool {
-    t.texture == .metal || t.keyMetal != nil || [.sheen, .crystal, .afterglow, .indigo].contains(t.fx)
+    // A matte shell has no gloss for the sheen to run along; its metal still catches the light.
+    t.texture == .metal || t.keyMetal != nil || !t.matte && [.sheen, .crystal, .afterglow, .indigo].contains(t.fx)
   }
   /// How far a glossy sweep follows a move, as a share of the body's width (at most 0.6 either way).
   static func sheenShift(_ l: LookLight) -> CGFloat { max(-0.6, min(0.6, l.mx * 0.6 + l.my * 0.3)) }
+
+  /// The gloss sweep over a glossy shell, one on every platform (look-tilt.mjs SWEEP and sweepBand).
+  /// In layout units: a band from (middle - half, 0) to (middle + half, drop), clear at both ends
+  /// and the tint at `alpha` (of 255) in the middle. Its middle crosses from `lead` before the
+  /// shell's left edge to `lead` after its right in `period` seconds; crystal is quicker and
+  /// brighter, Afterglow warm.
+  static let sweepLead: CGFloat = 400, sweepHalf: CGFloat = 180, sweepDrop: CGFloat = 160
+  static let sweepPeriod: CFTimeInterval = 7, sweepCrystalPeriod: CFTimeInterval = 4.5
+  static let sweepAlpha = 0x24, sweepCrystalAlpha = 0x47, sweepTint = "#ffffff", sweepAfterglowTint = "#ffd2a8"
+  struct Sweep: Equatable { var from: CGPoint, to: CGPoint, tint: String, alpha: Int }
+  /// The sweep `time` seconds into its run over a shell `width` units wide, moved along by the phone.
+  static func sweep(_ time: CFTimeInterval, width: CGFloat, light: LookLight = .rest, fx: PadTheme.FX = .sheen) -> Sweep {
+    let period = fx == .crystal ? sweepCrystalPeriod : sweepPeriod
+    let phase = CGFloat(time.truncatingRemainder(dividingBy: period) / period)
+    let middle = -sweepLead + phase * (width + 2 * sweepLead) + sheenShift(light) * width
+    return Sweep(from: CGPoint(x: middle - sweepHalf, y: 0), to: CGPoint(x: middle + sweepHalf, y: sweepDrop),
+                 tint: fx == .afterglow ? sweepAfterglowTint : sweepTint, alpha: fx == .crystal ? sweepCrystalAlpha : sweepAlpha)
+  }
 }
 
 /// Smooths the light so it glides, never jitters. The metal's light starts at the still look and
@@ -189,8 +208,11 @@ enum LookPattern {
   /// designed still look; the tilt slides and turns it within bounds that never wash the metal out.
   static func metal(_ ctx: CGContext, _ box: CGRect, _ outline: CGPath, _ theme: PadTheme, _ light: LookLight) {
     guard theme.texture == .metal else { return }
-    let w = box.width, h = box.height, tx = light.x, ty = light.y
+    // Matte metal is satin: its light is weaker and moves less (LookColour).
+    let move = theme.matte ? LookColour.matteMotion : 1, strength = theme.matte ? LookColour.matteMetal : 1
+    let w = box.width, h = box.height, tx = light.x * move, ty = light.y * move
     let glow = theme.pattern?.first ?? .white, dark = (theme.pattern?.count ?? 0) > 1 ? theme.pattern![1] : .black
+    func alpha(_ c: UIColor, _ a: CGFloat) -> UIColor { Self.alpha(c, a * strength) }
     let dy = ty * LookTilt.moveLean * h, turn = -tx * LookTilt.moveTurn * .pi / 180
     ctx.saveGState()
     ctx.addPath(outline)

@@ -45,6 +45,10 @@ A game can print its own words on the round keys of the gamepad, wheel and fligh
 
 A game with several players can give you a name and a color. The name, such as `P1 TEAL`, appears on the controller's screen, and the edge around the gamepad, wheel, flight stick or Remote glows in the color. Both end when you leave the game. Making a game? [Send the name and the color with your view](https://controller.plus/docs/private-views).
 
+![Two controllers with the same camo pattern: Pixel Camo in green and brown, and the same finish painted teal and orange with a matte body](images/own-colors.webp)
+
+**Menu > Colours** paints the body, buttons, D-pad and accent in your own colors, on any finish. Hold left or right to move along a bar. **Reset** brings the original color back. **Surface**, the next row, makes the body glossy or matte. The controller behind the menu changes as you go. Your own colors and Matte stay when you have Pro.
+
 ## Purchases and validation
 
 The app ID is `controller.plus`. Pro uses the monthly and annual subscriptions `pro.controller.plus.monthly` and `pro.controller.plus.annual`, and the lifetime nonconsumable `pro.controller.plus`. StoreKit purchase/restoration code is implemented. Source builds contain no store/server keys and cannot grant paid hosted resources. Real purchases, signing and store review remain separate release steps.

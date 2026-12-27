@@ -61,6 +61,14 @@ enum SurfacePaint {
     ctx.textPosition = .zero; CTLineDraw(line, ctx); ctx.restoreGState()
     return shown
   }
+  /// Where `label` puts a line's letters: their ink, squeezed to `maxWidth` and centred at x, y as `label` centres them.
+  static func labelInk(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, pixel: Bool = false, maxWidth: CGFloat? = nil) -> CGRect {
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font(size, pixel)]))
+    let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), squeeze = maxWidth.map { width > $0 && width > 0 ? max(0, $0 / width) : 1 } ?? 1
+    let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+    guard !ink.isNull else { return CGRect(x: x, y: y, width: 0, height: 0) }
+    return CGRect(x: x - width * squeeze / 2 + ink.minX * squeeze, y: y - ink.height / 2, width: ink.width * squeeze, height: ink.height)
+  }
   struct LCDGeometry { var strip: Bool, glass: CGRect, menu: CGPoint, radius: CGFloat; var quick: CGPoint? = nil; var targetSize: CGFloat = 44 }
   @discardableResult static func wrapped(_ ctx: CGContext, _ text: String, _ rect: CGRect, _ size: CGFloat,
     _ ink: UIColor, pixel: Bool = false, maxLines: Int = Int.max, align: String = "center", deboss: Bool = false, breakLongWords: Bool = false) -> ControllerGeometry.WrappedText {

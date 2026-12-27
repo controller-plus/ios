@@ -3,6 +3,8 @@ import UIKit
 /// Static material follows Body, independently of the moving Effect pass.
 enum LookMaterial {
   static func paint(_ ctx:CGContext,_ path:CGPath,_ theme:PadTheme) {
+    // A matte shell's fine grain lies over its pattern (LookColour).
+    defer { if theme.matte { LookColour.paintGrain(ctx,path) } }
     guard theme.texture != .none || theme.split != nil || theme.bodyTop.cgColor.alpha<1 else{return}
     let box=path.boundingBoxOfPath
     ctx.saveGState();ctx.addPath(path);ctx.clip()

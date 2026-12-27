@@ -20,9 +20,10 @@ import Foundation
   /// An option's name as the glass shows it.
   func shownOption(_ name: String) -> String { namedOptions ? name : tr(name) }
 
-  private var supportsCustom: Bool { id=="look-body" && custom=="color" || id=="look-buttons" && custom=="colors4" }
+  private var supportsCustom: Bool { id=="look-body" && custom=="color" || id=="look-buttons" && custom=="colors4" || id=="look-colours" && custom=="slots" }
   @discardableResult func apply(_ value: Any?, fromComputer: Bool = false) -> Bool {
-    guard let value = value as? String, (options.contains(where: { $0[0] == value }) || supportsCustom && ControllerLook.valid(id,value)),
+    // Own colours arrive as their four entries; "designed" (an option) puts the look's own back.
+    guard let value = value as? String, (options.contains(where: { $0[0] == value }) || supportsCustom && !value.isEmpty && ControllerLook.valid(id,value)),
       !fromComputer || value != "own" && permitted(value) else { return false }
     write(value)
     return true
@@ -54,6 +55,7 @@ import Foundation
     if printable(help,160) { result["help"]=help }
     if id == "look-body",custom == "color" { result["custom"]=custom }
     if id == "look-buttons",custom == "colors4" { result["custom"]=custom }
+    if id == "look-colours",custom == "slots" { result["custom"]=custom }
     if id == "finish",let looks { result["looks"]=looks() }
     return result
   }

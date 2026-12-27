@@ -8,6 +8,7 @@ Sources/Localization.swift when that file exists) needs Resources/Localization/c
 a flat JSON object with no duplicate keys, nonempty string values, the same keys as every
 other catalog, and the same {0}, {1} placeholders, counted, as its English key. English is the
 source text in code and has no catalog. Every literal tr("...") in Sources must be a catalog key,
+and so must every literal title:, help: and footer: of a menu, which the display translates itself,
 so no word reaches a reader in English by mistake. No value may put a vowel sign on an independent
 vowel (Marathi U+0905 U+0945 for U+0972): Android and Chrome draw a dotted circle there. Any
 Resources/<tag>.lproj/InfoPlist.strings must give the camera, local network and motion prompts.
@@ -88,6 +89,9 @@ def load_catalog(path, problems):
 
 
 TR_LITERAL = re.compile(r'(?<![A-Za-z0-9_.])tr\(\s*"((?:[^"\\\n]|\\.)*)"\s*[,)]')
+# A menu's own words: LCDRow(title: "...", help: "...") and LCDMenu(title: "...", footer: "...").
+MENU_LITERAL = re.compile(r'\b(?:title|help|footer)\s*:\s*"((?:[^"\\\n]|\\.)*)"')
+NAMES = {"PRO"}  # the same in every language
 
 
 def swift_text(raw):
@@ -113,15 +117,15 @@ def swift_text(raw):
 
 
 def untranslated(sources, keys):
-    """Literal tr("...") texts in the Swift sources that no catalog has: {text: [file:line]}."""
+    """Literal tr("...") texts and menu words in the Swift sources that no catalog has: {text: [file:line]}."""
     found = {}
     for path in sorted(sources.rglob("*.swift")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if line.lstrip().startswith(("//", "*", "/*")):
                 continue
-            for match in TR_LITERAL.finditer(line):
+            for match in [*TR_LITERAL.finditer(line), *MENU_LITERAL.finditer(line)]:
                 text = swift_text(match.group(1))
-                if text and text not in keys:
+                if text and text not in keys and text not in NAMES and re.search("[A-Za-z]{2}", text):
                     found.setdefault(text, []).append(f"{path.relative_to(sources.parent)}:{number}")
     return found
 

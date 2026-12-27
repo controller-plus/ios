@@ -3,7 +3,13 @@ import UIKit
 /// The phone owns the four independent parts. Values follow the settings wire grammar.
 struct ControllerLook: Codable, Equatable {
   var body: String, buttons: String, screen: String, effect: String
+  /// The player's own colours (LookColour.parse: "" for the look's own) and the surface, glossy
+  /// or matte. A look saved before they existed reads as its own colours, Glossy.
+  var colours = "", surface = "glossy"
   static let rowIDs = ["look-body", "look-buttons", "look-screen", "look-effect"]
+  /// The two rows that change a look without changing its parts.
+  static let extraIDs = ["look-colours", "look-surface"]
+  static let fieldIDs = rowIDs + extraIDs
   static let free = ["classic", "brick", "graphite", "snow", "sand", "slate", "olive"]
   static let effectIDs = ["none", "sheen", "neon", "crystal", "afterglow", "indigo", "galaxy", "lava", "synthwave", "aurora", "rainbow"]
   struct Screen {
@@ -30,7 +36,8 @@ struct ControllerLook: Codable, Equatable {
       let t = PadTheme.all.first(where: { $0.id == body }), effect == t.fx.rawValue else { return "mix" }
     return body
   }
-  var needsPro: Bool { !Self.free.contains(finish) }
+  /// A finish outside the free shelf, a Matte surface or any colour of your own needs Pro.
+  var needsPro: Bool { !Self.free.contains(finish) || surface == "matte" || !colours.isEmpty }
   static func colour(_ s: String) -> Bool { s.utf8.count == 7 && s.range(of:"^#[0-9a-f]{6}$",options:.regularExpression) != nil }
   static func valid(_ id: String, _ value: String) -> Bool {
     let finish = PadTheme.all.contains { $0.id == value }
@@ -39,33 +46,52 @@ struct ControllerLook: Codable, Equatable {
     case "look-buttons": return finish || value.split(separator:",",omittingEmptySubsequences:false).count == 4 && value.split(separator:",",omittingEmptySubsequences:false).allSatisfy { colour(String($0)) }
     case "look-screen": return screens.contains { $0.id == value } || PadTheme.all.contains { "finish:"+$0.id == value }
     case "look-effect": return effectIDs.contains(value)
+    case "look-colours": return LookColour.valid(value)
+    case "look-surface": return LookColour.surfaces.contains(value)
     default: return false
     }
   }
-  var valid: Bool { zip(Self.rowIDs,[body,buttons,screen,effect]).allSatisfy { Self.valid($0.0,$0.1) } }
+  var valid: Bool { zip(Self.fieldIDs,[body,buttons,screen,effect,colours,surface]).allSatisfy { Self.valid($0.0,$0.1) } }
   subscript(_ id: String) -> String {
-    get { switch id { case "look-body": return body; case "look-buttons": return buttons; case "look-screen": return screen; default: return effect } }
-    set { switch id { case "look-body": body=newValue; case "look-buttons": buttons=newValue; case "look-screen": screen=newValue; default: effect=newValue } }
+    get {
+      switch id {
+      case "look-body": return body; case "look-buttons": return buttons; case "look-screen": return screen
+      case "look-colours": return colours; case "look-surface": return surface; default: return effect
+      }
+    }
+    set {
+      switch id {
+      case "look-body": body=newValue; case "look-buttons": buttons=newValue; case "look-screen": screen=newValue
+      case "look-colours": colours=newValue; case "look-surface": surface=newValue; default: effect=newValue
+      }
+    }
   }
+  /// The colours row's value on the wire: "designed" for the look's own colours.
+  var coloursValue: String { colours.isEmpty ? LookColour.designed : colours }
   /// One candidate per frame prevents a sequence of valid changes from committing a partial mix.
+  /// A whole finish starts from its own colours and keeps the surface; a saved look is all of itself.
   func applying(_ set: [String: Any], saved: [SavedLook] = []) -> ControllerLook? {
     var next = self
     if let raw = set["finish"] {
       guard let id = raw as? String else { return nil }
       if let slot = saved.first(where: { $0.id == id }) { next=slot.look }
-      else if PadTheme.all.contains(where: { $0.id == id }) || id == "classic_dual" { next=Self.matched(id) }
+      else if PadTheme.all.contains(where: { $0.id == id }) || id == "classic_dual" { next=Self.matched(id);next.surface=surface }
       else if id != "mix" { return nil }
     }
-    for id in Self.rowIDs where set[id] != nil {
-      guard let value = set[id] as? String, Self.valid(id,value) else { return nil }
+    for id in Self.fieldIDs where set[id] != nil {
+      // On the wire the colours row is "designed" or four entries, never empty.
+      guard var value = set[id] as? String, id != "look-colours" || !value.isEmpty else { return nil }
+      if id == "look-colours" && value == LookColour.designed { value = "" }
+      guard Self.valid(id,value) else { return nil }
       next[id]=value
     }
     return next.valid ? next : nil
   }
-  var fields: [String: String] { ["body":body,"buttons":buttons,"screen":screen,"effect":effect] }
-  static func surprise() -> ControllerLook {
+  var fields: [String: String] { ["body":body,"buttons":buttons,"screen":screen,"effect":effect,"colours":colours,"surface":surface] }
+  /// A random body, buttons, screen and effect in their own colours; the surface stays.
+  static func surprise(surface: String = "glossy") -> ControllerLook {
     Self(body:PadTheme.all.randomElement()!.id,buttons:PadTheme.all.randomElement()!.id,
-      screen:screens.randomElement()!.id,effect:effectIDs.randomElement()!)
+      screen:screens.randomElement()!.id,effect:effectIDs.randomElement()!,surface:surface)
   }
   func options(_ id: String) -> [[String]] {
     var choices: [[String]]
@@ -94,30 +120,43 @@ struct ControllerLook: Codable, Equatable {
     return id == "look-body" ? tr("Own colour") : tr("Own colours")
   }
   var theme: PadTheme {
-    if finish != "mix" { return PadTheme.named(finish) }
+    var t = composed
+    t.matte = surface == "matte"
+    return t
+  }
+  /// Each slot's colour recolours the part it belongs to (LookColour), before the parts are put together.
+  private var composed: PadTheme {
+    let mine = LookColour.parse(self.colours)
+    if finish != "mix" { return PadTheme.named(finish).recoloured(mine) }
+    func only(_ slot: String) -> [String: String] { mine[slot].map { [slot: $0] } ?? [:] }
     var t: PadTheme
     if Self.colour(body) {
       let c = UIColor.hex(body)
       t=PadTheme.finish("mix","Mix",fx:.none,body:(body,c.shade(-0.25).lookHex),buttons:["#26262b","#26262b","#26262b","#26262b"])
       t.bumper=c;t.dish=c.shade(-0.24);t.dpadRecess=c.shade(-0.12);t.rubber=c.shade(-0.5);t.rimLight = .white.withAlphaComponent(0.6)
     } else { t=PadTheme.named(body) }
-    let set = PadTheme.named(buttons)
+    t=t.recoloured(only("body"),fixInk:false)
     let own = buttons.split(separator:",").map(String.init)
-    let colours = own.count == 4 ? own.map(UIColor.hex) : set.buttons
+    var set = PadTheme.named(buttons)
+    if own.count == 4 { set.buttons=own.map(UIColor.hex);set.dpad=set.buttons[0];set.stick=set.buttons[0];set.keyMetal=nil }
+    set=set.recoloured(only("buttons"),fixInk:false).recoloured(only("dpad"),fixInk:false)
+    let colours = set.buttons
     t.bodyID=body;t.buttonsID=buttons;t.screenID=screen
     t.id="mix"; t.name="Mix"; t.pro=true; t.mixed=true
     t.buttons=colours
     t.labels=colours.map { LookContrast.ink(on:$0) }
     t.buttonFX=own.count == 4 ? .none : set.fx;t.buttonAccent=own.count == 4 ? [] : set.accent
-    t.dpad=own.count == 4 ? colours[0] : set.dpad
+    t.dpad=set.dpad
     // Gold keys glint as the phone tilts wherever their buttons go (look-mix.mjs keyMetal).
     t.keyMetal=own.count == 4 ? nil : set.keyMetal
-    t.stick=own.count == 4 ? colours[0] : set.stick
+    t.stick=set.stick
     // Rubber keys and wells belong to the body.
     t.print=LookContrast.ink(on:t.bodyTop.mix(t.bodyBottom,0.5))
     t.bodyFX=t.fx
     t.fx=PadTheme.FX(rawValue:effect) ?? .none
-    t.accent=PadTheme.all.first { $0.fx == t.fx }?.accent ?? []
+    let lit=(PadTheme.all.first { $0.fx == t.fx } ?? .classic).recoloured(only("accent"),fixInk:false)
+    t.accent=lit.accent;t.plus=lit.plus
+    t.ownColours=Set(mine.keys)
     if let s=Self.screens.first(where: { $0.id == screen }) {
       t.lcdBack = .hex(s.glass); t.lcdInk = .hex(s.ink); t.lcdGlow=false; t.bezel = .hex("#35343e")
     } else {
@@ -131,6 +170,18 @@ struct ControllerLook: Codable, Equatable {
     t.dpadRim=LookContrast.rim(t.dpad,against:[t.dpadRecess]+surrounds) ?? LookContrast.ink(on:t.dpad)
     t.stickRim=LookContrast.rim(t.stick,against:[t.dpadRecess]+surrounds) ?? LookContrast.ink(on:t.stick)
     return t
+  }
+}
+
+extension ControllerLook {
+  private enum CodingKeys: String, CodingKey { case body, buttons, screen, effect, colours, surface }
+  /// Looks saved before colours and surfaces read as their own colours, Glossy.
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    body = try c.decode(String.self, forKey: .body); buttons = try c.decode(String.self, forKey: .buttons)
+    screen = try c.decode(String.self, forKey: .screen); effect = try c.decode(String.self, forKey: .effect)
+    colours = try c.decodeIfPresent(String.self, forKey: .colours) ?? ""
+    surface = try c.decodeIfPresent(String.self, forKey: .surface) ?? "glossy"
   }
 }
 
@@ -196,11 +247,16 @@ extension PadTheme {
   /// Remote's original Classic mould and two keys stay Classic when another part changes.
   var remotePalette: PadTheme {
     var t=self
-    if sourceButtons=="classic" {
-      t.buttons[2] = .hex("#a32c59");t.buttons[1] = .hex("#3d64a2");t.stick = .hex("#615d68")
+    // Colours of the player's own replace the mould's keys and stick.
+    if sourceButtons=="classic" && !ownColours.contains("buttons") {
+      t.buttons[2] = .hex("#a32c59");t.buttons[1] = .hex("#3d64a2")
       t.labels[2] = mixed ? LookContrast.ink(on:t.buttons[2]) : .hex("#fff8ef")
       t.labels[1] = mixed ? LookContrast.ink(on:t.buttons[1]) : .hex("#fff8ef")
-      if mixed {t.buttonRims=t.buttons.map {LookContrast.ink(on:$0)};t.stickRim=LookContrast.ink(on:t.stick)}
+      if mixed {t.buttonRims=t.buttons.map {LookContrast.ink(on:$0)}}
+    }
+    if sourceButtons=="classic" && !ownColours.contains("dpad") {
+      t.stick = .hex("#615d68")
+      if mixed {t.stickRim=LookContrast.ink(on:t.stick)}
     }
     if sourceScreen=="finish:classic" {t.lcdBack = .hex("#b8c6a2");t.lcdInk = .hex("#203323");t.bezel = .hex("#49464e");t.lcdGlow=false}
     return t

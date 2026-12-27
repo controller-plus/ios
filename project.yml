@@ -75,6 +75,8 @@ targets:
         buildPhase: resources
       - path: tests/parts-vectors.json
         buildPhase: resources
+      - path: tests/look-colour-vectors.json
+        buildPhase: resources
     settings:
       base:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/controller-plus.app/controller-plus"

@@ -128,11 +128,13 @@ enum Kit {
       Paint.drop(ctx, path, offset: CGSize(width: 0, height: 8), blur: 14, color: UIColor.black.withAlphaComponent(0.6), on: on)
     }
     Paint.linear(ctx, path, [t.bodyTop, t.bodyTop.mix(t.bodyBottom, 0.55), t.bodyBottom], from: CGPoint(x: 0, y: b.minY), to: CGPoint(x: 0, y: b.maxY), locations: [0, 0.55, 1])
-    Paint.radial(ctx, path, [UIColor.white.withAlphaComponent(t.materialFX == .none ? 0.2 : 0.09), .clear], center: CGPoint(x: b.midX, y: b.minY + b.height * 0.15), radius: max(b.width, b.height) * 0.6)
+    Paint.radial(ctx, path, [UIColor.white.withAlphaComponent((t.materialFX == .none ? 0.2 : 0.09) * (t.matte ? LookColour.matteHighlight : 1)), .clear], center: CGPoint(x: b.midX, y: b.minY + b.height * 0.15), radius: max(b.width, b.height) * 0.6)
     LookMaterial.paint(ctx,path,t)
     grain(ctx, path)
-    Paint.inner(ctx, path, offset: CGSize(width: 0, height: 4), blur: 5, color: t.rimLight, keep: true)
+    Paint.inner(ctx, path, offset: CGSize(width: 0, height: 4), blur: 5, color: t.matte ? t.rimLight.withAlphaComponent(t.rimLight.cgColor.alpha * LookColour.matteEdge) : t.rimLight, keep: true)
     Paint.inner(ctx, path, offset: CGSize(width: 0, height: -5), blur: 9, color: UIColor.black.withAlphaComponent(0.32), keep: true)
+    // The light rim, where a dark shell would meet the glow (LookColour).
+    LookColour.paintRim(ctx, [path], t, top: b.minY, bottom: b.maxY)
   }
   /// The dash (wheel and flight): one moulded glareshield with rounded wing ends and a raised
   /// hood in the middle, all inside the screen. The browser controller traces the same outline.
@@ -465,7 +467,7 @@ enum Kit {
     let left = center.x - (bw + gap + pw) / 2
     var tb = CGAffineTransform(translationX: left + bw / 2, y: center.y), tp = CGAffineTransform(translationX: left + bw + gap + pw / 2, y: center.y - size * 0.05)
     deboss(ctx, brand.copy(using: &tb)!, t.print, light: t.materialFX == .none)
-    deboss(ctx, plus.copy(using: &tp)!, t.mixed ? t.print : t.fx == .none ? UIColor.hex("#c8323a") : (t.accent.first ?? t.print), light: t.materialFX == .none)
+    deboss(ctx, plus.copy(using: &tp)!, LookColour.plusColour(t), light: t.materialFX == .none)
   }
   /// The dash's small keys (wheel and flight): each sits in a shallow well 3 units larger all
   /// round, as the gamepad's SELECT, MENU and START do, and its name is printed flat below it in
@@ -688,7 +690,7 @@ class DrawnSurface: UIView {
     bodyEffectLayer.frame = bounds
     bodyEffectLayer.mask = FinishEffectLayer.shellMask(outline: outline, size: bounds.size, scale: contentScaleFactor)
     pressLight.mask = FinishEffectLayer.shellMask(outline: outline, size: bounds.size, scale: contentScaleFactor)
-    finishFX.configure(theme: theme, outline: outline, size: bounds.size, enabled: effectsOn, scale: contentScaleFactor)
+    finishFX.configure(theme: theme, outline: outline, size: bounds.size, enabled: effectsOn, scale: contentScaleFactor, layout: mapping, width: canvas.width)
   }
   /// A well in one of this surface's shells (see `Kit.recess`).
   func recess(_ ctx: CGContext, _ path: CGPath, _ color: UIColor, depth: CGFloat = 1) {
