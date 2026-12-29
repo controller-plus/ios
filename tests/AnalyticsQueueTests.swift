@@ -26,6 +26,23 @@ private final class QueueProtocol: URLProtocol {
   override func stopLoading() {}
 }
 
+/// Answers without the main queue, which waits while the app is being closed.
+private final class LastSendProtocol: URLProtocol {
+  private static let lock = NSLock()
+  private static var status = 202, count = 0
+  static func answer(_ status: Int) { lock.withLock { Self.status = status; count = 0 } }
+  static var requests: Int { lock.withLock { count } }
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let status = Self.lock.withLock { () -> Int in Self.count += 1; return Self.status }
+    client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data())
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
 @MainActor final class AnalyticsQueueTests: XCTestCase {
   private var suite = "", defaults: UserDefaults!, session: URLSession!, endpoint: URL?, language: (() -> String?)!
   private var now = 1000.0
@@ -57,6 +74,36 @@ private final class QueueProtocol: URLProtocol {
   }
   private var savedCount: Int { defaults.array(forKey: "analytics.queue")?.count ?? -1 }
 
+  func testClosingTheAppSendsItsLastEventsOnceOrKeepsThem() {
+    for (status, delivered) in [(202, true), (503, false)] {
+      defaults.removePersistentDomain(forName: suite)
+      LastSendProtocol.answer(status)
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [LastSendProtocol.self]
+      let direct = URLSession(configuration: config)
+      let a = Analytics(defaults: defaults, session: direct, launchArguments: [], attributionToken: { "campaign-token" },
+                        reportMilestone: { _, _ in }, clock: { 1000 })
+      a.start()
+      a.track("visit_end", ["rid": "abcdefgh", "s": 3])
+      let waiting = a.pendingEvents.count
+      a.closing()
+      XCTAssertEqual(LastSendProtocol.requests, 1, "sent before it returned")
+      XCTAssertEqual(a.pendingEvents.count, delivered ? 0 : waiting)
+      XCTAssertEqual(savedCount, delivered ? 0 : waiting, "the phone keeps exactly what the server does not have")
+      direct.invalidateAndCancel()
+    }
+  }
+  func testLeavingTheForegroundKeepsWhatTheLastObserverAdds() async {
+    Analytics.endpoint = nil
+    let a = make()
+    a.start()
+    let before = a.pendingEvents.count
+    a.backgrounded()
+    a.track("visit_end", ["rid": "abcdefgh", "s": 3])
+    await until("the event added in the same moment is saved too") { a.waitForSaves(); return self.savedCount == before + 1 }
+    XCTAssertTrue(a.firstRun)
+    XCTAssertFalse({ let again = make(); again.start(); return again.firstRun }(), "the second process is not the first one")
+  }
   func testRecordingNeverWritesPerEventAndSavesCoalesce() {
     Analytics.endpoint = nil
     let a = make()

@@ -31,6 +31,7 @@ enum DesktopLink {
   /// WEBSITE / APP: straight to controller.plus in the browser.
   @MainActor static func open(surface: String) {
     track("desktop_link_open", ["surface": surface])
+    VisitLog.shared.leaves(for: "site")
     opener(openURL)
   }
   /// SHARE: the system share sheet with the link's sentence.

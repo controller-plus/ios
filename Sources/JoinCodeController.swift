@@ -101,17 +101,17 @@ import UIKit
     let code = cells.code
     guard code.count == JoinCode.length else { cells.refuse(); return }
     // The keys cannot type 0, O, 1, I, L, S or Z; a code with one could never be a computer's.
-    guard JoinCode.isValid(code) else { return finish(.notFound) }
+    guard JoinCode.isValid(code) else { return finish(.notFound, typed: code) }
     header.text = JoinCode.Message.checking
     let ask = lookup
     checking = Task { [weak self] in
       let outcome = await ask(code)
       guard !Task.isCancelled else { return }
-      self?.finish(outcome)
+      self?.finish(outcome, typed: code)
     }
     refresh()
   }
-  private func finish(_ outcome: JoinCode.Outcome) {
+  private func finish(_ outcome: JoinCode.Outcome, typed: String) {
     checking = nil
     switch outcome {
     case .found(let link):
@@ -129,7 +129,8 @@ import UIKit
         onJoin?(link)
       }
     case .notFound:
-      JoinCode.track("join_code", ["result": "miss"]); fail(JoinCode.Message.notFound)
+      // What a wrong code looks like (never the code): another product's number, or a mistyped code.
+      JoinCode.track("join_code", ["result": "miss", "len": typed.count, "shape": JoinCode.shape(of: typed)]); fail(JoinCode.Message.notFound)
     case .limited:
       JoinCode.track("join_code", ["result": "limited"]); fail(JoinCode.Message.limited)
     case .offline: fail(JoinCode.Message.offline)

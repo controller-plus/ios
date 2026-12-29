@@ -204,7 +204,8 @@ final class MixMatchTests: XCTestCase {
     let events=try XCTUnwrap(Mirror(reflecting:analytics).children.first{$0.label=="queue"}?.value as? [[String:Any]])
     for name in ["look_mix_preview","look_mix_set","look_surprise","look_saved"] {XCTAssertTrue(events.contains{$0["n"] as? String==name},name)}
     for event in events where ["look_mix_preview","look_mix_set","look_saved"].contains(event["n"] as? String ?? "") {
-      let props=try XCTUnwrap(event["p"] as? [String:String]);XCTAssertEqual(Set(props.keys),Set(["body","buttons","screen","effect"]))
+      let props=try XCTUnwrap(event["p"] as? [String:String]);XCTAssertEqual(Set(props.keys),Set(["body","buttons","screen","effect","colours","surface"]))
+      XCTAssertTrue(ControllerLook.valid("look-colours",props["colours"] ?? "-"),"only colours");XCTAssertTrue(["glossy","matte"].contains(props["surface"] ?? ""),"only a surface")
     }
     XCTAssertTrue(events.contains { $0["n"] as? String=="paywall_view" && ($0["p"] as? [String:String])?["source"]=="mix" })
     let relevant=events.filter {($0["n"] as? String ?? "").hasPrefix("look_") || $0["n"] as? String=="paywall_view"}

@@ -143,6 +143,8 @@ import UIKit
   private(set) var install = ""
   /// Random per process, sent with batches made only of this process's events.
   let processSession = PerfLimits.rid()
+  /// This process is the install's first: its first visit is the one that decides.
+  private(set) var firstRun = false
   /// This build's version, saved with each event so a later version never relabels it.
   var appVersion = AppVersion.current
   /// Keys kept with a queued event on the phone and never sent: order number, the app version
@@ -195,6 +197,7 @@ import UIKit
     } else {
       install = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
       defaults.set(install, forKey: "analytics.install")
+      firstRun = true
       track("first_open", environment())
       sendAttribution()
     }
@@ -213,12 +216,51 @@ import UIKit
   /// The common environment fields, with the current screen for health events.
   func environment(screen: String? = nil) -> [String: Any] { context.fields(lang: Self.language(), screen: screen) }
 
-  /// Leaving the foreground: save now, and send once every observer of the same notification
-  /// (app health's last summaries among them) has added its events. Health also saves its own.
+  /// Leaving the foreground: save now, then save and send once every observer of the same
+  /// notification (the visit's end and app health's last summaries among them) has added its events.
+  /// iOS is asked to let that request finish. Whoever never opens the app again is exactly who the
+  /// last visit is about, and it would otherwise wait on the phone for a next one.
   func backgrounded() {
     saveNow()
-    DispatchQueue.main.async { [weak self] in self?.flush() }
+    finishLastSend()
+    lastSend = UIApplication.shared.beginBackgroundTask(withName: "usage-data") { [weak self] in
+      MainActor.assumeIsolated { self?.finishLastSend() }
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      saveNow()
+      flush()
+      if !sending { finishLastSend() }
+    }
   }
+  private var lastSend = UIBackgroundTaskIdentifier.invalid
+  private func finishLastSend() {
+    guard lastSend != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(lastSend)
+    lastSend = .invalid
+  }
+  /// The app is being closed from the front: there is no later. Saved at once, and one last batch
+  /// is sent while iOS waits, two seconds at most.
+  func closing(wait: Double = 2) {
+    guard enabled, !demoRun else { return }
+    store.writeNow(queue, seq: nextSeq)
+    guard let endpoint = Self.endpoint, !sending, !queue.isEmpty, !install.isEmpty, clock() >= retryAt else { return }
+    let next = Self.nextBatch(queue, process: processSession)
+    let encoded = AnalyticsBatch(install: install, version: next.version ?? appVersion,
+                                 session: next.live ? processSession : nil, events: next.events).encode()
+    guard let data = encoded.data else { return }
+    let answer = LastAnswer(), done = DispatchSemaphore(value: 0)
+    session.dataTask(with: Self.request(data, to: endpoint)) { _, response, _ in
+      answer.status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      done.signal()
+    }.resume()
+    guard done.wait(timeout: .now() + wait) == .success, [202, 400, 413].contains(answer.status) else { return }
+    let gone = Set(encoded.seqs)
+    queue.removeAll { gone.contains($0["s"] as? Int ?? 0) }
+    store.writeNow(queue, seq: nextSeq)
+  }
+  /// Written once by the request's own queue before the wait ends, read after it.
+  private final class LastAnswer: @unchecked Sendable { var status = 0 }
 
   /// Records an event (names match the server's list) with small, plain props.
   func track(_ name: String, _ props: [String: Any] = [:]) {
@@ -270,15 +312,18 @@ import UIKit
       forget(encoded.seqs)
       return flush()
     }
+    request = session.dataTask(with: Self.request(data, to: endpoint)) { [weak self] _, response, _ in
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      Task { @MainActor in self?.sent(encoded.seqs, status: status, generation: generation) }
+    }
+    request?.resume()
+  }
+  private static func request(_ data: Data, to endpoint: URL) -> URLRequest {
     var request = URLRequest(url: endpoint, timeoutInterval: 15)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = data
-    self.request = session.dataTask(with: request) { [weak self] _, response, _ in
-      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      Task { @MainActor in self?.sent(encoded.seqs, status: status, generation: generation) }
-    }
-    self.request?.resume()
+    return request
   }
 
   private func sent(_ seqs: [Int], status: Int, generation: Int) {
@@ -295,6 +340,7 @@ import UIKit
       failures = min(failures + 1, 6)
       retryAt = clock() + min(300, 15 * pow(2, Double(failures - 1)))
     }
+    if !sending { finishLastSend() }
   }
 
   private func forget(_ seqs: [Int]) {

@@ -22,6 +22,7 @@
 		118E15AF115619C8AA480910 /* ControllerNoticeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0605C566B65340EA9FEAE7DB /* ControllerNoticeUITests.swift */; };
 		11BA0F7DC0DA45C8BE7CC48E /* GuideLCDPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06FE54B4BB521C5E275BD4F /* GuideLCDPage.swift */; };
 		1209AA254B5692836207264C /* QRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3FBA26E6F7EA613CF72AD95 /* QRScanner.swift */; };
+		13A06E6649934FA7BB415827 /* VisitLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9DE0A73300F7C1BE7947CBA /* VisitLog.swift */; };
 		17DC42A47EBCFF8B75840D4A /* ModeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 903D0D8B2E34436C19282EA4 /* ModeViews.swift */; };
 		180DA32331729FB8875DE91B /* SurfaceTrackpad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99BD39E2957290C3D9E2597B /* SurfaceTrackpad.swift */; };
 		18E57AC5104F71A1A8B647B4 /* RemotePlaytestUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6679383C59603B08A3CACBAA /* RemotePlaytestUITests.swift */; };
@@ -35,6 +36,7 @@
 		27454394ABEF60C1C5C66EA8 /* FaceShapes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C434AAFDE2B7203684A9BCBD /* FaceShapes.swift */; };
 		28D982001B7ECCA7BED21662 /* classic_dual.png in Resources */ = {isa = PBXBuildFile; fileRef = 74C75574D4D5B141D4506680 /* classic_dual.png */; };
 		2A3D9A57084C35C7632ED9A4 /* LooksPolishUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD25E8B1E73E130A09D87DA6 /* LooksPolishUITests.swift */; };
+		2AB7A47201827F1927E728AE /* VisitLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BBB5BC3FE16825D64D0B031 /* VisitLogTests.swift */; };
 		2B890218D37938BDC5014E49 /* Computers.swift in Sources */ = {isa = PBXBuildFile; fileRef = F371B04B6D0AD71C4A0AC025 /* Computers.swift */; };
 		2B9098F933C4EB982738F6C8 /* MixMatchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C811359FF784C92C62EA5A21 /* MixMatchUITests.swift */; };
 		2CEA8810343D7E4EA218A91D /* InnerShadowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3940C23C22318A34C81CFA6 /* InnerShadowTests.swift */; };
@@ -406,6 +408,7 @@
 		99BD39E2957290C3D9E2597B /* SurfaceTrackpad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfaceTrackpad.swift; sourceTree = "<group>"; };
 		9AFD5D991E77F06700DC9AEF /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		9B243DAC19B010A0A4B28769 /* RemotePlaytestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePlaytestTests.swift; sourceTree = "<group>"; };
+		9BBB5BC3FE16825D64D0B031 /* VisitLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisitLogTests.swift; sourceTree = "<group>"; };
 		9C82E8F4473E0A7E13DAC203 /* look-colour-vectors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "look-colour-vectors.json"; sourceTree = "<group>"; };
 		9E1E870B0EDA1DB3D10F824C /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		9FAC4110B742641D06E834EC /* nb */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = nb; path = nb.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -468,6 +471,7 @@
 		C754A9E95C11CD8FA1A4FFBF /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		C811359FF784C92C62EA5A21 /* MixMatchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixMatchUITests.swift; sourceTree = "<group>"; };
 		C8B14974F3E19A941AD21399 /* AppEventTimebase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEventTimebase.swift; sourceTree = "<group>"; };
+		C9DE0A73300F7C1BE7947CBA /* VisitLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisitLog.swift; sourceTree = "<group>"; };
 		CA641C1A6103C3EEB5178A5F /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		CED2A3DA45257D63F010D958 /* ProView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProView.swift; sourceTree = "<group>"; };
 		CF80BE8764936B1BAF504935 /* et */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = et; path = et.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -644,6 +648,7 @@
 				011A2FC9584B082F3FC19571 /* SupportController.swift */,
 				1820943268DCB95FF977A9BF /* SurfaceKit.swift */,
 				9E1E870B0EDA1DB3D10F824C /* Theme.swift */,
+				C9DE0A73300F7C1BE7947CBA /* VisitLog.swift */,
 				BB95F21EED6C77A4DB12A932 /* WheelSurface.swift */,
 				54E8834F1133BF192CA41060 /* Wire.swift */,
 				5823F05B3F330CF9918EAECD /* Surfaces */,
@@ -755,6 +760,7 @@
 				F8A31ED88E98CE31B7E89E33 /* TrackpadGestureTests.swift */,
 				153D5E31666DB696CA06F33B /* UpgradeModelTests.swift */,
 				2D6A2E9DCBF12303D8DE8EFD /* UprightConsoleTests.swift */,
+				9BBB5BC3FE16825D64D0B031 /* VisitLogTests.swift */,
 			);
 			path = tests;
 			sourceTree = "<group>";
@@ -1179,6 +1185,7 @@
 				CFA9623F7AEE88C96808F9D6 /* SurfacePaint.swift in Sources */,
 				180DA32331729FB8875DE91B /* SurfaceTrackpad.swift in Sources */,
 				939A431F15E01EBD3B51CC18 /* Theme.swift in Sources */,
+				13A06E6649934FA7BB415827 /* VisitLog.swift in Sources */,
 				5D851DF7141B72D4740F30E5 /* WheelSurface.swift in Sources */,
 				A1A4371B5465FC25DE5050D2 /* Wire.swift in Sources */,
 			);
@@ -1257,6 +1264,7 @@
 				960DFAE744450C0F72E5BB9D /* TrackpadGestureTests.swift in Sources */,
 				85F66DF859A521FB63FFE4AE /* UpgradeModelTests.swift in Sources */,
 				FA1563401CB915B164EB478B /* UprightConsoleTests.swift in Sources */,
+				2AB7A47201827F1927E728AE /* VisitLogTests.swift in Sources */,
 				CB2B6EA3F5D748A8722BFDBA /* geometry-macos.swift in Sources */,
 				C0F11E9A0A5B799D62951544 /* parts-macos.swift in Sources */,
 			);

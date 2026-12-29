@@ -505,6 +505,11 @@ extension PeerLink: NegotiatingPeer {}
   var onReconnect: (() -> Void)?
   /// The route by the health feed's names (local, direct, relay, pro, game).
   private(set) var metricRoute = "unknown"
+  /// How the welcome reached this phone, for Usage data's join: known before the route above is.
+  var joinRoute: String {
+    if route == "relay" || pairing?.viaRelay == true { return "relay" }
+    return route == "local" || pairing?.endpoint.host.flatMap(DiagnosticPrivacy.localAddress) != nil ? "local" : "direct"
+  }
   private var pings = [Double: Double]()
   var socket: SessionSocket?
   var transportSession: URLSession?

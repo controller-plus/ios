@@ -206,6 +206,9 @@ final class JoinCodeTests: XCTestCase {
     XCTAssertTrue(probe.asked.isEmpty, "typing never asks; only JOIN does")
   }
 
+  func testTheShapeOfACodeSaysOnlyWhatItIsMadeOf() {
+    XCTAssertEqual(["482915", "KXQWMB", "K7QX4M"].map(JoinCode.shape), ["digits", "letters", "mixed"])
+  }
   @MainActor func testEachAnswerShowsTheContractsWordsAndOnlyThreeAreCounted() async {
     var events: [(String, [String: Any])] = []
     let saved = JoinCode.track
@@ -230,7 +233,9 @@ final class JoinCodeTests: XCTestCase {
       XCTAssertTrue(probe.joined.isEmpty)
       XCTAssertTrue(c.join.isEnabled, "the person can try again")
       XCTAssertEqual(events.map(\.0), counted == nil ? [] : ["join_code"])
-      if let counted { XCTAssertEqual(events.first?.1 as? [String: String], ["result": counted]) }
+      // A code that was not found also says what it looked like, never what it was.
+      let looks: [String: AnyHashable] = counted == "miss" ? ["len": 6, "shape": "mixed"] : [:]
+      if let counted { XCTAssertEqual(events.first?.1 as? [String: AnyHashable], looks.merging(["result": counted]) { a, _ in a }) }
       // A changed code is a new attempt: the LCD asks for it again.
       c.cells.deleteBackward()
       XCTAssertEqual(c.header.text, "TYPE THE CODE UNDER THE QR")

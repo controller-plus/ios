@@ -103,6 +103,25 @@ Upgrades clean old queued attribution before any event can be sent. The random
 install ID remains declared as linked Device ID data in the privacy manifest;
 tracking is false and the tracking-domain list is empty.
 
+### Visits and games
+
+These events say where people stop on their way to a game (`Sources/VisitLog.swift`). Screens, modes
+and reasons come from fixed lists. A game's name, an address, a typed code and anything a person
+wrote are never part of them.
+
+| Event | When | Fields |
+| --- | --- | --- |
+| `visit_end` | the app leaves the front | `s` seconds in front, `last` screen, `path` (up to 12 screen names), `joins`, `first` (the first visit after installing) |
+| `join` | a game or computer answers a new connection | `by` (`qr`, `code`, `link`, `again` for a saved computer), `ms` from the scan or tap (or from the answer, when the phone asked for a name) to the controller, `route` (`local`, `direct`, `relay`), `kind` (`desktop` or `game`) |
+| `join_fail` | somebody gives up before a game or computer answered | `by`, `kind`, `s` seconds, `code`: the status code on the screen, `name` when they stopped at the name question, `none` while it was still connecting |
+| `play_end` | the connection is over | `mode`, `kind`, `s` seconds connected, `why` (`left`, `lost`, `closed`, or `app` when the app was put away), `back` (times it reconnected), `input` (whether anything was pressed in this game at all), `code` when a status code was on the screen |
+| `join_code` | a typed code was looked up | `result` (`ok`, `miss`, `limited`), and of a code that was not found its `len` and `shape` (`digits`, `letters`, `mixed`) |
+
+The screen in front is read every 0.4 seconds and only a change is kept, in memory. A visit ends
+when the app goes to the background, and the app asks iOS to let that last request finish, because
+somebody who does not open the app again would otherwise never send it. When the app is closed from
+the front it saves its events at once and sends one last batch, for two seconds at most.
+
 ### App health in usage data
 
 With **Settings → Crash reports** on, the app also sends small health summaries in the usage

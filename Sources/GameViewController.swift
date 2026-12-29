@@ -17,6 +17,7 @@ import UIKit
   }
   private func played(_ input: Controls) {
     guard liveGameControls else { return }
+    if input.buttons.contains(where: { $0 > 0.5 }) { VisitLog.shared.pressed() }
     playReview.game.controls(input, at: ProcessInfo.processInfo.systemUptime)
   }
   let session = ControllerSession(), pad = ControllerPad(), motion = CMMotionManager()
@@ -109,6 +110,7 @@ import UIKit
     }
     #endif
     Analytics.shared.start()
+    VisitLog.shared.opened(newInstall: Analytics.shared.firstRun)
     AppPerformance.shared.screen = { [weak self] in self?.metricScreen ?? "unknown" }
     AppPerformance.shared.start()
     session.onRoundTrip = { [weak self] ms in
@@ -199,9 +201,10 @@ import UIKit
       self?.playReview.pause()
       if !ready { self?.modeReporter.joined() }
       if ready { Newcomer.played() }
+      self?.logConnection(ready)
       if ready, self?.joinPending == true {
         self?.joinPending = false
-        Analytics.shared.track("join")
+        Analytics.shared.track("join", VisitLog.shared.joined(route: self?.session.joinRoute ?? "direct"))
         Analytics.shared.milestone(.joined)
       }
       Analytics.shared.playing(ready)
@@ -231,10 +234,15 @@ import UIKit
       gameSurface?.disconnects = present == false
       surfaceStatus.disconnects = present == false
       if present == false { playReview.pause(); feedbackPlayer.stop() }
+      if let present { VisitLog.shared.host(present: present) }
       refreshSurfaceConnection()
     }
     motionStatusTimer = Timer.scheduledTimer(withTimeInterval:0.4,repeats:true) { [weak self] _ in
-      Task { @MainActor in self?.reportMotionState() }
+      Task { @MainActor in
+        guard let self else { return }
+        self.reportMotionState()
+        VisitLog.shared.see(self.visitScreen)
+      }
     }
     session.settings.rows = { [weak self] in self?.controllerSettings().compactMap(\.report) ?? [] }
     session.settings.apply = { [weak self] in self?.applyControllerSettings($0) }
@@ -257,6 +265,9 @@ import UIKit
       object: nil)
     NotificationCenter.default.addObserver(
       self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
+      object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(terminating), name: UIApplication.willTerminateNotification,
       object: nil)
     lookTilt.onLight = { [weak self] light in self?.pad.setLight(light) }
     pad.onShinyChange = { [weak self] in self?.refreshLookTilt() }
@@ -637,6 +648,7 @@ import UIKit
       let drawn = GameSurfaceView()
       drawn.onEvent = { [weak self] name, payload in
         guard let self else { return }
+        VisitLog.shared.pressed()
         if name == "surface-switch" { Analytics.shared.track("mode_change",["mode":payload["to"] as? String ?? "","source":"surface-quick"]) }
         if gameSurfaceIsDesktop {
           if name == "desktop-typing" {
@@ -1073,6 +1085,7 @@ import UIKit
   /// One tap back to a computer this phone remembers.
   func connect(_ computer: RememberedComputer) {
     playReview.reset()
+    VisitLog.shared.trying(.again, desktop: true)
     joinPending = true
     do {
       if let secret = ComputerStore.secret(for: computer.id) { feedbackPlayer.connect(try Pairing(remembered: computer, secret: secret)) }
@@ -1101,6 +1114,7 @@ import UIKit
     let eligible = considerReview && liveGameControls && playReview.game.qualifies(at: ProcessInfo.processInfo.systemUptime)
     playReview.reset()
     feedbackPlayer.setActive(false)
+    VisitLog.shared.left()
     session.close()
     // Leaving from the menu (the Remote's MENU → DISCONNECT, or the Disconnect row) lands on the
     // home screen, never on a menu left open over it.
@@ -1213,19 +1227,24 @@ import UIKit
   }
   func join(_ raw: String, method: String = "link") {
     playReview.reset()
-    do { _ = try Pairing(raw) } catch {
+    let pairing: Pairing
+    do { pairing = try Pairing(raw) } catch {
       session.showIssue(.make("S2"))
       Theme.warning()
       return
     }
+    let way: VisitLog.Way = method == "qr" ? .qr : method == "code" ? .code : .link
+    let desktop = pairing.fingerprint != nil || pairing.computerAddress != nil
     // A first game join asks for a name. Pairing with a computer (its code carries the computer's
     // certificate) and coming back to a kept seat never wait for it.
     if (UserDefaults.standard.string(forKey:"player-name") ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
       !ControllerSession.skipsNamePrompt(raw) {
+      VisitLog.shared.trying(way, desktop: desktop, asks: true)
       pendingNameJoin = (raw,method)
       presentJoinNameIfNeeded()
       return
     }
+    VisitLog.shared.trying(way, desktop: desktop)
     joinPending = true
     do {
       feedbackPlayer.connect(try Pairing(raw))
@@ -2414,6 +2433,23 @@ import UIKit
     if bay.active { return "home" }
     return ControllerMode.saved.rawValue
   }
+  /// The same screens for Usage data's visits, where the name question and each of a computer's own
+  /// pages count by themselves.
+  private var visitScreen: String {
+    let screen = metricScreen
+    if screen == "code", presentedViewController is JoinNameController { return "name" }
+    guard screen == "desktop" else { return screen }
+    let page = (latestView["surface"] as? [String: Any])?["id"] as? String ?? ""
+    return page == "desktop/trackpad" ? "trackpad" : page == "desktop/keyboard" ? "keyboard" : page.hasPrefix("deck/") ? "deck" : screen
+  }
+  /// The connection's own callback, for Usage data: the game answers, the line is down for now, or it
+  /// is over. A game the player leaves has been told about before its connection closes.
+  private func logConnection(_ ready: Bool) {
+    if ready { VisitLog.shared.ready(mode: ControllerMode.saved.rawValue) }
+    // The reason goes on the screen right after the connection has closed.
+    else if session.closed { DispatchQueue.main.async { VisitLog.shared.ended() } }
+    else { VisitLog.shared.dropped() }
+  }
   private func showGuide() {
     guard !view.subviews.contains(where: { $0 is AppGuide }) else { return }
     let guide = AppGuide(pro: Purchases.shared.available, scan: currentKind == "entry", labels: pad.labelSet)
@@ -2590,7 +2626,7 @@ import UIKit
     panel.onFinish = { [weak self, weak panel] raw in
       guard let self, let pending = pendingNameJoin else { return }
       pendingNameJoin = nil
-      guard let raw else { panel?.dismiss(animated:true); return }
+      guard let raw else { VisitLog.shared.left(); panel?.dismiss(animated:true); return }
       let name = PlayerName.clean(raw)
       UserDefaults.standard.set(name,forKey:"player-name"); nameField.text = name
       panel?.dismiss(animated:true) { [weak self] in self?.join(pending.raw,method:pending.method) }
@@ -2946,6 +2982,7 @@ import UIKit
     scheduleViewResult()
   }
   @objc private func background() {
+    VisitLog.shared.closed(on: visitScreen)
     playReview.reset()
     feedbackPlayer.setActive(false)
     releaseLookMotion()
@@ -2957,7 +2994,12 @@ import UIKit
     reportMotionState()
     session.suspend()
   }
+  @objc private func terminating() {
+    VisitLog.shared.closed(on: visitScreen)
+    Analytics.shared.closing()
+  }
   @objc private func foreground() {
+    VisitLog.shared.opened()
     session.resumeConnection()
     Task { await Purchases.shared.restoreState() }
     if tilt, gameSurface == nil {
@@ -2988,6 +3030,7 @@ import UIKit
     remote.screen.player = label ?? (name + player)
   }
   private func updateIssue(_ issue: ConnectionIssue?) {
+    VisitLog.shared.status(issue?.code)
     if let issue, !issue.code.hasPrefix("M") {
       temporaryNotice = nil; welcomeTimer?.invalidate()
       pad.screen.clearMessage(); surface?.screen.clearMessage()

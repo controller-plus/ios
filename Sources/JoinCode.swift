@@ -14,6 +14,10 @@ enum JoinCode {
   /// The whole lookup, connecting included, gives up after this long.
   static let timeout: TimeInterval = 5
 
+  /// What a typed code is made of, for Usage data about codes that were not found.
+  static func shape(of code: String) -> String {
+    code.allSatisfy(\.isNumber) ? "digits" : code.allSatisfy(\.isLetter) ? "letters" : "mixed"
+  }
   /// Capitals; spaces, dashes and anything else that is not a plain letter or digit are dropped.
   /// A typed S counts as 5 and a typed Z as 2, the characters the code really shows.
   static func normalized(_ raw: String) -> String {
