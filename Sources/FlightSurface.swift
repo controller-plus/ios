@@ -60,6 +60,15 @@ final class FlightView: DrawnSurface, ControlSurface {
   private var plateSize: CGFloat { min(300, max(160, cockpit.max - cockpit.min)) }
   private var centre: CGPoint { CGPoint(x: (cockpit.min + cockpit.max) / 2, y: 292 + dy) }
   private var ball: CGFloat { plateSize * 0.44 }
+  /// The instrument is drawn for a plate of 300. On a smaller one its ring, screws, ladder and
+  /// aircraft shrink with it, so nothing stands over the edge.
+  private var plateScale: CGFloat { plateSize / 300 }
+  private func onPlate(_ ctx: CGContext, _ draw: () -> Void) {
+    ctx.saveGState()
+    ctx.translateBy(x: centre.x, y: centre.y); ctx.scaleBy(x: plateScale, y: plateScale); ctx.translateBy(x: -centre.x, y: -centre.y)
+    draw()
+    ctx.restoreGState()
+  }
   private var plate: CGRect { CGRect(x: centre.x - plateSize / 2, y: centre.y - plateSize / 2, width: plateSize, height: plateSize) }
   private var hood: CGRect { CGRect(x: cx - 170, y: 8, width: 340, height: 120) }
   /// The glareshield: one module across the top, its wings ending in rounded corners inside the screen.
@@ -148,7 +157,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     ballMask.path = CGPath(ellipseIn: CGRect(x: centre.x - ball, y: centre.y - ball, width: ball * 2, height: ball * 2), transform: &m)
     let cv = view(centre)
     ballPart.mapping = mapping
-    let span = (ball + 90 * 2.6 + 12) * 2
+    let span = (132 + 90 * 2.6 + 12) * 2 * plateScale
     let rect = CGRect(x: centre.x - span / 2, y: centre.y - span / 2, width: span, height: span)
     ballPart.setAffineTransform(.identity)
     ballPart.frame = rect.applying(mapping).integral
@@ -170,7 +179,8 @@ final class FlightView: DrawnSurface, ControlSurface {
 
   override var bodyPaths: [CGPath] { pods.enumerated().map { Kit.podPath($0.element, mirror: $0.offset == 1, canvasWidth: canvas.width, hood: hood) } + [deckPath] }
   /// The instrument plate stands on the black screen as a body of its own.
-  override var glowPaths: [CGPath] { bodyPaths + [CGPath(roundedRect: plate, cornerWidth: 34, cornerHeight: 34, transform: nil)] }
+  override var glowPaths: [CGPath] { bodyPaths + [platePath] }
+  private var platePath: CGPath { CGPath(roundedRect: plate, cornerWidth: 34 * plateScale, cornerHeight: 34 * plateScale, transform: nil) }
   override var glowBodies: [CGPath] { glowPaths }
   private var deckPath: CGPath { Kit.dashPath(hood: hood, wings: wings) }
   private func paintPods(_ ctx: CGContext) {
@@ -284,115 +294,123 @@ final class FlightView: DrawnSurface, ControlSurface {
   }
   /// The square instrument plate, its screws and the bezel ring.
   private func paintPlate(_ ctx: CGContext) {
-    let p = CGPath(roundedRect: plate, cornerWidth: 34, cornerHeight: 34, transform: nil)
     // The plate shades the pods under it, never the screen.
     let pods = bodyPaths.dropLast()
-    Paint.drop(ctx, p, offset: CGSize(width: 0, height: 10), blur: 16, color: UIColor.black.withAlphaComponent(0.7), on: pods.dropFirst().reduce(pods.first!) { $0.union($1) })
-    Paint.linear(ctx, p, [UIColor.hex("#2b2b31"), UIColor.hex("#161619")], from: CGPoint(x: 0, y: plate.minY), to: CGPoint(x: 0, y: plate.maxY))
-    Kit.grain(ctx, p, seed: 23, count: 1600, alpha: 0.05)
-    Paint.inner(ctx, p, offset: CGSize(width: 0, height: 3), blur: 3, color: UIColor.white.withAlphaComponent(0.18))
-    for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-      // On the plate's corners, whatever the plate's size.
-      let c = CGPoint(x: centre.x + CGFloat(dx) * (plateSize / 2 - 26), y: centre.y + CGFloat(dy) * (plateSize / 2 - 26))
-      let screw = CGPath(ellipseIn: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16), transform: nil)
-      Paint.radial(ctx, screw, [.hex("#d8d9de"), .hex("#6b6c74"), .hex("#2c2d33")], center: CGPoint(x: c.x - 2, y: c.y - 2), radius: 10)
-      ctx.setStrokeColor(UIColor.black.withAlphaComponent(0.6).cgColor)
-      ctx.setLineWidth(2)
-      ctx.move(to: CGPoint(x: c.x - 5, y: c.y - 5))
-      ctx.addLine(to: CGPoint(x: c.x + 5, y: c.y + 5))
-      ctx.strokePath()
+    Paint.drop(ctx, platePath, offset: CGSize(width: 0, height: 10), blur: 16, color: UIColor.black.withAlphaComponent(0.7), on: pods.dropFirst().reduce(pods.first!) { $0.union($1) })
+    onPlate(ctx) {
+      let ball: CGFloat = 132, plate = CGRect(x: centre.x - 150, y: centre.y - 150, width: 300, height: 300)
+      let p = CGPath(roundedRect: plate, cornerWidth: 34, cornerHeight: 34, transform: nil)
+      Paint.linear(ctx, p, [UIColor.hex("#2b2b31"), UIColor.hex("#161619")], from: CGPoint(x: 0, y: plate.minY), to: CGPoint(x: 0, y: plate.maxY))
+      Kit.grain(ctx, p, seed: 23, count: 1600, alpha: 0.05)
+      Paint.inner(ctx, p, offset: CGSize(width: 0, height: 3), blur: 3, color: UIColor.white.withAlphaComponent(0.18))
+      for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let c = CGPoint(x: centre.x + CGFloat(dx) * 124, y: centre.y + CGFloat(dy) * 124)
+        let screw = CGPath(ellipseIn: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16), transform: nil)
+        Paint.radial(ctx, screw, [.hex("#d8d9de"), .hex("#6b6c74"), .hex("#2c2d33")], center: CGPoint(x: c.x - 2, y: c.y - 2), radius: 10)
+        ctx.setStrokeColor(UIColor.black.withAlphaComponent(0.6).cgColor)
+        ctx.setLineWidth(2)
+        ctx.move(to: CGPoint(x: c.x - 5, y: c.y - 5))
+        ctx.addLine(to: CGPoint(x: c.x + 5, y: c.y + 5))
+        ctx.strokePath()
+      }
+      let ring = CGMutablePath()
+      ring.addEllipse(in: CGRect(x: centre.x - ball - 14, y: centre.y - ball - 14, width: (ball + 14) * 2, height: (ball + 14) * 2))
+      ring.addEllipse(in: CGRect(x: centre.x - ball, y: centre.y - ball, width: ball * 2, height: ball * 2))
+      ctx.saveGState()
+      ctx.addPath(ring)
+      ctx.clip(using: .evenOdd)
+      let box = CGRect(x: centre.x - ball - 14, y: centre.y - ball - 14, width: (ball + 14) * 2, height: (ball + 14) * 2)
+      ctx.drawLinearGradient(Paint.gradient([metalBase.shade(0.3), metalBase.shade(-0.35), metalBase.shade(0.1)], [0, 0.6, 1]), start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.maxX, y: box.maxY), options: [])
+      ctx.restoreGState()
     }
-    let ring = CGMutablePath()
-    ring.addEllipse(in: CGRect(x: centre.x - ball - 14, y: centre.y - ball - 14, width: (ball + 14) * 2, height: (ball + 14) * 2))
-    ring.addEllipse(in: CGRect(x: centre.x - ball, y: centre.y - ball, width: ball * 2, height: ball * 2))
-    ctx.saveGState()
-    ctx.addPath(ring)
-    ctx.clip(using: .evenOdd)
-    let box = CGRect(x: centre.x - ball - 14, y: centre.y - ball - 14, width: (ball + 14) * 2, height: (ball + 14) * 2)
-    ctx.drawLinearGradient(Paint.gradient([metalBase.shade(0.3), metalBase.shade(-0.35), metalBase.shade(0.1)], [0, 0.6, 1]), start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.maxX, y: box.maxY), options: [])
-    ctx.restoreGState()
   }
   /// The ball: sky, ground, horizon, pitch ladder and the roll pointer. It turns with roll and
   /// slides with pitch.
   private func paintBall(_ ctx: CGContext) {
-    let span = (ball + 90 * 2.6 + 12) * 2, box = CGRect(x: centre.x - span / 2, y: centre.y - span / 2, width: span, height: span)
-    let sky = CGRect(x: box.minX, y: box.minY, width: span, height: span / 2), ground = CGRect(x: box.minX, y: centre.y, width: span, height: span / 2)
-    Paint.linear(ctx, CGPath(rect: sky, transform: nil), [.hex("#0d3a7a"), .hex("#2f7fd6"), .hex("#7ab8f0")], from: CGPoint(x: 0, y: centre.y - ball * 1.6), to: CGPoint(x: 0, y: centre.y), locations: [0, 0.75, 1])
-    Paint.linear(ctx, CGPath(rect: ground, transform: nil), [.hex("#8a5a2e"), .hex("#5c391a"), .hex("#2e1c0c")], from: CGPoint(x: 0, y: centre.y), to: CGPoint(x: 0, y: centre.y + ball * 1.6), locations: [0, 0.3, 1])
-    ctx.setFillColor(UIColor.white.cgColor)
-    ctx.fill(CGRect(x: box.minX, y: centre.y - 1.5, width: span, height: 3))
-    // Pitch ladder every 10 degrees (one degree is 2.6 units).
-    ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.9).cgColor)
-    ctx.setLineWidth(2)
-    for step in [-30, -20, -10, 10, 20, 30] {
-      let y = centre.y - CGFloat(step) * 2.6, w: CGFloat = step % 20 == 0 ? 74 : 44
-      ctx.move(to: CGPoint(x: centre.x - w / 2, y: y))
-      ctx.addLine(to: CGPoint(x: centre.x + w / 2, y: y))
-      ctx.strokePath()
-      if step % 20 == 0 || abs(step) == 10 {
-        for side in [-1.0, 1.0] {
-          let n = Paint.glyphs("\(abs(step))", font: Paint.rounded(12, .heavy), center: CGPoint(x: centre.x + CGFloat(side) * (w / 2 + 14), y: y))
-          ctx.addPath(n)
-          ctx.setFillColor(UIColor.white.withAlphaComponent(0.85).cgColor)
-          ctx.fillPath()
+    onPlate(ctx) {
+      let ball: CGFloat = 132
+      let span = (ball + 90 * 2.6 + 12) * 2, box = CGRect(x: centre.x - span / 2, y: centre.y - span / 2, width: span, height: span)
+      let sky = CGRect(x: box.minX, y: box.minY, width: span, height: span / 2), ground = CGRect(x: box.minX, y: centre.y, width: span, height: span / 2)
+      Paint.linear(ctx, CGPath(rect: sky, transform: nil), [.hex("#0d3a7a"), .hex("#2f7fd6"), .hex("#7ab8f0")], from: CGPoint(x: 0, y: centre.y - ball * 1.6), to: CGPoint(x: 0, y: centre.y), locations: [0, 0.75, 1])
+      Paint.linear(ctx, CGPath(rect: ground, transform: nil), [.hex("#8a5a2e"), .hex("#5c391a"), .hex("#2e1c0c")], from: CGPoint(x: 0, y: centre.y), to: CGPoint(x: 0, y: centre.y + ball * 1.6), locations: [0, 0.3, 1])
+      ctx.setFillColor(UIColor.white.cgColor)
+      ctx.fill(CGRect(x: box.minX, y: centre.y - 1.5, width: span, height: 3))
+      // Pitch ladder every 10 degrees (one degree is 2.6 units).
+      ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.9).cgColor)
+      ctx.setLineWidth(2)
+      for step in [-30, -20, -10, 10, 20, 30] {
+        let y = centre.y - CGFloat(step) * 2.6, w: CGFloat = step % 20 == 0 ? 74 : 44
+        ctx.move(to: CGPoint(x: centre.x - w / 2, y: y))
+        ctx.addLine(to: CGPoint(x: centre.x + w / 2, y: y))
+        ctx.strokePath()
+        if step % 20 == 0 || abs(step) == 10 {
+          for side in [-1.0, 1.0] {
+            let n = Paint.glyphs("\(abs(step))", font: Paint.rounded(12, .heavy), center: CGPoint(x: centre.x + CGFloat(side) * (w / 2 + 14), y: y))
+            ctx.addPath(n)
+            ctx.setFillColor(UIColor.white.withAlphaComponent(0.85).cgColor)
+            ctx.fillPath()
+          }
         }
       }
+      // Roll pointer at the top.
+      let tip = CGPoint(x: centre.x, y: centre.y - ball + 18)
+      let tri = CGMutablePath()
+      tri.move(to: tip)
+      tri.addLine(to: CGPoint(x: tip.x - 9, y: tip.y + 15))
+      tri.addLine(to: CGPoint(x: tip.x + 9, y: tip.y + 15))
+      tri.closeSubpath()
+      ctx.addPath(tri)
+      ctx.setFillColor(UIColor.white.cgColor)
+      ctx.fillPath()
     }
-    // Roll pointer at the top.
-    let tip = CGPoint(x: centre.x, y: centre.y - ball + 18)
-    let tri = CGMutablePath()
-    tri.move(to: tip)
-    tri.addLine(to: CGPoint(x: tip.x - 9, y: tip.y + 15))
-    tri.addLine(to: CGPoint(x: tip.x + 9, y: tip.y + 15))
-    tri.closeSubpath()
-    ctx.addPath(tri)
-    ctx.setFillColor(UIColor.white.cgColor)
-    ctx.fillPath()
   }
   /// Fixed marks over the ball: the roll scale, the aircraft symbol, and glass.
   private func paintGlass(_ ctx: CGContext) {
-    let c = centre
-    ctx.saveGState()
-    ctx.setStrokeColor(UIColor.white.cgColor)
-    ctx.setLineWidth(2.5)
-    for deg in [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60] {
-      let a = CGFloat(deg - 90) * .pi / 180, r1 = ball - 2, r2 = r1 - (deg % 30 == 0 ? 16 : 9)
-      ctx.move(to: CGPoint(x: c.x + cos(a) * r1, y: c.y + sin(a) * r1))
-      ctx.addLine(to: CGPoint(x: c.x + cos(a) * r2, y: c.y + sin(a) * r2))
-    }
-    ctx.strokePath()
-    // The aircraft: wings and a centre dot, in the accent colour.
-    let wing = CGMutablePath()
-    wing.addPath(CGPath(roundedRect: CGRect(x: c.x - 86, y: c.y - 4, width: 52, height: 8), cornerWidth: 4, cornerHeight: 4, transform: nil))
-    wing.addPath(CGPath(roundedRect: CGRect(x: c.x + 34, y: c.y - 4, width: 52, height: 8), cornerWidth: 4, cornerHeight: 4, transform: nil))
-    wing.move(to: CGPoint(x: c.x - 34, y: c.y))
-    wing.addLine(to: CGPoint(x: c.x - 16, y: c.y + 16))
-    wing.addLine(to: CGPoint(x: c.x, y: c.y))
-    wing.addLine(to: CGPoint(x: c.x + 16, y: c.y + 16))
-    wing.addLine(to: CGPoint(x: c.x + 34, y: c.y))
-    ctx.addPath(wing)
-    ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.7).cgColor)
-    ctx.setStrokeColor(accent.cgColor)
-    ctx.setLineWidth(5)
-    ctx.setLineJoin(.round)
-    ctx.setLineCap(.round)
-    ctx.strokePath()
-    ctx.addPath(wing)
-    ctx.setFillColor(accent.cgColor)
-    ctx.fillPath()
-    ctx.fillEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
-    ctx.restoreGState()
-    // Glass: inner shadow at the rim and a soft reflection.
-    let window = CGPath(ellipseIn: CGRect(x: c.x - ball, y: c.y - ball, width: ball * 2, height: ball * 2), transform: nil)
-    Paint.inner(ctx, window, offset: CGSize(width: 0, height: 6), blur: 14, color: UIColor.black.withAlphaComponent(0.75))
-    let shine = CGPath(ellipseIn: CGRect(x: c.x - ball * 0.75, y: c.y - ball * 0.92, width: ball * 1.5, height: ball * 0.8), transform: nil)
-    Paint.linear(ctx, shine, [UIColor.white.withAlphaComponent(0.2), UIColor.white.withAlphaComponent(0)], from: CGPoint(x: c.x, y: c.y - ball * 0.92), to: CGPoint(x: c.x, y: c.y - ball * 0.15))
-    if effectsOn {
-      ctx.addPath(CGPath(ellipseIn: CGRect(x: c.x - ball - 7, y: c.y - ball - 7, width: (ball + 7) * 2, height: (ball + 7) * 2), transform: nil))
-      ctx.setStrokeColor(accent.withAlphaComponent(0.8).cgColor)
+    onPlate(ctx) {
+      let ball: CGFloat = 132
+      let c = centre
+      ctx.saveGState()
+      ctx.setStrokeColor(UIColor.white.cgColor)
       ctx.setLineWidth(2.5)
-      ctx.setShadow(offset: .zero, blur: 10, color: accent.cgColor)
+      for deg in [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60] {
+        let a = CGFloat(deg - 90) * .pi / 180, r1 = ball - 2, r2 = r1 - (deg % 30 == 0 ? 16 : 9)
+        ctx.move(to: CGPoint(x: c.x + cos(a) * r1, y: c.y + sin(a) * r1))
+        ctx.addLine(to: CGPoint(x: c.x + cos(a) * r2, y: c.y + sin(a) * r2))
+      }
       ctx.strokePath()
+      // The aircraft: wings and a centre dot, in the accent colour.
+      let wing = CGMutablePath()
+      wing.addPath(CGPath(roundedRect: CGRect(x: c.x - 86, y: c.y - 4, width: 52, height: 8), cornerWidth: 4, cornerHeight: 4, transform: nil))
+      wing.addPath(CGPath(roundedRect: CGRect(x: c.x + 34, y: c.y - 4, width: 52, height: 8), cornerWidth: 4, cornerHeight: 4, transform: nil))
+      wing.move(to: CGPoint(x: c.x - 34, y: c.y))
+      wing.addLine(to: CGPoint(x: c.x - 16, y: c.y + 16))
+      wing.addLine(to: CGPoint(x: c.x, y: c.y))
+      wing.addLine(to: CGPoint(x: c.x + 16, y: c.y + 16))
+      wing.addLine(to: CGPoint(x: c.x + 34, y: c.y))
+      ctx.addPath(wing)
+      ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.7).cgColor)
+      ctx.setStrokeColor(accent.cgColor)
+      ctx.setLineWidth(5)
+      ctx.setLineJoin(.round)
+      ctx.setLineCap(.round)
+      ctx.strokePath()
+      ctx.addPath(wing)
+      ctx.setFillColor(accent.cgColor)
+      ctx.fillPath()
+      ctx.fillEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+      ctx.restoreGState()
+      // Glass: inner shadow at the rim and a soft reflection.
+      let window = CGPath(ellipseIn: CGRect(x: c.x - ball, y: c.y - ball, width: ball * 2, height: ball * 2), transform: nil)
+      Paint.inner(ctx, window, offset: CGSize(width: 0, height: 6), blur: 14, color: UIColor.black.withAlphaComponent(0.75))
+      let shine = CGPath(ellipseIn: CGRect(x: c.x - ball * 0.75, y: c.y - ball * 0.92, width: ball * 1.5, height: ball * 0.8), transform: nil)
+      Paint.linear(ctx, shine, [UIColor.white.withAlphaComponent(0.2), UIColor.white.withAlphaComponent(0)], from: CGPoint(x: c.x, y: c.y - ball * 0.92), to: CGPoint(x: c.x, y: c.y - ball * 0.15))
+      if effectsOn {
+        ctx.addPath(CGPath(ellipseIn: CGRect(x: c.x - ball - 7, y: c.y - ball - 7, width: (ball + 7) * 2, height: (ball + 7) * 2), transform: nil))
+        ctx.setStrokeColor(accent.withAlphaComponent(0.8).cgColor)
+        ctx.setLineWidth(2.5)
+        ctx.setShadow(offset: .zero, blur: 10, color: accent.cgColor)
+        ctx.strokePath()
+      }
     }
   }
   private var leverY: CGFloat { track.maxY - CGFloat(throttle) * track.height + CGFloat(airBrake) * brakeRoom }
@@ -559,7 +577,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let attitude = instruments.displayAttitude(roll: roll, pitch: pitch)
-    let lift = CGFloat(attitude.pitch) * 2.6 * scale
+    let lift = CGFloat(attitude.pitch) * 2.6 * plateScale * scale
     ballPart.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(-attitude.roll * .pi / 180)).translatedBy(x: 0, y: lift))
     CATransaction.commit()
   }

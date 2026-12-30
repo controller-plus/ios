@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.32.1 (2026-12-30)
+
+- A key's name stays in one piece. It gets a little smaller before it would break into two lines.
+- The flight instrument fits its frame on short screens and on a closed iPhone Duo.
+
 ## 1.32.0 (2026-12-30)
 
 - **Racing wheel.** The gas stays where you leave it, so your right thumb is free for the four buttons. Slide it down to slow, or hold the brake. Your left thumb has a D-pad, and L and R are in the corners. Prefer a pedal that comes back up? Open **Menu**, then **Controls**, and set **Gas pedal** to Returns.

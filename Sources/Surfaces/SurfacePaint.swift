@@ -278,10 +278,10 @@ enum SurfacePaint {
       else {
         let box = CGRect(x:r.minX+r.width*0.09,y:r.minY+r.height*0.12,width:r.width*0.82,height:r.height*0.76)
         let size = min(r.height*0.46,shape == "tile" ? 36 : 32)
-        // Keep short labels whole at a smaller proportional size. Split a name
-        // only when it would still be too wide at the fitter's minimum size.
-        let breakName = textWidth(k.label,size*0.6,false) > box.width
-        wrapped(ctx,k.label,box,size,ink,maxLines:2,deboss:k.color == nil,breakLongWords:breakName)
+        // A name stays whole, smaller if need be. Only a word still too wide at 12 is split.
+        let least = min(size*0.6,12)
+        let breakName = k.label.split(whereSeparator:\.isWhitespace).contains { textWidth(String($0),least,false) > box.width }
+        wrapped(ctx,k.label,box,size,ink,maxLines:2,deboss:k.color == nil,breakLongWords:breakName,least:least)
       }
     }
     ctx.restoreGState()

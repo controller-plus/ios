@@ -120,7 +120,9 @@ final class InputStreamTests: XCTestCase {
   /// L and R get the room the dash has before MENU and CENTER, and never touch their wells: phones,
   /// the closed Duo with its camera on either side, the opened one and an iPad.
   @MainActor func testLAndRStayClearOfTheKeysBesideThem() throws {
-    for (size, side) in [(CGSize(width: 874, height: 402), 62.0), (CGSize(width: 667, height: 375), 0), (CGSize(width: 678, height: 466), 47), (CGSize(width: 678, height: 466), 84),
+    // The first is an iPhone 17 Pro and one point more: a window of exactly the simulator's own size
+    // takes the way that simulator is held, upright too.
+    for (size, side) in [(CGSize(width: 875, height: 402), 62.0), (CGSize(width: 667, height: 375), 0), (CGSize(width: 678, height: 466), 47), (CGSize(width: 678, height: 466), 84),
                          (CGSize(width: 951, height: 669), 0), (CGSize(width: 1133, height: 744), 0)] {
       for (view, id, last) in [(WheelView(frame: .zero) as DrawnSurface, "wheel", "wheel.centre"), (FlightView(frame: .zero), "flight", "flight.level")] {
         let window = UIWindow(frame: CGRect(origin: .zero, size: size)), holder = UIViewController(), name = "\(id) \(size) \(side)"
