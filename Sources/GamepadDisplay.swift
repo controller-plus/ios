@@ -137,6 +137,8 @@ struct GamepadInstruments: Equatable {
   var rpm: Double?, shift = false, stall = false
   struct Attitude: Equatable { var roll: Double, pitch: Double }
   var lcd: [String]?, attitude: Attitude?
+  /// How full the ring round each of a game's big buttons is (0 to 1), by the standard button's number.
+  var charge: [Int: Double]?
   init(_ view: [String: Any] = [:]) {
     guard ["gamepad", "remote"].contains(view["kind"] as? String ?? ""), let raw = view["instruments"] as? [String: Any] else { return }
     if let n = raw["rpm"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
@@ -157,6 +159,10 @@ struct GamepadInstruments: Equatable {
     if let a = raw["attitude"] as? [String: Any], a.keys.allSatisfy({ ["roll", "pitch"].contains($0) }),
       let roll = number(a["roll"], -180...180), let pitch = number(a["pitch"], -90...90) {
       attitude = Attitude(roll: roll, pitch: pitch)
+    }
+    if let all = raw["charge"] as? [String: Any], all.count <= 4 {
+      let levels = all.compactMap { id, value in CockpitButton.index(id).flatMap { button in ViewValue.level(value).map { (button, $0) } } }
+      if levels.count == all.count { charge = Dictionary(uniqueKeysWithValues: levels) }
     }
   }
   func displayAttitude(roll: Double, pitch: Double) -> Attitude {

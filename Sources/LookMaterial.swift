@@ -2,12 +2,14 @@ import UIKit
 
 /// Static material follows Body, independently of the moving Effect pass.
 enum LookMaterial {
-  static func paint(_ ctx:CGContext,_ path:CGPath,_ theme:PadTheme) {
+  /// `plain` are places the pattern leaves out: the shell's own colour shows there.
+  static func paint(_ ctx:CGContext,_ path:CGPath,_ theme:PadTheme,plain:[CGPath]=[]) {
     // A matte shell's fine grain lies over its pattern (LookColour).
     defer { if theme.matte { LookColour.paintGrain(ctx,path) } }
     guard theme.texture != .none || theme.split != nil || theme.bodyTop.cgColor.alpha<1 else{return}
     let box=path.boundingBoxOfPath
     ctx.saveGState();ctx.addPath(path);ctx.clip()
+    for place in plain { ctx.addRect(box.insetBy(dx:-10,dy:-10));ctx.addPath(place);ctx.clip(using:.evenOdd) }
     if let split=theme.split,split.count==2 {
       for (i,c) in split.enumerated() {let r=CGRect(x:box.minX+CGFloat(i)*box.width/2,y:box.minY,width:box.width/2,height:box.height)
         Paint.linear(ctx,CGPath(rect:r,transform:nil),[c.shade(0.12),c,c.shade(-0.22)],from:CGPoint(x:0,y:box.minY),to:CGPoint(x:0,y:box.maxY),locations:[0,0.55,1])}

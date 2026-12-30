@@ -148,6 +148,11 @@ struct PadLayout: Equatable {
   /// The menu console's corner radius.
   var bodyRadius: CGFloat = 84
   var portraitConsole = false
+  /// The menu console while a game's own list is on it: no SELECT, no keys of the app's own menu, and
+  /// the small round key is the phone's MENU.
+  var gameConsole = false
+  /// The menu console has no MENU key of its own (B is its way back), except under a game's list.
+  var hasMenuKey: Bool { kind != .console || gameConsole }
   /// The menu console's dedicated Get Pro key (nil on the playing pads).
   var proKey: CGPoint?
   var languageKey: CGPoint?
@@ -207,7 +212,7 @@ struct PadLayout: Equatable {
       select: .zero, start: CGPoint(x: s.size.width / 2 + 55, y: g.move.y + 114),
       menu: CGPoint(x: s.size.width / 2 - (config.start ? 44 : 0), y: g.move.y + 110), triggers: false, compact: config)
   }
-  var hasSelect: Bool { parts.map { $0.select != nil } ?? (kind != .compact) }
+  var hasSelect: Bool { parts.map { $0.select != nil } ?? (kind != .compact && !gameConsole) }
   var hasStart: Bool { parts.map { $0.start != nil } ?? (kind != .compact || compact?.start == true) }
 
   /// The screen and the hardware's room, as the parts layout takes them.
@@ -306,7 +311,8 @@ struct PadLayout: Equatable {
 
   /// The menu shape: a big screen in the middle, the D-pad on the left and A / B on the right,
   /// so settings are large and still driven by the controller's own buttons.
-  static func console(screen s: ScreenFit = ScreenFit(), portrait: Bool = false) -> PadLayout {
+  /// `game`: a game's own list is on it. It has only the keys that list uses, and more glass.
+  static func console(screen s: ScreenFit = ScreenFit(), portrait: Bool = false, game: Bool = false) -> PadLayout {
     let w = s.size.width, h = s.size.height, edge = s.side + 10, floor = h - s.bottom
     if portrait {
       let top = max(12,s.top+12)
@@ -359,6 +365,11 @@ struct PadLayout: Equatable {
     l.lcd.origin.x -= 6
     l.menu.x -= 6
     l.start.x -= 6
+    if game {
+      l.gameConsole = true
+      l.lcd.size.height += contactRoom
+      return l
+    }
     // The contact address is printed on the plastic between the screen and the console's edge.
     l.contact = CGPoint(x: l.lcd.midX, y: (l.lcd.maxY + floor) / 2); l.contactHeight = floor - l.lcd.maxY - 4
     // Language is always in the left column. Pro takes the duplicate Back position.

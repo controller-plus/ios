@@ -191,6 +191,8 @@ protocol ControlSurface: UIView {
   var labelSet: FaceLabelSet { get set }
   var faceLabels: [String]? { get set }
   var instruments: GamepadInstruments { get set }
+  /// A game's own big buttons. Nil for the regular controls.
+  var cockpit: Cockpit? { get set }
   /// While practising SELECT reads CLOSE and is red: the way out.
   var selectCloses: Bool { get set }
   var disconnects: Bool { get set }

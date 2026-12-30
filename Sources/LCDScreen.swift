@@ -28,6 +28,10 @@ enum MenuBar {
   var asks = false
   /// The main menu's first page: its bar also shows the version.
   var isMain = false
+  /// Set on a game's own list (its view's `menu`): told the row a finger or VoiceOver picks. The game
+  /// owns the list and the chosen row, so nothing else on the phone moves the highlight.
+  var onChoose: ((Int) -> Void)?
+  var isGames: Bool { onChoose != nil }
   enum Tone { case normal, primary, danger, pro }
   struct Row {
     var title: String
@@ -76,6 +80,7 @@ enum MenuBar {
   /// list on shelves (the finishes) says that left and right jump a shelf.
   var navigationPieces: [LCDPiece] {
     let move = "▲︎▼︎ " + tr("MOVE") + "   "
+    if isGames { return [.words(move), .key(.menu(.confirm)), .words(tr("OK") + "   "), .key(.menu(.back)), .words(tr("BACK"))] }
     let lead = shelfNavigation ? move + "◀︎▶︎ " + tr("SHELF") + "   " : rows.contains { $0.adjustable } ? move + "◀︎▶︎ " + tr("CHANGE") + "   " : move
     let accept = (shelfNavigation || !rows.contains { $0.adjustable } ? tr("CHOOSE") : tr("OK")) + "   "
     return [.words(lead), .key(.menu(.confirm)), .words(accept), .key(.menu(.back)), .words(tr("BACK"))]
@@ -109,6 +114,18 @@ enum MenuBar {
     self.rows = rows
     self.footer = footer
     self.back = back
+  }
+  /// A game's own list as its view gave it, in the game's words.
+  convenience init(_ list: GameMenu, choose: @escaping (Int) -> Void) {
+    self.init(title: "Menu", rows: list.rows.map { given in
+      var row = Row(title: given.label, value: given.value.map { value in { value } }, adjustable: false) { _ in }
+      row.label = given.label
+      row.helpLabel = given.help
+      return row
+    })
+    label = list.title
+    cursor = list.at
+    onChoose = choose
   }
 }
 
@@ -214,7 +231,13 @@ final class LCDScreen: UIView {
   var hint = "" { didSet { if oldValue != hint { setNeedsDisplay() } } }
   /// The hint is the computer's or game's own words: English capitals, as sent.
   var hintFromGame = false { didSet { if oldValue != hintFromGame { setNeedsDisplay() } } }
-  var menu: LCDMenu? { didSet { scroll = 0; hold(0); setNeedsDisplay() } }
+  var menu: LCDMenu? {
+    didSet {
+      scroll = 0; hold(0); setNeedsDisplay()
+      // A finger never drags the highlight of a game's own list.
+      gestureRecognizers?.forEach { $0.isEnabled = menu?.isGames != true }
+    }
+  }
   /// The home's big words (no menu, message or practice game is on the glass then).
   var prompt: LCDPrompt? { didSet { if oldValue != prompt { setNeedsDisplay() } } }
   /// Where SCAN QR sits on the controller this glass is set in, asked when the words are drawn
@@ -234,6 +257,8 @@ final class LCDScreen: UIView {
   var gauges: [Gauge]? { didSet { if oldValue != gauges { setNeedsDisplay() } } }
   /// Game text replaces gauges/status. Menus and local messages still take priority.
   var gameLines: [String]? { didSet { if oldValue != gameLines { setNeedsDisplay() } } }
+  /// The wide display of a game's own dash shows the game's lines centred, the first the largest.
+  var dashReadout = false { didSet { if oldValue != dashReadout { setNeedsDisplay() } } }
   var keepsConnectionHeader = false { didSet { if oldValue != keepsConnectionHeader { setNeedsDisplay() } } }
   /// Remote keeps connection summaries compact; game feedback warnings appear at game start.
   private var centreArrow = false
@@ -404,6 +429,14 @@ final class LCDScreen: UIView {
     setNeedsDisplay()
     scheduleRepeat(after: LookColour.repeatEvery)
   }
+  /// A row of a game's own list was picked: it shows as chosen at once, and the game hears which.
+  private func choose(_ row: Int) {
+    guard let menu, let onChoose = menu.onChoose, menu.rows.indices.contains(row) else { return }
+    menu.cursor = row
+    PressFeedback.press(.small)
+    setNeedsDisplay()
+    onChoose(row)
+  }
   func goBack() {
     guard let back = menu?.back else { return }
     Haptics.shared.play(.small)
@@ -435,14 +468,17 @@ final class LCDScreen: UIView {
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { touchStart = touches.first?.location(in: self) }
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touchStart = nil }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-    // Only a tap picks a row; a drag scrolls.
-    guard let p = touches.first?.location(in: self), let start = touchStart, hypot(p.x - start.x, p.y - start.y) < 10 else { return }
+    guard let p = touches.first?.location(in: self), let start = touchStart else { return }
     touchStart = nil
+    // A row of a game's own list is chosen where the finger went down and came up.
+    if menu?.isGames == true, message == nil, let row = rowRects.first(where: { $0.value.contains(p) && $0.value.contains(start) })?.key { return choose(row) }
+    // Only a tap picks a row; a drag scrolls.
+    guard hypot(p.x - start.x, p.y - start.y) < 10 else { return }
     if diagnosticCode != nil, menu == nil || p.y < line { onStatus?(); return }
     if menu == nil, message == nil, practice == nil, let action = prompt?.action { Haptics.shared.play(.small); action(); return }
     guard let menu else { onStatus?(); return }
     if message != nil { clearMessage(); return }
-    guard let row = rowRects.first(where: { $0.value.contains(p) })?.key else { return }
+    guard !menu.isGames, let row = rowRects.first(where: { $0.value.contains(p) })?.key else { return }
     let selected = menu.cursor == row
     if !selected {
       menu.cursor = row
@@ -473,7 +509,7 @@ final class LCDScreen: UIView {
       // list (a computer's studio while it waits for LET IN), as the other controllers' notices
       // cover theirs with their own backlight.
     } else if let menu {
-      drawMenu(ctx, menu)
+      if menu.isGames { drawGameMenu(ctx, menu) } else { drawMenu(ctx, menu) }
     } else if let prompt, practice == nil {
       drawPrompt(ctx, prompt)
     } else if let practice {
@@ -521,6 +557,7 @@ final class LCDScreen: UIView {
         e.accessibilityTraits = traits
         e.accessibilityFrameInContainerSpace = rect
         e.activate = { [weak self] in
+          if menu.isGames { self?.choose(index); return }
           let selected = menu.cursor == index
           menu.cursor = index
           if selected && !row.adjustable { self?.perform(1) } else { self?.setNeedsDisplay() }
@@ -533,6 +570,14 @@ final class LCDScreen: UIView {
         }
         return e
       }
+      if menu.isGames {
+        let title = UIAccessibilityElement(accessibilityContainer: self)
+        title.accessibilityLabel = menu.shownTitle
+        title.accessibilityIdentifier = "lcd-title"
+        title.accessibilityTraits = .header
+        title.accessibilityFrameInContainerSpace = CGRect(x: 0, y: 0, width: bounds.width, height: line)
+        accessibilityElements?.insert(title, at: 0)
+      }
     } else {
       accessibilityElements = nil
     }
@@ -541,7 +586,9 @@ final class LCDScreen: UIView {
   /// Menu rows: big enough to read at arm's length (Kaan, 18 Dec 2026: "the LCD font being too
   /// small"), and still four to a glass; the list scrolls for the rest.
   private var line: CGFloat {
-    guard menu != nil else { return max(13, bounds.height / 4.2) }
+    guard let menu else { return max(13, bounds.height / 4.2) }
+    // A game's list is short: its rows are as tall as the glass allows, as in the browser controller.
+    if menu.isGames { return min(max(62, bounds.height / 9), bounds.height / max(5.4, min(8.2, CGFloat(menu.rows.count) + 3.15))) }
     // A finger's 44 points or more where the screen has room; a small screen still fits the title
     // bar and the selected row.
     return min(50, bounds.height / 7.6)
@@ -716,8 +763,30 @@ final class LCDScreen: UIView {
       for (i, g) in plain.enumerated() { bar(g, CGRect(x: pad + CGFloat(i) * (each + pad), y: y, width: each, height: rowH)) }
     }
   }
+  /// One, two or three lines, as large as they fit the glass.
+  private func drawDashReadout(_ ctx: CGContext, _ lines: [String]) {
+    var rows = lines.prefix(3).map { $0.trimmingCharacters(in: .whitespaces) }
+    while rows.last?.isEmpty == true { rows.removeLast() }
+    guard !rows.isEmpty else { return }
+    // Each line's part of the height, and how much of that part its letters may fill.
+    let parts: [[CGFloat]] = [[1], [0.6, 0.4], [0.4, 0.3, 0.3]], fills: [[CGFloat]] = [[0.62], [0.74, 0.66], [0.72, 0.7, 0.7]]
+    let shares = parts[rows.count - 1], most = fills[rows.count - 1]
+    let room = bounds.width * 0.93
+    var top: CGFloat = 0
+    for (i, line) in rows.enumerated() {
+      let row = bounds.height * shares[i], full = row * most[i], wide = (line as NSString).size(withAttributes: [.font: font(full)]).width
+      let size = wide > room ? full * room / wide * 0.99 : full
+      text(ctx, line, CGRect(x: bounds.width * 0.035, y: top + size * 0.04, width: room, height: row), size: size, align: .center, game: true)
+      top += row
+    }
+  }
   private func drawStatus(_ ctx: CGContext) {
     if remoteStatus { drawRemoteStatus(ctx); return }
+    if let lines = gameLines, dashReadout {
+      drawDashReadout(ctx, lines)
+      accessibilityLabel = lines.joined(separator: ", ")
+      return
+    }
     if let lines = gameLines {
       let w = bounds.width, inset: CGFloat = keepsConnectionHeader ? 7 : 0
       let height = max(1,bounds.height-2*inset), header = keepsConnectionHeader ? height*0.5 : 0
@@ -895,6 +964,40 @@ final class LCDScreen: UIView {
       ctx.move(to: CGPoint(x: x, y: r.minY - r.height * 0.3)); ctx.addLine(to: CGPoint(x: x, y: r.maxY + r.height * 0.3))
       ctx.setStrokeColor(colour.cgColor); ctx.setLineWidth(width); ctx.strokePath()
     }
+  }
+  /// A game's own list, as the browser controller draws it: the bar counts only when rows are out of
+  /// sight, and a row shows what the game gave it and nothing more. The words are the game's: they keep
+  /// English capitals and their own direction, on every phone.
+  private func drawGameMenu(_ ctx: CGContext, _ menu: LCDMenu) {
+    let w = bounds.width, h = bounds.height, l = line, pad = max(6, w * 0.025), size = min(l * 0.52, (w - pad * 2) / 17)
+    let foot = h - l * 2.1, count = menu.rows.count, room = max(1, Int((foot + 0.1 - l) / l))
+    scroll = max(0, menu.cursor - 3)
+    if menu.cursor >= scroll + room { scroll = menu.cursor - room + 1 }
+    let shown = scroll..<min(count, scroll + room)
+    ctx.setFillColor(style.ink.cgColor)
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: l))
+    let title = menu.label?.uppercased() ?? menu.shownTitle.shownUppercased
+    text(ctx, title + (shown.count < count ? " \(menu.cursor + 1)/\(count)" : ""), CGRect(x: pad, y: 0, width: w - pad * 2, height: l), size: size, align: .center, color: style.back, game: menu.label != nil)
+    let right = w - pad - 10, gap: CGFloat = 8
+    for index in shown {
+      let row = menu.rows[index], chosen = index == menu.cursor, ink = chosen ? style.back : style.ink
+      let y = l * CGFloat(index - scroll + 1), value = row.value?().uppercased() ?? ""
+      rowRects[index] = CGRect(x: 0, y: y, width: w, height: l)
+      if chosen { ctx.setFillColor(style.ink.cgColor); ctx.fill(CGRect(x: 2, y: y + 1, width: w - 12, height: l - 2)) }
+      let valueWidth = value.isEmpty ? 0 : min(ceil((value as NSString).size(withAttributes: [.font: font(size * 0.92, bold: false)]).width) + 2, (right - pad - gap) * 0.44)
+      text(ctx, "\(index + 1) " + row.shownTitle.uppercased(), CGRect(x: pad, y: y, width: right - pad - valueWidth - gap, height: l), size: size, color: ink, game: true)
+      if !value.isEmpty { text(ctx, value, CGRect(x: right - valueWidth, y: y, width: valueWidth, height: l), size: size * 0.92, align: .right, color: ink, bold: false, game: true) }
+    }
+    if shown.count < count {
+      let track = h - l * 3.1
+      ctx.setFillColor(style.ink.withAlphaComponent(0.2).cgColor); ctx.fill(CGRect(x: w - 5, y: l, width: 3, height: track))
+      ctx.setFillColor(style.ink.cgColor); ctx.fill(CGRect(x: w - 5, y: l + track * CGFloat(scroll) / CGFloat(count), width: 3, height: max(4, track * CGFloat(shown.count) / CGFloat(count))))
+    }
+    ctx.setFillColor(style.ink.withAlphaComponent(1.0 / 3).cgColor); ctx.fill(CGRect(x: pad, y: foot, width: w - pad * 2, height: 1))
+    if let help = menu.rows[safe: menu.cursor]?.shownHelp {
+      text(ctx, help.uppercased(), CGRect(x: pad, y: foot + l * 0.15, width: w - pad * 2, height: l * 1.12), size: size * 0.85, align: .center, bold: false, maxLines: 3, game: true)
+    }
+    line(ctx, menu.navigationPieces, CGRect(x: pad, y: h - l * 0.8, width: w - pad * 2, height: l * 0.76), size: size * 0.82, bold: false)
   }
   private func drawMenu(_ ctx: CGContext, _ menu: LCDMenu) {
     let w = bounds.width, h = bounds.height, l = line, pad = max(6,w*0.025)

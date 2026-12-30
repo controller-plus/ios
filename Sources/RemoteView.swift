@@ -545,6 +545,8 @@ final class RemoteView: UIView, ControlSurface {
   private let pressLight = CALayer()
   private var effectLayoutKey = ""
   var instruments = GamepadInstruments() { didSet { screen.gameLines = instruments.lcd } }
+  /// The Remote keeps its own two buttons.
+  var cockpit: Cockpit?
   var linkStatus = ControllerLinkStatus() {
     didSet {
       screen.linkStatus = linkStatus

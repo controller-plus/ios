@@ -119,8 +119,8 @@ enum Kit {
   /// The moulded body material of a theme on any outline. Its rim light and drop shadow fall
   /// everywhere around it, or with `under` only on those parts (none for an empty list): hardware
   /// standing on the black screen shades only its own modules, never the screen, which is where
-  /// its glow is.
-  static func body(_ ctx: CGContext, _ path: CGPath, _ t: PadTheme, under: [CGPath]? = nil) {
+  /// its glow is. A pattern leaves out the places in `plain`.
+  static func body(_ ctx: CGContext, _ path: CGPath, _ t: PadTheme, under: [CGPath]? = nil, plain: [CGPath] = []) {
     let b = path.boundingBoxOfPath
     let on = under.flatMap { parts in parts.first.map { first in parts.dropFirst().reduce(first) { $0.union($1) } } }
     if under == nil || on != nil {
@@ -129,7 +129,7 @@ enum Kit {
     }
     Paint.linear(ctx, path, [t.bodyTop, t.bodyTop.mix(t.bodyBottom, 0.55), t.bodyBottom], from: CGPoint(x: 0, y: b.minY), to: CGPoint(x: 0, y: b.maxY), locations: [0, 0.55, 1])
     Paint.radial(ctx, path, [UIColor.white.withAlphaComponent((t.materialFX == .none ? 0.2 : 0.09) * (t.matte ? LookColour.matteHighlight : 1)), .clear], center: CGPoint(x: b.midX, y: b.minY + b.height * 0.15), radius: max(b.width, b.height) * 0.6)
-    LookMaterial.paint(ctx,path,t)
+    LookMaterial.paint(ctx,path,t,plain:plain)
     grain(ctx, path)
     Paint.inner(ctx, path, offset: CGSize(width: 0, height: 4), blur: 5, color: t.matte ? t.rimLight.withAlphaComponent(t.rimLight.cgColor.alpha * LookColour.matteEdge) : t.rimLight, keep: true)
     Paint.inner(ctx, path, offset: CGSize(width: 0, height: -5), blur: 9, color: UIColor.black.withAlphaComponent(0.32), keep: true)
@@ -438,8 +438,9 @@ enum Kit {
     ctx.fillPath(using: .evenOdd)
   }
   /// A glossy face key with its letter, word or shape optically centred (the pad's buttons, anywhere).
-  /// `ownWord` is FIRE, the app's own word, which keeps its size in every language.
-  static func faceKey(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, color: UIColor, legend: FaceLegend, labelColor: UIColor, down: Bool, neon: Bool, mixed: Bool = false, rim: UIColor? = nil, legendHidden: Bool = false, ownWord: Bool = false) {
+  /// `ownWord` is FIRE, the app's own word, which keeps its size in every language; `wordSize` sets the
+  /// size of a word outright (a game's own big keys).
+  static func faceKey(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, color: UIColor, legend: FaceLegend, labelColor: UIColor, down: Bool, neon: Bool, mixed: Bool = false, rim: UIColor? = nil, legendHidden: Bool = false, ownWord: Bool = false, wordSize: CGFloat? = nil) {
     let circle = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil)
     Paint.drop(ctx, circle, offset: CGSize(width: 0, height: down ? 1 : 6), blur: down ? 2 : 8, color: UIColor.black.withAlphaComponent(0.55))
     ctx.saveGState()
@@ -470,6 +471,7 @@ enum Kit {
     if legendHidden { ctx.restoreGState(); return }
     let letter: CGPath
     switch legend {
+    case .text(let word) where wordSize != nil: letter = Paint.glyphs(word, font: Paint.rounded(wordSize!, .heavy), center: c)
     case .text(let word) where legend.isWord && !ownWord: letter = Paint.keyName(word, font: Paint.rounded(r * (word.count > 4 ? 0.5 : 0.62), .heavy), center: c, radius: r)
     case .text(let label): letter = Paint.glyphs(label, font: Paint.rounded(r * (label.count > 1 ? 0.62 : 1.02), .heavy), center: c, fit: r * 1.7)
     // A shape takes a single letter's place, at that letter's size and stem weight.
@@ -636,13 +638,27 @@ class DrawnSurface: UIView {
   var faceLabels: [String]? { didSet { if oldValue != faceLabels { parts.forEach { $0.setNeedsDisplay() } } } }
   #if DEBUG
   /// Pixel tests compare a face key with and without its letter or shape.
-  var legendsHidden = false { didSet { if oldValue != legendsHidden { parts.forEach { $0.setNeedsDisplay() } } } }
+  var legendsHidden = false { didSet { if oldValue != legendsHidden { parts.forEach { $0.setNeedsDisplay() }; big.restyle() } } }
   var hidesLegends: Bool { legendsHidden }
   #else
   var hidesLegends: Bool { false }
   #endif
   var instruments = GamepadInstruments() { didSet { if oldValue != instruments { instrumentsChanged() } } }
-  func instrumentsChanged() { screen.gameLines = instruments.lcd }
+  func instrumentsChanged() { screen.gameLines = instruments.lcd; big.charge = instruments.charge }
+  /// A game's own big buttons (its view's `cockpit`). They take the places of the arrows, the four
+  /// buttons, L, R and SELECT, and the display gets wider. Other buttons under the thumbs: every touch
+  /// is let go.
+  var cockpit: Cockpit? {
+    didSet {
+      guard oldValue != cockpit else { return }
+      screen.dashReadout = cockpit != nil
+      letGo()
+      refreshGeometry()
+    }
+  }
+  private(set) lazy var big = BigKeys(self)
+  /// Nothing stays pressed. What stays by itself (a gas that is left on, the throttle) keeps its level.
+  func letGo() { big.letGo() }
   /// Theme colour position (north, east, south, west) for a standard button index.
   func colourPosition(_ index: Int) -> Int { [2, 1, 3, 0][index] }
   /// The key that plays on the last computer from the home (the menus' accept key: the bottom
@@ -693,8 +709,40 @@ class DrawnSurface: UIView {
   /// The shells, each shading only the shells painted before it (the dash over the pods);
   /// `near` limits them to those within reach of a rectangle.
   private func paintShells(_ ctx: CGContext, near: CGRect? = nil) {
-    let paths = bodyPaths
-    for (i, path) in paths.enumerated() where near.map({ path.boundingBoxOfPath.intersects($0) }) ?? true { Kit.body(ctx, path, theme, under: Array(paths.prefix(i))) }
+    let paths = bodyPaths, plates = namePlates
+    for (i, path) in paths.enumerated() where near.map({ path.boundingBoxOfPath.intersects($0) }) ?? true { Kit.body(ctx, path, theme, under: Array(paths.prefix(i)), plain: plates) }
+  }
+  /// The names printed on the shell under the pedals and the throttle: each stands below its `well`.
+  struct EdgeName {
+    var text: String, well: CGRect, tracking: CGFloat
+    var center: CGPoint { CGPoint(x: well.midX, y: well.maxY + 22) }
+    var width: CGFloat { well.width + 18 }
+    /// The small plate it stands on where the shell has a pattern.
+    var plate: CGRect { CGRect(x: center.x - width / 2, y: center.y - 10, width: width, height: 20) }
+  }
+  var edgeNames: [EdgeName] { [] }
+  /// A pattern of patches or a weave stays clear of these names, as on the browser's controller.
+  var namePlates: [CGPath] {
+    guard [.camo, .digital, .carbon].contains(theme.texture) else { return [] }
+    return edgeNames.map { CGPath(roundedRect: $0.plate, cornerWidth: 10, cornerHeight: 10, transform: nil) }
+  }
+  /// Print lighter than its shell keeps its full colour and lies flat, as MENU and CENTER do. Darker print
+  /// is darkened a little and pressed into the shell.
+  var printsLight: Bool {
+    let shell = theme.split.flatMap { $0.count == 2 ? $0[0].mix($0[1], 0.5) : nil } ?? theme.bodyBottom
+    return LookContrast.luminance(theme.print) > LookContrast.luminance(shell)
+  }
+  var edgePrint: UIColor { printsLight ? theme.print : theme.print.shade(-0.3) }
+  func paintEdgeNames(_ ctx: CGContext) {
+    for name in edgeNames {
+      if printsLight {
+        ctx.addPath(Paint.glyphs(name.text, font: Paint.rounded(14, .heavy), center: name.center, tracking: name.tracking, fit: name.width))
+        ctx.setFillColor(edgePrint.cgColor)
+        ctx.fillPath()
+      } else {
+        Kit.word(ctx, name.text, center: name.center, size: 14, color: edgePrint, light: theme.controlFX == .none, tracking: name.tracking, fit: name.width)
+      }
+    }
   }
   /// Pixel FX (Pro): presses throw little pixel-art bits.
   var pixelFX: PixelFX = .off
@@ -776,6 +824,7 @@ class DrawnSurface: UIView {
   func applyTheme() {
     screen.style = LCDScreen.Style(back: theme.lcdBack, ink: theme.lcdInk, glow: theme.lcdGlow)
     parts.forEach { $0.setNeedsDisplay() }
+    big.restyle()
     showGlow()
     configureFX()
   }
@@ -793,6 +842,21 @@ class DrawnSurface: UIView {
       // Each shell and whatever its soft shadow reaches, in the order the body part paints them.
       paintShells(ctx, near: path.boundingBoxOfPath.insetBy(dx: -90, dy: -90))
     }
+  }
+  /// The wells of a game's big buttons in the consoles. A fire key has a guard collar in yellow and black.
+  func paintBigWells(_ ctx: CGContext) {
+    for key in big.keys {
+      let well = CGPath(ellipseIn: CGRect(x: key.center.x - key.radius, y: key.center.y - key.radius, width: key.radius * 2, height: key.radius * 2), transform: nil)
+      guard key.button.look == .fire else { recess(ctx, well, theme.dpadRecess, depth: 1.2); continue }
+      recess(ctx, well, theme.dish.shade(-0.1), depth: 1.4)
+      CockpitPaint.stripes(ctx, at: key.center, cap: key.capRadius, radius: key.radius)
+    }
+  }
+  /// What the shell of a game's own dash has under its three keys: START's word is on its key.
+  func paintOwnDash(_ ctx: CGContext, menu: CGPoint, second: (at: CGPoint, name: String), start: CGPoint) {
+    let r = CockpitDash.startRadius + 4
+    recess(ctx, CGPath(ellipseIn: CGRect(x: start.x - r, y: start.y - r, width: r * 2, height: r * 2), transform: nil), theme.dpadRecess, depth: 0.9)
+    Kit.dashKeys(self, ctx, pills: [], rounds: [menu, second.at], radius: 20, names: [("MENU", menu), (second.name, second.at)].map { ($0.0, CGPoint(x: $0.1.x, y: $0.1.y + 32)) })
   }
   func configureAttract() {}
   func lightChanged() {}

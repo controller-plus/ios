@@ -138,6 +138,8 @@ final class ControllerPad: UIView {
     if !captions.isEmpty { fittings.setNeedsDisplay() }
   }
   var instruments = GamepadInstruments() { didSet { screen.gameLines = instruments.lcd; mirror?.instruments = instruments } }
+  /// A game's own big buttons, for the wheel and the flight stick. The gamepad keeps its own.
+  var cockpit: Cockpit? { didSet { mirror?.cockpit = cockpit } }
   /// The game's colour for this phone's player (`BodyGlow.player`): the edge around the controller
   /// glows in it. Nil leaves the finish's own grey.
   var playerColor: UIColor? { didSet { glow.player = playerColor; mirror?.glow.player = playerColor } }
@@ -166,6 +168,8 @@ final class ControllerPad: UIView {
   var analog = false { didSet { if oldValue != analog { reset(); rebuild() } } }
   /// While a menu is open the controller becomes a wide handheld with a big screen.
   var console = false { didSet { if oldValue != console { reset(); rebuild() } } }
+  /// The list on that screen is a game's own: the keys go to the game.
+  var gameConsole = false { didSet { if oldValue != gameConsole, console { reset(); rebuild() } } }
   /// Re-reads the trigger placement setting.
   func refreshLayout() { reset(); rebuild() }
   var look = ControllerLook.matched("classic") {
@@ -249,6 +253,7 @@ final class ControllerPad: UIView {
       m.pixelFX = pixelFX
       m.labelSet = labelSet
       m.faceLabels = faceLabels
+      m.cockpit = cockpit
       m.instruments = instruments
       m.glow.player = playerColor
       m.selectCloses = selectCloses
@@ -421,14 +426,14 @@ final class ControllerPad: UIView {
   /// Which parts a layout has. The part layers are built for one such set; a layout with another
   /// set needs them built again, not only moved.
   private struct PartSet: Equatable {
-    var triggers: Bool, innerTriggers: Bool, shoulders: Bool, dpad: Bool, faces: [Bool], sticks: [Bool], pro: Bool, parts: [String] = [], links = false
+    var triggers: Bool, innerTriggers: Bool, shoulders: Bool, dpad: Bool, faces: [Bool], sticks: [Bool], pro: Bool, parts: [String] = [], links = false, menu = true
     init(_ l: PadLayout) {
       triggers = l.triggers; innerTriggers = l.triggerStyle == .inner
       shoulders = ![.console, .compact].contains(l.kind) && l.parts?.shoulderRow != "none"
       parts = l.parts?.controls.map(\.id) ?? []
       dpad = l.leftStick == nil || l.kind == .complete
       faces = (0..<4).map { l.facePositions[$0] != nil }
-      sticks = [l.leftStick != nil, l.rightStick != nil]; pro = l.proKey != nil; links = l.websiteKey != nil
+      sticks = [l.leftStick != nil, l.rightStick != nil]; pro = l.proKey != nil; links = l.websiteKey != nil; menu = l.hasMenuKey
     }
   }
   private var builtParts: PartSet?
@@ -483,7 +488,7 @@ final class ControllerPad: UIView {
     sticks = [layout.leftStick, layout.rightStick].enumerated().map { i, c in c == nil ? nil : part(3) { [weak self] ctx in self?.paintStick(ctx, i) } }
     select = part(2) { [weak self] ctx in self?.paintKey(ctx, select: true) }
     start = part(2) { [weak self] ctx in self?.paintKey(ctx, select: false) }
-    if layout.kind != .console { menu = part(2) { [weak self] ctx in self?.paintMenu(ctx) } }
+    if layout.hasMenuKey { menu = part(2) { [weak self] ctx in self?.paintMenu(ctx) } }
     languagePart?.removeFromSuperlayer()
     languagePart = layout.languageKey == nil ? nil : part(3) { [weak self] ctx in self?.paintLanguage(ctx) }
     proPart?.removeFromSuperlayer()
@@ -493,7 +498,7 @@ final class ControllerPad: UIView {
     sharePart = layout.shareKey == nil ? nil : part(3) { [weak self] ctx in self?.paintLinkKey(ctx, website: false) }
   }
   private func makeLayout() -> PadLayout {
-    if console { return PadLayout.console(screen:fit,portrait:ControllerMode.saved == .remote && bounds.height > bounds.width) }
+    if console { return PadLayout.console(screen:fit,portrait:ControllerMode.saved == .remote && bounds.height > bounds.width,game:gameConsole) }
     return ownLayout()
   }
   /// The gamepad's own layout, also while the menu's hardware is on the screen.
@@ -698,7 +703,7 @@ final class ControllerPad: UIView {
     let keyWell = t.dpadRecess.shade(-0.06)
     if layout.hasSelect { recess(ctx, layout.pill(layout.select, length: layout.pillLength + 6, thickness: layout.pillThickness + 6, angle: layout.pillAngle), keyWell, depth: 0.6) }
     if layout.hasStart { recess(ctx, layout.pill(layout.start, length: layout.pillLength + 6, thickness: layout.pillThickness + 6, angle: layout.pillAngle), keyWell, depth: 0.6) }
-    if layout.kind != .console {
+    if layout.hasMenuKey {
       let menuWell = layout.menuRadius + 3
       recess(ctx, CGPath(ellipseIn: CGRect(x: layout.menu.x - menuWell, y: layout.menu.y - menuWell, width: menuWell * 2, height: menuWell * 2), transform: nil), keyWell, depth: 0.6)
     }
@@ -719,7 +724,7 @@ final class ControllerPad: UIView {
     var tb = CGAffineTransform(translationX: left + bw / 2, y: layout.brand.y), tp = CGAffineTransform(translationX: left + bw + gap + pw / 2, y: layout.brand.y - layout.brandSize * 0.05)
     deboss(ctx, brand.copy(using: &tb)!, t.print)
     deboss(ctx, plus.copy(using: &tp)!, LookColour.plusColour(t))
-    if layout.kind != .console {
+    if layout.hasMenuKey {
       let menuWord = Paint.glyphs(tr("MENU"), font: Paint.rounded(layout.keyNameSize, .bold), center: CGPoint(x: layout.menu.x, y: layout.menu.y + layout.menuRadius + (layout.kind == .complete ? 11 : 13)), tracking: 0.5, fit: layout.menuRadius * 2 + 24)
       printName(ctx, menuWord, t.print)
     }
@@ -1613,7 +1618,7 @@ final class ControllerPad: UIView {
     }
     func within(_ c: CGPoint?, _ r: CGFloat) -> Bool { c.map { hypot(p.x - $0.x, p.y - $0.y) <= r } ?? false }
     if let c = layout.languageKey, linkBox(c, layout.languageSize).insetBy(dx: -5, dy: -8).contains(p) { return .language }
-    if layout.kind != .console, layout.menuHit(16).contains(p) { return .menu }
+    if layout.hasMenuKey, layout.menuHit(16).contains(p) { return .menu }
     if let c = layout.proKey, CGRect(x: c.x - layout.proSize.width / 2 - 12, y: c.y - layout.proSize.height / 2 - 12, width: layout.proSize.width + 24, height: layout.proSize.height + 24).contains(p) { return .pro }
     // The contact strip and the three blue, teal and black keys have separate touch areas.
     if let c = layout.websiteKey, linkBox(c, layout.websiteSize).insetBy(dx: -2, dy: -8).contains(p) { return .website }
@@ -2054,7 +2059,7 @@ final class ControllerPad: UIView {
         elements.append(e)
       }
     }
-    if layout.kind != .console {
+    if layout.hasMenuKey {
       let m = AccessibleButton(accessibilityContainer: self)
       m.action = { [weak self] in self?.onMenu?() }
       m.accessibilityLabel = tr("Menu")

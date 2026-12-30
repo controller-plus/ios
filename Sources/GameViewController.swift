@@ -35,6 +35,9 @@ import UIKit
   private var savedRemotePage = RemoteMotionGlass.Page.phone
   private var announcedMode = ""
   private var settingsMenu: LCDMenu?, menuPrevious = Controls(), previewPixels = false
+  /// The list a game has open (its view's `menu`) while the phone shows it on the menu pad. Under the
+  /// phone's own menu it is nil; it comes back from the game's view when that one closes.
+  private var gameMenu: GameMenu?
   let lookStore = LookStore()
   private var lookPreviewTimer: Timer?
   private(set) var previewingLook = false
@@ -175,6 +178,7 @@ import UIKit
       if practice != nil { return practiceInput(c) }
       guard let outbound else { return }
       menuPrevious = c
+      if gameMenu != nil { return sendMenuKeys(outbound) }
       played(outbound)
       session.controls.axes = outbound.axes
       if tilt, let tiltValue { session.controls.axes[0] = tiltValue }
@@ -318,7 +322,7 @@ import UIKit
       DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in self?.applyPose(values) }
     }
     // The app preview's choreography, recorded from the app's own rendering.
-    if launch.contains("--demo") && !launch.contains("surface") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.runDemo() } }
+    if launch.contains("--demo") && !launch.contains("surface") && Self.demoView(launch) == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.runDemo() } }
     if let at = launch.firstIndex(of: "--press"), launch.count > at + 1 {
       let buttons = launch[at + 1].split(separator: ",").compactMap { Int($0) }
       DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in self?.pad.showPressed(buttons) }
@@ -349,6 +353,8 @@ import UIKit
     }
     // Screenshot and UI-test entry points: --screen scanner|options|code|waiting|gamepad.
     let args = ProcessInfo.processInfo.arguments
+    // --demo car|car-held|car-boost|car-drift|slalom|menu: a game's own view on the chosen screen, or alone.
+    defer { showDemoView(args) }
     guard !didOpenLaunchScreen, let i = args.firstIndex(of: "--screen"), args.count > i + 1, presentedViewController == nil else { return }
     didOpenLaunchScreen = true
     switch args[i + 1] {
@@ -611,7 +617,7 @@ import UIKit
       removeSurface()
       content.subviews.forEach { if $0 !== pad { $0.removeFromSuperview() } }
       if pad.superview !== content { content.addSubview(pad) }
-    } else if surface?.mode != want, settingsMenu == nil || !pad.console {
+    } else if surface?.mode != want, settingsMenu == nil && gameMenu == nil || !pad.console {
       // An open menu keeps its console; the chosen controller comes back when it closes.
       installSurface(want)
     }
@@ -750,6 +756,47 @@ import UIKit
   private func applyPose(_ v: [String: Double]) {
     if let wheel = surface as? WheelView { wheel.pose(steer: v["steer"], gas: v["gas"], brake: v["brake"]) }
     if let flight = surface as? FlightView { flight.pose(roll: v["roll"], pitch: v["pitch"], throttle: v["throttle"]) }
+  }
+  /// Captures: what a game's own view makes of the controller. --screen wheel --demo car (car-held holds
+  /// both keys, car-boost and car-drift one), --screen flight --demo slalom, and --demo menu for the menu pad.
+  private static func demoView(_ args: [String]) -> [String: Any]? {
+    guard let i = args.firstIndex(of: "--demo"), args.indices.contains(i + 1) else { return nil }
+    let drift: [String: Any] = ["button": "face.west", "label": "DRIFT", "look": "tire"]
+    let boost: [String: Any] = ["button": "face.south", "label": "BOOST", "look": "boost", "needs": 0.3]
+    let dash: [String: Any] = ["lcd": ["128 KM/H", "BOOST READY"], "rpm": 0.55, "charge": ["face.south": 0.74]]
+    let car: [String: Any] = ["kind": "gamepad", "title": "Car Demo", "cockpit": ["left": drift, "right": boost], "instruments": dash]
+    switch args[i + 1] {
+    case "car", "car-held", "car-boost", "car-drift": return car
+    case "slalom":
+      let up: [String: Any] = ["button": "face.north", "label": "BOOST", "look": "boost"]
+      let fire: [String: Any] = ["button": "face.south", "label": "FIRE", "look": "fire"], steady: [String: Any] = ["button": "face.west", "label": "STEADY"]
+      let cockpit: [String: Any] = ["left": up, "right": [fire, steady]]
+      let sky: [String: Any] = ["lcd": ["340 KM/H", "RING 4 OF 12"], "attitude": ["roll": 14.0, "pitch": 6.0]]
+      return ["kind": "gamepad", "title": "Sky Slalom", "cockpit": cockpit, "instruments": sky]
+    case "menu":
+      let rows: [[String: Any]] = [["label": "RESUME"], ["label": "RESET CAR"], ["label": "CHANGE VIEW", "value": "BEHIND"]]
+      let menu: [String: Any] = ["title": "PAUSED", "rows": rows, "at": 1]
+      return car.merging(["menu": menu]) { $1 }
+    default: return nil
+    }
+  }
+  private var didShowDemo = false
+  private func showDemoView(_ args: [String]) {
+    guard !didShowDemo, let demo = Self.demoView(args) else { return }
+    didShowDemo = true
+    // The controller's name would stand on its display for the first seconds.
+    announcedMode = ControllerMode.saved == .gamepad ? tr("Game controller") : tr(ControllerMode.saved.title)
+    render(demo)
+    showPlayer(nil, "PLAYER 1")
+    pad.connectionText = "SAME WI-FI · 3 MS"
+    pad.linkStatus = ControllerLinkStatus(state: .connected, roundTrip: 3)
+    // The keys are there once the wheel has its size.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      guard let wheel = self?.surface as? WheelView else { return }
+      wheel.layoutIfNeeded()
+      if args.contains("car-held") || args.contains("car-drift") { wheel.demoPress(2, true) }
+      if args.contains("car-held") || args.contains("car-boost") { wheel.demoPress(0, true) }
+    }
   }
   private var demoTimer: Timer?
   /// Gamepad presses, then the wheel (steering, gas building through the shift lights, a brake),
@@ -896,6 +943,7 @@ import UIKit
     if settingsMenu == nil {
       if currentKind != "surface" { showController(bay: bay.active ? bay.mode : nil) }
       if practice != nil { startPractice() }
+      refreshGameMenu()
       return
     }
     guard settingsMenu?.title == "Menu" else { return }
@@ -1011,6 +1059,7 @@ import UIKit
     playReview.cancel()
     gameSurface?.cancelTouches()
     settingsMenu = menu
+    gameMenu = nil
     refreshDisconnectKeys()
     menuPrevious = Controls()
     session.neutral()
@@ -1024,9 +1073,9 @@ import UIKit
     applyOrientation()
   }
   /// Menus get a big screen: the controller turns into the console shape; wheel and flight hand
-  /// over to it until the menu closes.
-  private func enterConsole() {
-    guard padScreen, !pad.console else { return }
+  /// over to it until the menu closes. `game`: the list on it is the game's own.
+  private func enterConsole(game: Bool = false) {
+    guard padScreen, !pad.console || pad.gameConsole != game else { return }
     if let gameSurface {
       gameSurface.isHidden = true
       if pad.superview !== content { content.addSubview(pad) }
@@ -1043,7 +1092,7 @@ import UIKit
       view.setNeedsLayout()
       view.layoutIfNeeded()
     }
-    UIView.transition(with: pad, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.pad.console = true }
+    UIView.transition(with: pad, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.pad.gameConsole = game; self.pad.console = true }
   }
   private func closeSettings() {
     guard settingsMenu != nil else { return }
@@ -1067,7 +1116,13 @@ import UIKit
     session.settings.changed()
     lcd.menu = nil
     lcd.noticesSuspended = false
-    if pad.console { UIView.transition(with: pad, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.pad.console = false } }
+    // The game has its own list open: that takes the screen back.
+    if wantedGameMenu != nil { return refreshGameMenu() }
+    leaveConsole()
+  }
+  /// The console goes, and the chosen controller stands there again.
+  private func leaveConsole() {
+    if pad.console { UIView.transition(with: pad, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.pad.console = false; self.pad.gameConsole = false } }
     if currentKind == "surface", let gameSurface {
       pad.removeFromSuperview()
       gameSurface.theme = pad.theme
@@ -1090,12 +1145,75 @@ import UIKit
     if currentKind == "entry" { pad.attract = true }
     view.setNeedsLayout()
   }
+
+  // MARK: A game's own list
+
+  /// The list the phone should show now: the game's own open one, on every controller but the Remote,
+  /// while the game and the connection are there.
+  private var wantedGameMenu: GameMenu? {
+    guard currentKind == "gamepad", practice == nil, ControllerMode.saved != .remote, !connectionBlocksSurface else { return nil }
+    return GameMenu(latestView)
+  }
+  /// Follows the game: opens its list on the menu pad, keeps rows and the chosen one in step, and brings
+  /// the controller back when it closes. Opening and closing let go of every key and pedal.
+  private func refreshGameMenu() {
+    // The phone's own menu is in front; closing it comes back here.
+    guard settingsMenu == nil else { return }
+    guard let list = wantedGameMenu else {
+      guard gameMenu != nil else { return }
+      gameMenu = nil
+      session.neutral()
+      pad.screen.menu = nil
+      pad.screen.noticesSuspended = false
+      leaveConsole()
+      UIAccessibility.post(notification: .screenChanged, argument: nil)
+      return
+    }
+    guard list != gameMenu else { return }
+    let opens = gameMenu == nil, moved = gameMenu?.at != list.at
+    gameMenu = list
+    if opens {
+      session.neutral()
+      pad.reset()
+      pad.attract = false
+      enterConsole(game: true)
+      pad.screen.noticesSuspended = true
+      pad.screen.clearMessage()
+    }
+    pad.screen.menu = LCDMenu(list) { [weak self] row in
+      // The phone shows the row as chosen at once; what it does is up to the game.
+      self?.gameMenu?.at = row
+      self?.session.event("menu", ["row": row])
+    }
+    if opens {
+      pad.screen.flash()
+      UIAccessibility.post(notification: .screenChanged, argument: nil)
+    } else if moved {
+      UIAccessibility.post(notification: .announcement, argument: "\(list.at + 1). " + list.rows[list.at].label)
+    }
+  }
+  /// What the menu pad sends while a game's list is on it: the check is button 0 and the back arrow
+  /// button 1 wherever they stand on this phone, START is 9 and the arrows are 12 to 15. Nothing else.
+  static func gameMenuKeys(_ c: Controls, checkAtBottom: Bool) -> Controls {
+    var out = Controls()
+    for i in [9, 12, 13, 14, 15] { out.buttons[i] = c.buttons[i] }
+    out.buttons[0] = c.buttons[checkAtBottom ? 0 : 1]
+    out.buttons[1] = c.buttons[checkAtBottom ? 1 : 0]
+    return out
+  }
+  private func sendMenuKeys(_ c: Controls) {
+    let keys = Self.gameMenuKeys(c, checkAtBottom: pad.labelSet.confirmsAtBottom)
+    played(keys)
+    session.controls.axes = keys.axes
+    session.controls.buttons = keys.buttons
+    session.sendInput(at: c.at)
+  }
   /// The throttle lever stays where the player left it while the menu, Control Center or a dropped
   /// connection lets go of everything, so the game gets its position again afterwards.
   /// In the older drawing view everybody but the artist watches: the game's picture is the whole one.
   private var watchesDrawing: Bool { latestView["kind"] as? String == "drawing" && latestView["artist"] as? Bool != true }
   private func resendThrottle() {
-    if settingsMenu == nil, let flight = surface as? FlightView { flight.restoreThrottle(flight.throttle) }
+    if settingsMenu == nil, gameMenu == nil, let flight = surface as? FlightView { flight.restoreThrottle(flight.throttle) }
   }
   private func legacyComputers() {
     let panel = ComputersPanel()
@@ -1135,6 +1253,7 @@ import UIKit
     guard gameMode != ControllerMode.own else { return }
     session.neutral(); pad.reset(); surface?.reset()
     if isViewLoaded, padScreen, settingsMenu == nil, currentKind != "surface" { showController(bay: bay.active ? bay.mode : nil) }
+    refreshGameMenu()
     refreshSettingsMenu()
     applyOrientation()
   }
@@ -1145,6 +1264,7 @@ import UIKit
     feedbackPlayer.setActive(false)
     VisitLog.shared.left()
     session.close()
+    latestView["menu"] = nil; refreshGameMenu()
     // Leaving from the menu (the Remote's MENU → DISCONNECT, or the Disconnect row) lands on the
     // home screen, never on a menu left open over it.
     closeSettings()
@@ -1157,7 +1277,7 @@ import UIKit
     gameModes = GameModeSelection(); surfaceNeedsView = false
     session.showIssue(nil)
     updateIssue(nil)
-    pad.instruments = GamepadInstruments(); pad.playerColor = nil
+    pad.cockpit = nil; pad.instruments = GamepadInstruments(); pad.playerColor = nil
     applyLabels()
     gameWantsComplete = false
     applyPadStyle()
@@ -1364,6 +1484,8 @@ import UIKit
     let outbound = linkPresses.route(c, paused: padLinkPaused, lever: surface?.mode == .flight ? 7 : nil)
     if consumeDisconnect(c) { return }
     guard !inputPaused, presentedViewController == nil else { return }
+    // Under a game's own list the wheel or flight stick is out of sight and sends nothing.
+    if gameMenu != nil { return }
     if settingsMenu == nil, practice != nil { return practiceInput(c) }
     if settingsMenu == nil, bay.active && bay.mode == .pair { return homeInput(c) }
     if settingsMenu != nil {
@@ -1430,7 +1552,7 @@ import UIKit
     // Reusing an old display sample must not keep a turn alive.
     var usedStamp = -Double.infinity
     motionLink = FrameLink(fps: 120) { [weak self] now in
-      guard let self, let surface = self.surface, !self.inputPaused, self.settingsMenu == nil else { return }
+      guard let self, let surface = self.surface, !self.inputPaused, self.settingsMenu == nil, self.gameMenu == nil else { return }
       if fake {
         // Simulator captures and tests: a steady sweep about level, through the sensor's path.
         let level = levelAngle(self.view.window?.windowScene?.interfaceOrientation ?? .landscapeRight) * .pi / 180
@@ -1454,7 +1576,7 @@ import UIKit
     cellularHinted = true
     // After the "connected" message, not on top of it.
     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-      guard let self, settingsMenu == nil else { return }
+      guard let self, settingsMenu == nil, gameMenu == nil else { return }
       lcd.say(tr("On mobile data · Wi-Fi is faster"), seconds: 3)
     }
   }
@@ -1581,11 +1703,16 @@ import UIKit
     }
     let partsBefore = effectiveParts()
     latestView = v
+    // A list the game closed goes first, so the rest of the view finds its controller; one it opened
+    // comes last, over the controller that is there by then.
+    if gameMenu != nil, wantedGameMenu == nil { refreshGameMenu() }
     if currentKind == "gamepad" {
       showPlayer(GamepadInstruments.playerLabel(in: v), session.displayPlayerID.isEmpty ? tr("CLASSIC") : Self.playerName(session.displayPlayerID))
       updateRemoteTitle()
     }
     defer { reportControlMode(); announceMode(v) }
+    defer { refreshGameMenu() }
+    pad.cockpit = Cockpit(v)
     pad.instruments = GamepadInstruments(v)
     // Like the label it belongs to the view: a phone that reconnects keeps it, leaving the game ends it.
     pad.playerColor = BodyGlow.player(v["playerColor"])
@@ -2794,6 +2921,7 @@ import UIKit
     if linkWasPaused != suspended { (surface as? WheelView)?.dropGas() }
     if linkWasPaused, !suspended { resendThrottle() }
     linkWasPaused = suspended
+    refreshGameMenu()
   }
   private var linkWasPaused = false
   /// Draw first, then report on the next display frame. A hidden controller cannot claim shown.
@@ -2942,7 +3070,7 @@ import UIKit
       reportMotionState()
       guard let data else { return }
       if lookFollows { lookTilt.feed(data.gravity) }
-      guard !inputPaused, settingsMenu == nil, presentedViewController == nil else { return }
+      guard !inputPaused, settingsMenu == nil, gameMenu == nil, presentedViewController == nil else { return }
       guard tilt, surface == nil, gameSurface == nil,
         ProcessInfo.processInfo.systemUptime-data.timestamp < 0.4, let angle = screenAngle(data.gravity) else { return }
       let level = levelAngle(view.window?.windowScene?.interfaceOrientation ?? .landscapeRight)
@@ -3294,6 +3422,15 @@ import UIKit
     return state == .off || state == .stale && remoteTestRetried ? .live : state
   }
   private func injectRemoteTestSample(at t: Double, index: Int) {
+    // Captures: --remote-hold <degrees> holds the phone upright and still, turned that far from the
+    // direction it was in when the Remote began.
+    let args = ProcessInfo.processInfo.arguments
+    if let i = args.firstIndex(of:"--remote-hold"), args.indices.contains(i+1), let degrees = Double(args[i+1]) {
+      let half = index < 400 ? 0 : degrees * .pi/360, up = Double.pi/4
+      let q = RemoteMotion.multiply([0,0,sin(half),cos(half)],[sin(up),0,0,cos(up)])
+      _ = remoteMotion.update(timestamp:t,quaternion:CMQuaternion(x:q[0],y:q[1],z:q[2],w:q[3]),rotationRate:CMRotationRate(),userAcceleration:CMAcceleration())
+      return
+    }
     let f = Double(index)/400
     let yaw = Double.pi/4*f, pitch = Double.pi/6*f, roll = Double.pi/9*f
     let q = RemoteMotion.multiply([0,0,sin(yaw/2),cos(yaw/2)],

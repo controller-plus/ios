@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 (2026-12-30)
+
+- **Big buttons for racing and flying.** A game can now put one or two large buttons beside the pedals. The arrows and the small buttons make room for them. In [Car Demo](https://controller.plus/play#game=car-demo), **DRIFT** is next to the brake and **BOOST** is next to the gas. The lights around BOOST show how much you have left.
+- **Game menus on your phone.** Press **START** in a game that has a menu, and your phone shows the same list with arrows, a green check and a red back key. You can also tap a row.
+- **Larger buttons.** The four buttons on the wheel and the three on the flight stick are a third larger.
+
 ## 1.32.1 (2026-12-30)
 
 - A key's name stays in one piece. It gets a little smaller before it would break into two lines.

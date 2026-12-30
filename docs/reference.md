@@ -35,11 +35,15 @@ Remote adds a 3DoF motion controller beside Gamepad, Wheel and Flight. Its 3D ph
 
 | Two sticks | Flight |
 | --- | --- |
-| ![The dual-stick layout includes a D-pad and two analog sticks](images/dual-stick.webp) | ![The flight layout has a throttle and a D-pad on the left and the horizon instrument in the middle](images/flight.webp) |
+| ![The dual-stick layout includes a D-pad and two analog sticks](images/dual-stick.webp) | ![The regular flight stick: a throttle and a D-pad on the left, the horizon in the middle, X, Y and A and a large FIRE button on the right](images/flight-regular.webp) |
 
 Open **Menu > Controls > Layout** on your phone to choose a layout. The same screen changes for games with custom controls.
 
 ![A gamepad whose four round keys say DASH, FIRE, SWAP and JUMP](images/key-words.webp)
+
+A game can put big buttons of its own on the wheel and the flight stick, one or two on each side, such as **DRIFT** beside the brake and **BOOST** beside the gas. The D-pad, the four buttons, L, R and SELECT are away then, the display is wider and START is a round red key. You don't have to aim: anywhere beside the pedal presses the big button there. A button that uses up a charge has a ring of lights that shows how much is left, and a mark where it starts to work. When the game is gone, START says DISCONNECT. Making a game? [Ask for these buttons with `cockpit`](https://controller.plus/docs/input-api#big-buttons-beside-the-pedals).
+
+When a game opens a menu, the phone shows the same list. The arrows move, the check key picks, the back key goes back, and a tap picks a row. MENU is still the phone's own menu. Making a game? [Send your menu with your view](https://controller.plus/docs/input-api#a-menu-on-the-phone).
 
 A game can print its own words on the round keys of the gamepad, wheel and flight stick, so you see what each key does. Your choice under **Button letters** applies again when the game ends. Making a game? [Name the keys with `faceLabels`](https://controller.plus/docs/input-api#gamepad-wheel-flight-and-remote).
 
