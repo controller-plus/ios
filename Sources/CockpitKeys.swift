@@ -43,16 +43,17 @@ enum CockpitPaint {
 
   // MARK: Both looks
 
-  /// The word on a racing button is a sticker: heavy, slanted, white with a dark edge.
+  /// The word on a racing button is a sticker: heavy, slanted, white with a dark edge. A long one is shrunk as
+  /// a whole: in a smaller font its pictures would stand further apart.
   static func sticker(_ ctx: CGContext, _ word: String, room: CGFloat, color: UIColor = .white, edge: UIColor = .hex("#0b0b0e"), glow: UIColor? = nil) {
-    let wide = Paint.ink(word, font: Paint.rounded(54, .black)).advance, size = wide > room ? 54 * room / wide : 54
-    let font = Paint.rounded(size, .black), ink = Paint.ink(word, font: font), printed = pictures(word)
+    let size: CGFloat = 54, font = Paint.rounded(size, .black), ink = Paint.ink(word, font: font), printed = pictures(word)
+    let k = min(1, room / max(1, ink.advance))
     // With a picture in it the whole line is centred, not only what has an outline.
     let letters = Paint.glyphs(word, font: font, center: CGPoint(x: printed ? ink.box.midX - ink.advance / 2 : 0, y: 0))
     ctx.saveGState()
-    ctx.concatenate(CGAffineTransform(a: 1, b: 0, c: -0.16, d: 1, tx: 0, ty: 0))
+    ctx.concatenate(CGAffineTransform(a: k, b: 0, c: -0.16 * k, d: k, tx: 0, ty: 0))
     ctx.setLineJoin(.round)
-    if let glow { shadowed(ctx, blur: 16, glow) { stroke(ctx, letters, edge, size * 0.24) } }
+    if let glow { shadowed(ctx, blur: 16 / k, glow) { stroke(ctx, letters, edge, size * 0.24) } }
     stroke(ctx, letters, edge, size * 0.24)
     if printed {
       // Its letters stand exactly on their edge.
@@ -152,14 +153,15 @@ enum CockpitPaint {
     shadowed(ctx, blur: down ? 5 : 11, dy: down ? 2 : 7, .hex("#000000a6")) { fill(ctx, circle(97), .hex("#0b0c10")) }
     if burning { shadowed(ctx, blur: 26, .hex("#38b6ff")) { stroke(ctx, circle(90), .hex("#38b6ff80"), 10) } }
   }
-  /// The charge: lights in a dark track, clockwise from the bottom, and a mark where the button starts to work.
-  static func chargeRing(_ ctx: CGContext, lit: Int, needs: Double) {
+  /// The charge: lights in a dark track, clockwise from the bottom, and a mark where the button starts to
+  /// work. Up to there the lights only show how far it is, in grey; from there on they shine.
+  static func chargeRing(_ ctx: CGContext, lit: Int, needs: Double, ready: Bool) {
     let track = ring(83, 97), u = unit(ctx)
     fill(ctx, track, .hex("#0b0c10"))
     Kit.innerRing(ctx, track, offset: CGSize(width: 0, height: 2 * u), blur: 4 * u, color: .hex("#000000d9"))
     for i in 0..<lights {
       let a = 90 + (CGFloat(i) + 0.5) * 360 / CGFloat(lights), light = arc(90, a - 5.4, a + 5.4)
-      guard i < lit else { stroke(ctx, light, .hex("#ffffff17"), 7.5); continue }
+      guard i < lit, ready else { stroke(ctx, light, .hex(i < lit ? "#8792a1" : "#ffffff17"), 7.5); continue }
       let c = UIColor.hex("#1f8dff").mix(.hex("#7deaff"), CGFloat(i) / CGFloat(lights - 1))
       shadowed(ctx, blur: 6, c) { stroke(ctx, light, c, 7.5) }
     }
@@ -232,12 +234,17 @@ enum CockpitPaint {
     // The finish colours the four buttons by their places: north, east, south, west.
     let position = !fire && key.button.button < 4 ? [2, 1, 3, 0][key.button.button] : nil
     let color = fire ? UIColor.hex("#d93a3f") : position.map { t.buttons[$0] } ?? t.bumper
-    let ink = position.map { t.labels[$0] } ?? .white, neon = !fire && t.controlFX == .neon && !t.mixed
+    // L, R and SELECT have no letter in the finish to take the ink from.
+    let plain = LookContrast.ink(on: color) == .white ? UIColor.white : .hex("#26222e")
+    let ink = fire ? .white : position.map { t.labels[$0] } ?? plain, neon = !fire && t.controlFX == .neon && !t.mixed
     let size = r * (count > 2 ? min(0.62, 2.5 / count) : count > 1 ? 0.62 : 1.02), printed = pictures(label)
     Kit.faceKey(ctx, center: .zero, radius: r, color: color, legend: .text(label), labelColor: ink, down: down, neon: neon, mixed: !fire && t.mixed, rim: position.flatMap { t.buttonRims[$0] }, legendHidden: wordHidden || printed, wordSize: size)
     guard printed, !wordHidden else { return }
-    let font = Paint.rounded(size, .heavy)
-    print(ctx, label, font: font, color: neon ? .white : ink, from: CGPoint(x: -Paint.ink(label, font: font).advance / 2, y: font.capHeight / 2 + (down ? 4 : 0)))
+    let font = Paint.rounded(size, .heavy), wide = Paint.ink(label, font: font).advance, k = min(1, r * 1.7 / max(1, wide))
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: down ? 4 : 0); ctx.scaleBy(x: k, y: k)
+    print(ctx, label, font: font, color: neon ? .white : ink, from: CGPoint(x: -wide / 2, y: font.capHeight / 2))
+    ctx.restoreGState()
   }
   /// START as a car's engine key: a red cap in a metal ring, with the word on it.
   static func engineKey(_ ctx: CGContext, at c: CGPoint, word: String, down: Bool) {
@@ -260,10 +267,10 @@ enum CockpitPaint {
     ctx.restoreGState()
   }
 
-  /// How fast a button's wheel turns now, in degrees a second: at once while it is held, then it runs out.
-  static func spin(_ look: CockpitButton.Look, _ speed: Double, down: Bool, charge: Double?, dt: Double) -> Double {
+  /// How fast a button's wheel turns now, in degrees a second: at once while it is `turning`, then it runs out.
+  static func spin(_ look: CockpitButton.Look, _ speed: Double, turning: Bool, dt: Double) -> Double {
     guard look == .tire || look == .boost else { return 0 }
-    let turning = down && (look == .tire || (charge ?? 1) > 0), top = look == .tire ? 900.0 : 1080
+    let top = look == .tire ? 900.0 : 1080
     return turning ? min(top, speed + top * 6 * dt) : speed < 8 ? 0 : speed * exp(-3.2 * dt)
   }
 }
@@ -300,7 +307,7 @@ final class StillLayer: CALayer {
       }
     case .boost:
       under = add(140) { [weak self] ctx in guard let self else { return }; CockpitPaint.boostUnder(ctx, down: self.down, burning: self.burning) }
-      ring = add(106) { [weak self] ctx in guard let self else { return }; CockpitPaint.chargeRing(ctx, lit: self.lit, needs: self.charge == nil ? 0 : key.button.needs) }
+      ring = add(106) { [weak self] ctx in guard let self else { return }; CockpitPaint.chargeRing(ctx, lit: self.lit, needs: self.charge == nil ? 0 : key.button.needs, ready: self.ready) }
       duct = add(84) { [weak self] ctx in CockpitPaint.turbineDuct(ctx, ready: self?.ready ?? true) }
       wheel = add(72) { [weak self] ctx in CockpitPaint.blades(ctx, ready: self?.ready ?? true) }
       flame = add(72) { ctx in CockpitPaint.flame(ctx) }
@@ -344,8 +351,10 @@ final class StillLayer: CALayer {
   private var full: Double { charge ?? 1 }
   private(set) var lit = CockpitPaint.lights
   var ready: Bool { full > 0 && full >= key.button.needs - 1e-6 }
-  private var burning: Bool { down && full > 0 }
-  private var turning: Bool { down && (key.button.look == .tire || key.button.look == .boost && full > 0) }
+  /// Whether the turbine burns, as in the game: from the press on once it is ready, and then until it is let
+  /// go or empty.
+  private(set) var burning = false
+  private var turning: Bool { burning || down && key.button.look == .tire }
   /// Whether anything still moves on it.
   var moves: Bool { turning || speed > 0 }
 
@@ -353,11 +362,12 @@ final class StillLayer: CALayer {
     guard self.down != down || self.charge != charge else { return }
     let was = (down: self.down, charged: self.charge != nil, lit: lit, ready: ready, burning: burning)
     self.down = down; self.charge = charge
+    burning = key.button.look == .boost && down && full > 0 && (burning || ready)
     lit = Int((full * Double(CockpitPaint.lights)).rounded())
     let changed = was.down != down
     if key.button.look == .boost {
       if changed || was.burning != burning { under?.setNeedsDisplay() }
-      if was.lit != lit || was.charged != (charge != nil) { ring?.setNeedsDisplay() }
+      if was.lit != lit || was.charged != (charge != nil) || was.ready != ready { ring?.setNeedsDisplay() }
       if was.ready != ready { duct?.setNeedsDisplay(); wheel?.setNeedsDisplay() }
       if was.ready != ready || was.burning != burning { over?.setNeedsDisplay() }
     } else if changed { under?.setNeedsDisplay(); over?.setNeedsDisplay() }
@@ -371,7 +381,7 @@ final class StillLayer: CALayer {
   }
   /// The next frame of the wheel, `dt` seconds after the last one.
   func step(_ dt: Double, now: CFTimeInterval) {
-    speed = CockpitPaint.spin(key.button.look, speed, down: down, charge: charge, dt: dt)
+    speed = CockpitPaint.spin(key.button.look, speed, turning: turning, dt: dt)
     angle = (angle + speed * dt).truncatingRemainder(dividingBy: 360)
     move(now)
   }
@@ -424,11 +434,11 @@ final class StillLayer: CALayer {
   }
   func restyle() { art.forEach { $0.restyle() } }
 
-  /// The button of the nearest key round `p`, if one is within reach. Its console is all a thumb needs to
-  /// find: `anywhere` drops the reach.
+  /// The button of the key whose edge is nearest to `p`, if one is within reach: the small one of two never
+  /// loses its rim to the large one. Its console is all a thumb needs to find: `anywhere` drops the reach.
   func at(_ p: CGPoint, among side: [BigKey]? = nil, anywhere: Bool = false) -> Int? {
-    func away(_ key: BigKey) -> CGFloat { hypot(p.x - key.center.x, p.y - key.center.y) }
-    guard let nearest = (side ?? keys).min(by: { away($0) < away($1) }), anywhere || away(nearest) < nearest.radius + 12 else { return nil }
+    func away(_ key: BigKey) -> CGFloat { hypot(p.x - key.center.x, p.y - key.center.y) - key.radius }
+    guard let nearest = (side ?? keys).min(by: { away($0) < away($1) }), anywhere || away(nearest) < 12 else { return nil }
     return nearest.button.button
   }
   func press(_ button: Int) {

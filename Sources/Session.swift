@@ -208,6 +208,36 @@ struct LinkPresses {
   }
 }
 
+/// A gamepad connected to the phone. When a list opens or closes, a button still down on it belongs to what
+/// was there before and counts again once it was let go. Sticks and triggers are positions and count at once,
+/// except on a list, where the left stick is the arrows.
+struct PhysicalPad {
+  private var last = Controls(), held = Set<Int>(), pushed = false, arrow: Int?
+  private static func push(_ c: Controls) -> Double { max(abs(c.axes[0]), abs(c.axes[1])) }
+  mutating func hold() {
+    held = Set(last.buttons.indices.filter { $0 != 6 && $0 != 7 && last.buttons[$0] > 0.5 })
+    pushed = Self.push(last) >= 0.4
+    arrow = nil
+  }
+  mutating func route(_ c: Controls) -> Controls {
+    last = c
+    held = held.filter { c.buttons[$0] > 0.5 }
+    if Self.push(c) < 0.4 { pushed = false }
+    var out = c
+    for i in held { out.buttons[i] = 0 }
+    return out
+  }
+  /// The left stick as arrows: the stronger direction from 0.6 on, until that push falls below 0.4.
+  mutating func arrows(_ routed: Controls) -> Controls {
+    let x = routed.axes[0], y = routed.axes[1], ways = [(12, -y), (13, y), (14, -x), (15, x)]
+    if let now = arrow, ways[now - 12].1 < 0.4 { arrow = nil }
+    if arrow == nil, !pushed, let way = ways.max(by: { $0.1 < $1.1 }), way.1 >= 0.6 { arrow = way.0 }
+    var out = routed
+    if let arrow { out.buttons[arrow] = 1 }
+    return out
+  }
+}
+
 enum SeatStore {
   static func read(_ key: String) -> String? {
     let q: [String: Any] = [
@@ -578,6 +608,8 @@ extension PeerLink: NegotiatingPeer {}
   private var relayAsked = false, jsonMotion = false
   /// A relay sent this connection attempt to another relay already (at most one move an attempt).
   private var movedThisAttempt = false, openingMove = false
+  /// The hello of this connection attempt asked for a saved seat.
+  private var askedForSeat = false
   private var peerPings = [UInt16: Double](), nextPeerPing: UInt16 = 0
 
   // State follows ownership rather than duplicating the socket/candidate flags.
@@ -785,7 +817,9 @@ extension PeerLink: NegotiatingPeer {}
     task.maximumMessageSize = 262144
     task.resume()
     logOpen()
-    sendRaw(hello(for: p))
+    let greeting = hello(for: p)
+    askedForSeat = greeting["resume"] != nil
+    sendRaw(greeting)
     receive(task, current)
     fallbackTimer?.invalidate()
     fallbackTimer = nil
@@ -958,6 +992,15 @@ extension PeerLink: NegotiatingPeer {}
               return
             }
             onComputers?(tr("That computer no longer remembers this phone. Scan its code again."))
+          }
+          // The saved seat ran out during a longer break, but the code is still good: join with it once
+          // more, as a new player. That hello asks for no seat, so a second refusal ends the attempt.
+          if code == "invalid_resume", !ready, askedForSeat {
+            SeatStore.write(cacheKey, nil); resume = nil
+            record("The saved seat expired. Joining again with the same code.")
+            openingMove = movedThisAttempt // Still the same attempt: at most one move to another relay.
+            open()
+            return
           }
           // Known refusals keep the app's words and next step; only unknown codes use host text.
           let mapped = ConnectionIssue.server(code, computer: computerName, message: frame["message"] as? String)
@@ -1214,6 +1257,8 @@ extension PeerLink: NegotiatingPeer {}
     fallbackTimer?.invalidate()
     socket?.cancel(with: .goingAway, reason: nil)
     pairing = fallback
+    // A seat kept at the computer's own address means nothing on the relay.
+    if fallback.computerAddress == nil { resume = SeatStore.read(cacheKey) }
     showIssue(.make(localDenied ? "L1" : network == "cellular" ? "L4" : "L2", computer: computerName))
     record("Direct connection did not answer; trying controller.plus.", code: localDenied ? "L1" : "L2")
     open()

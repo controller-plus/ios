@@ -30,8 +30,9 @@ struct CockpitButton: Equatable {
   var look = Look.plain
   /// From this charge on the button works and lights up; 0 when it always works.
   var needs = 0.0
-  /// The triggers are the pedals, START has its own key and the arrows belong to menus.
-  static let usable: Set<Int> = [0, 1, 2, 3, 4, 5, 8, 10, 11]
+  /// The triggers are the pedals, START has its own key, the arrows belong to menus, and a stick's click
+  /// has no key on the wheel or the flight stick.
+  static let usable: Set<Int> = [0, 1, 2, 3, 4, 5, 8]
   static func index(_ id: Any?) -> Int? { StandardControls.index(id as? String).flatMap { usable.contains($0) ? $0 : nil } }
 }
 extension CockpitButton {
@@ -62,6 +63,19 @@ extension Cockpit {
     }
     self.init(left: side(raw["left"]), right: side(raw["right"]))
     if left.isEmpty && right.isEmpty { return nil }
+  }
+  /// The game's lines on the display, without a meter that a button's own ring shows now: games keep sending
+  /// it as text (`BOOST [####------]`) for older apps. Nil when nothing else is left.
+  func lines(_ lcd: [String]?, charge: [Int: Double]?) -> [String]? {
+    guard let lcd, let charge else { return lcd }
+    let ringed = (left + right).filter { $0.look == .boost && charge[$0.button] != nil }.map { $0.label.uppercased() }
+    let kept = lcd.filter {
+      let line = $0.trimmingCharacters(in: .whitespaces)
+      guard line.hasSuffix("]"), let bracket = line.range(of: " [", options: .backwards) else { return true }
+      let bar = line[bracket.upperBound...].dropLast()
+      return bar.isEmpty || !bar.allSatisfy { $0 == "#" || $0 == "-" } || !ringed.contains(line[..<bracket.lowerBound].uppercased())
+    }
+    return kept.isEmpty && !lcd.isEmpty ? nil : kept
   }
 }
 

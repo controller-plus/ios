@@ -259,6 +259,21 @@ final class JoinLinkTests: XCTestCase {
     XCTAssertEqual(m.sockets[1].hello?["token"] as? String, Self.relayToken)
   }
 
+  /// The relay would refuse a seat kept at the computer's own address, and with it a code that is good.
+  @MainActor func testTheRelayIsOnlyAskedForASeatItGave() async throws {
+    let atTheComputer = "wss://192.168.1.20:49401/ws/DESK42#" + Self.pin, onTheRelay = "wss://controller.plus/relay/ws/WXYZ#system-trust"
+    defer { SeatStore.write(atTheComputer, nil); SeatStore.write(onTheRelay, nil) }
+    for kept in [nil, "relay-seat"] {
+      SeatStore.write(atTheComputer, "computer-seat"); SeatStore.write(onTheRelay, kept)
+      let m = LinkSockets(), s = m.session
+      defer { s.close() }
+      m.replies["wss://controller.plus/relay/ws"] = [welcome]
+      try s.join(Self.newLink, name: "Ada")
+      try await until(6) { s.ready }
+      XCTAssertEqual(m.sockets.map { $0.hello?["resume"] as? String }, ["computer-seat", kept])
+    }
+  }
+
   @MainActor func testAOneThirteenAppJoinsAJLinkThroughTheRelay() async throws {
     // What every app before this one makes of a /j link: controller.plus is the computer.
     let old = try Pairing(originLink: Self.newLink)

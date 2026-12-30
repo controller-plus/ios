@@ -21,12 +21,14 @@ private final class LifecycleSocket: SessionCandidate, @unchecked Sendable {
     }
     throw NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
   }
-  var events: [[String: Any]] {
+  private var texts: [[String: Any]] {
     sent.compactMap { message in
       guard case let .string(text) = message else { return nil }
       return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
-    }.filter { $0["type"] as? String == "event" }
+    }
   }
+  var events: [[String: Any]] { texts.filter { $0["type"] as? String == "event" } }
+  var hello: [String: Any]? { texts.first { $0["type"] as? String == "hello" } }
 }
 
 final class ConnectionLifecycleTests: XCTestCase {
@@ -285,6 +287,68 @@ final class ConnectionLifecycleTests: XCTestCase {
         XCTAssertEqual(f.peer.sentInput.count + f.peer.sentReliable.count, peerCount)
         s.close()
       }
+    }
+  }
+
+  /// A seat is kept for five minutes. After a longer break the code is still good: the phone joins with it
+  /// once more by itself, as a new player, and shows nothing of it.
+  @MainActor func testAnExpiredSeatJoinsOnceMoreWithTheSameInvitation() async throws {
+    let token = String(repeating: "t", count: 24), secret = String(repeating: "s", count: 43)
+    let computer = RememberedComputer(id: "expired-" + UUID().uuidString, name: "Review", os: "macOS", host: "127.0.0.1", port: 49639,
+      path: "/ws", fingerprint: PinFixtures.leafPin, origin: "http://127.0.0.1:49631", lastUsed: Date())
+    ComputerStore.save(computer, secret: secret)
+    addTeardownBlock { @MainActor in ComputerStore.remove(computer.id) }
+    let expired = #"{"v":1,"type":"error","code":"invalid_resume","message":"Scan the current game QR."}"#
+    let invitations: [(what: String, start: (ControllerSession) throws -> Void)] = [
+      ("a scanned game", { try $0.join("https://controller.plus/join#v=1&room=SEAT15&token=" + token, name: "Ada", method: "qr") }),
+      ("a game on this Wi-Fi", { try $0.join("http://127.0.0.1:49581/#v=1&room=SEAT15&token=" + token, name: "Ada") }),
+      ("a remembered computer", { try $0.connect(to: computer, name: "Ada") }),
+    ]
+    for (what, start) in invitations {
+      let s = ControllerSession(observeNetwork: false, automaticHeartbeat: false)
+      var sockets = [LifecycleSocket](), failures = [String]()
+      // N6 and N3 say that the phone is connecting, G1 that it waits for the game.
+      s.onIssue = { if let issue = $0, !["N6", "N3", "G1"].contains(issue.code) { failures.append(issue.code) } }
+      s.socketFactory = { _, _ in let socket = LifecycleSocket(); sockets.append(socket); return socket }
+      try start(s)
+      let p = try XCTUnwrap(s.pairing), key = p.endpoint.absoluteString + "/" + p.room + "#" + (p.fingerprint ?? "system-trust")
+      defer { s.close(); SeatStore.write(key, nil) }
+      func resume(_ n: Int) -> String? { sockets[n].hello?["resume"] as? String }
+      func welcome(_ n: Int, player: String, seat: String) async throws {
+        sockets[n].incoming = [#"{"v":1,"type":"welcome","role":"player","playerId":"\#(player)","wire":1,"resume":"\#(seat)"}"#]
+        try await until { s.ready }
+      }
+      try await welcome(0, player: "p1", seat: "first-seat")
+
+      // The phone slept longer than the seat was kept.
+      s.suspend(); s.resumeConnection()
+      XCTAssertEqual(resume(1), "first-seat", what)
+      sockets[1].incoming = [expired]
+      try await until { sockets.count == 3 }
+      XCTAssertTrue(sockets[1].closed, what)
+      XCTAssertNil(resume(2), what)
+      for part in ["room", "token"] { XCTAssertEqual(sockets[2].hello?[part] as? String, sockets[0].hello?[part] as? String, what) }
+      XCTAssertEqual((sockets[2].hello?["pairing"] as? [String: String])?["id"], (sockets[0].hello?["pairing"] as? [String: String])?["id"], what)
+      XCTAssertNil(SeatStore.read(key), what)
+      try await welcome(2, player: "p4", seat: "second-seat")
+      XCTAssertEqual(s.playerID, "p4", what)
+      XCTAssertEqual(SeatStore.read(key), "second-seat", what)
+
+      // Left, and joined again after a longer break: the same.
+      s.close(); try start(s)
+      XCTAssertEqual(resume(3), "second-seat", what)
+      sockets[3].incoming = [expired]
+      try await until { sockets.count == 5 }
+      XCTAssertNil(resume(4), what)
+      XCTAssertEqual(failures, [], what)
+      XCTAssertEqual(s.journal.steps.filter { $0.text == "The saved seat expired. Joining again with the same code." }.count, 2, what)
+
+      // Refused once more: that is the answer.
+      sockets[4].incoming = [expired]
+      try await until { s.closed }
+      XCTAssertEqual(failures, ["S3"], what)
+      try await Task.sleep(for: .milliseconds(50))
+      XCTAssertEqual(sockets.count, 5, what)
     }
   }
 

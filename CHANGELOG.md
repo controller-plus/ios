@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.1 (2026-12-31)
+
+- Scanning a game again after a longer break works on the first try.
+- **BOOST shows when it is ready.** Its lights stay grey until there is enough to start, then they turn blue.
+- **Game menus start clean.** A button you still hold when a menu opens or closes does nothing until you press it again. The gas starts at zero in every new round, and the throttle stays where you left it.
+- **A gamepad connected to your phone works the game's menu.** Move with the arrows or the left stick, choose with the bottom button and go back with the right one.
+- **DISCONNECT** on the wheel and the flight stick works when you lift your finger, so you can still slide off it.
+- The words on a game's big buttons are easy to read on every look and fit in every language. Each button works right up to its edge.
+- VoiceOver reads the explanation of a menu row together with the row.
+- For game developers: while the lights around a BOOST button show its charge, the display leaves out your `BOOST [####------]` line. You can keep sending it for older apps. A big button can be one of the four face buttons, L, R or SELECT.
+
 ## 2.1.0 (2026-12-30)
 
 - **Big buttons for racing and flying.** A game can now put one or two large buttons beside the pedals. The arrows and the small buttons make room for them. In [Car Demo](https://controller.plus/play#game=car-demo), **DRIFT** is next to the brake and **BOOST** is next to the gas. The lights around BOOST show how much you have left.

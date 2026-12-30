@@ -88,6 +88,8 @@ enum MenuBar {
   /// The hint as text, each key as its mark: "▲▼ MOVE   ◀▶ CHANGE   ✓ OK   ↩ BACK".
   var navigationHint: String { LCDPiece.text(navigationPieces) }
   var title: String
+  /// What VoiceOver reads for a row: its number, its words and its value.
+  func spoken(_ index: Int) -> String { "\(index + 1). " + rows[index].shownTitle + (rows[index].value.map { ", " + $0() } ?? "") }
   /// The title as shown when it is a name (a computer's), not this app's words.
   var label: String?
   /// The names in `label`, drawn in capitals by the name rule.
@@ -302,7 +304,8 @@ final class LCDScreen: UIView {
     addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(drag(_:))))
     timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
       Task { @MainActor in
-        guard let self, self.menu != nil || self.message != nil else { return }
+        // On a game's own list nothing blinks: it is drawn again only when it changes.
+        guard let self, self.menu?.isGames != true, self.menu != nil || self.message != nil else { return }
         self.blink.toggle()
         self.setNeedsDisplay()
       }
@@ -429,9 +432,10 @@ final class LCDScreen: UIView {
     setNeedsDisplay()
     scheduleRepeat(after: LookColour.repeatEvery)
   }
-  /// A row of a game's own list was picked: it shows as chosen at once, and the game hears which.
-  private func choose(_ row: Int) {
-    guard let menu, let onChoose = menu.onChoose, menu.rows.indices.contains(row) else { return }
+  /// A row of a game's own list was picked: it shows as chosen at once, and the game hears which. The list
+  /// may have changed since that row was shown; then nothing is chosen.
+  private func choose(_ row: Int, titled title: String) {
+    guard let menu, let onChoose = menu.onChoose, menu.rows[safe: row]?.title == title else { return }
     menu.cursor = row
     PressFeedback.press(.small)
     setNeedsDisplay()
@@ -465,20 +469,29 @@ final class LCDScreen: UIView {
     }
   }
   private var touchStart: CGPoint?
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { touchStart = touches.first?.location(in: self) }
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touchStart = nil }
+  /// The row of a game's own list that the finger went down on.
+  private var touchedRow: (index: Int, title: String)?
+  private func row(at p: CGPoint) -> Int? { rowRects.first { $0.value.contains(p) }?.key }
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    touchStart = touches.first?.location(in: self)
+    touchedRow = nil
+    if let menu, menu.isGames, message == nil, let start = touchStart, let index = row(at: start), let touched = menu.rows[safe: index] { touchedRow = (index, touched.title) }
+  }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touchStart = nil; touchedRow = nil }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let p = touches.first?.location(in: self), let start = touchStart else { return }
-    touchStart = nil
-    // A row of a game's own list is chosen where the finger went down and came up.
-    if menu?.isGames == true, message == nil, let row = rowRects.first(where: { $0.value.contains(p) && $0.value.contains(start) })?.key { return choose(row) }
+    let touched = touchedRow
+    touchStart = nil; touchedRow = nil
+    // A row of a game's own list is chosen when the finger lifts on the row it went down on. When the list
+    // scrolled or changed under the finger, that row is gone and nothing is chosen.
+    if let touched, message == nil, row(at: p) == touched.index { return choose(touched.index, titled: touched.title) }
     // Only a tap picks a row; a drag scrolls.
     guard hypot(p.x - start.x, p.y - start.y) < 10 else { return }
     if diagnosticCode != nil, menu == nil || p.y < line { onStatus?(); return }
     if menu == nil, message == nil, practice == nil, let action = prompt?.action { Haptics.shared.play(.small); action(); return }
     guard let menu else { onStatus?(); return }
     if message != nil { clearMessage(); return }
-    guard !menu.isGames, let row = rowRects.first(where: { $0.value.contains(p) })?.key else { return }
+    guard !menu.isGames, let row = self.row(at: p) else { return }
     let selected = menu.cursor == row
     if !selected {
       menu.cursor = row
@@ -549,7 +562,8 @@ final class LCDScreen: UIView {
       // list before it, which may have been longer.
       accessibilityElements = rowRects.filter { menu.rows.indices.contains($0.key) }.sorted { $0.key < $1.key }.map { index, rect in
         let e = RowElement(accessibilityContainer: self), row = menu.rows[index]
-        e.accessibilityLabel = "\(index + 1). " + row.shownTitle + (row.value.map { ", " + $0() } ?? "")
+        e.accessibilityLabel = menu.spoken(index)
+        e.accessibilityHint = row.shownHelp
         if index == menu.cursor { e.accessibilityValue = linkStatus.accessibleStatus }
         e.accessibilityIdentifier = "lcd-row"
         var traits: UIAccessibilityTraits = row.adjustable ? .adjustable : .button
@@ -557,7 +571,7 @@ final class LCDScreen: UIView {
         e.accessibilityTraits = traits
         e.accessibilityFrameInContainerSpace = rect
         e.activate = { [weak self] in
-          if menu.isGames { self?.choose(index); return }
+          if menu.isGames { self?.choose(index, titled: row.title); return }
           let selected = menu.cursor == index
           menu.cursor = index
           if selected && !row.adjustable { self?.perform(1) } else { self?.setNeedsDisplay() }

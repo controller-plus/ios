@@ -69,6 +69,7 @@ import UIKit
   private var temporaryNotice: LCDNotice?
   private var temporaryNoticeDeadline: TimeInterval = 0
   private var selectWasDown = false
+  private var physical = PhysicalPad()
   private var welcomeTimer: Timer?, motionStatusTimer: Timer?
   private var motionDenied = false
   private var motionSamples = MotionSamples()
@@ -168,7 +169,9 @@ import UIKit
       if let message { status.text = message; showNotice(message,seconds:4) }
     }
     pad.onInput = { [weak self] c in
-      guard let self else { return }
+      // Off the screen (the wheel or flight stick is in its place) the pad has no say: a key of its list that is
+      // let go late, by VoiceOver or by a slow thumb, would put the other controller's gas or throttle to zero.
+      guard let self, pad.superview != nil else { return }
       guard !inputPaused, presentedViewController == nil else { return }
       let outbound = linkPresses.route(c, paused: padLinkPaused)
       if consumeDisconnect(c) { return }
@@ -178,7 +181,7 @@ import UIKit
       if practice != nil { return practiceInput(c) }
       guard let outbound else { return }
       menuPrevious = c
-      if gameMenu != nil { return sendMenuKeys(outbound) }
+      if gameMenu != nil { return sendMenuKeys(Self.gameMenuKeys(outbound, checkAtBottom: pad.labelSet.confirmsAtBottom)) }
       played(outbound)
       session.controls.axes = outbound.axes
       if tilt, let tiltValue { session.controls.axes[0] = tiltValue }
@@ -283,7 +286,7 @@ import UIKit
     NotificationCenter.default.addObserver(
       forName: .GCControllerDidConnect, object: nil, queue: .main
     ) { [weak self] _ in Task { @MainActor in self?.physicalControllers() } }
-    NotificationCenter.default.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.session.neutral(); self?.pad.reset() } }
+    NotificationCenter.default.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.physical = PhysicalPad(); self?.session.neutral(); self?.pad.reset() } }
     physicalControllers()
     applyPadStyle()
     // The player's own Button letters choice (letters or shapes) shows from the first frame,
@@ -1062,7 +1065,7 @@ import UIKit
     gameMenu = nil
     refreshDisconnectKeys()
     menuPrevious = Controls()
-    session.neutral()
+    letGo()
     pad.reset()
     pad.attract = false
     enterConsole()
@@ -1071,6 +1074,13 @@ import UIKit
     lcd.menu = menu
     lcd.flash()
     applyOrientation()
+  }
+  /// A list opens or closes, the phone's own or a game's. Nothing held before it counts after it, on the
+  /// phone or on a connected gamepad, and the game hears a controller at rest at once.
+  private func letGo() {
+    physical.hold()
+    tiltValue = nil
+    session.neutral()
   }
   /// Menus get a big screen: the controller turns into the console shape; wheel and flight hand
   /// over to it until the menu closes. `game`: the list on it is the game's own.
@@ -1116,6 +1126,7 @@ import UIKit
     session.settings.changed()
     lcd.menu = nil
     lcd.noticesSuspended = false
+    letGo()
     // The game has its own list open: that takes the screen back.
     if wantedGameMenu != nil { return refreshGameMenu() }
     leaveConsole()
@@ -1162,7 +1173,7 @@ import UIKit
     guard let list = wantedGameMenu else {
       guard gameMenu != nil else { return }
       gameMenu = nil
-      session.neutral()
+      letGo()
       pad.screen.menu = nil
       pad.screen.noticesSuspended = false
       leaveConsole()
@@ -1173,47 +1184,52 @@ import UIKit
     let opens = gameMenu == nil, moved = gameMenu?.at != list.at
     gameMenu = list
     if opens {
-      session.neutral()
+      // Another shape was chosen in the phone's menu while the Remote waited behind it. It goes now, not when
+      // the list closes: its motion would go on under the list.
+      if surface is RemoteView { removeSurface() }
+      letGo()
       pad.reset()
       pad.attract = false
       enterConsole(game: true)
       pad.screen.noticesSuspended = true
       pad.screen.clearMessage()
     }
-    pad.screen.menu = LCDMenu(list) { [weak self] row in
+    let menu = LCDMenu(list) { [weak self] row in
       // The phone shows the row as chosen at once; what it does is up to the game.
       self?.gameMenu?.at = row
       self?.session.event("menu", ["row": row])
     }
+    pad.screen.menu = menu
     if opens {
       pad.screen.flash()
       UIAccessibility.post(notification: .screenChanged, argument: nil)
     } else if moved {
-      UIAccessibility.post(notification: .announcement, argument: "\(list.at + 1). " + list.rows[list.at].label)
+      UIAccessibility.post(notification: .announcement, argument: [menu.spoken(list.at), list.rows[list.at].help].compactMap { $0 }.joined(separator: ", "))
     }
   }
   /// What the menu pad sends while a game's list is on it: the check is button 0 and the back arrow
   /// button 1 wherever they stand on this phone, START is 9 and the arrows are 12 to 15. Nothing else.
   static func gameMenuKeys(_ c: Controls, checkAtBottom: Bool) -> Controls {
     var out = Controls()
+    out.at = c.at
     for i in [9, 12, 13, 14, 15] { out.buttons[i] = c.buttons[i] }
     out.buttons[0] = c.buttons[checkAtBottom ? 0 : 1]
     out.buttons[1] = c.buttons[checkAtBottom ? 1 : 0]
     return out
   }
-  private func sendMenuKeys(_ c: Controls) {
-    let keys = Self.gameMenuKeys(c, checkAtBottom: pad.labelSet.confirmsAtBottom)
+  private func sendMenuKeys(_ keys: Controls) {
     played(keys)
     session.controls.axes = keys.axes
     session.controls.buttons = keys.buttons
-    session.sendInput(at: c.at)
+    session.sendInput(at: keys.at)
   }
-  /// The throttle lever stays where the player left it while the menu, Control Center or a dropped
-  /// connection lets go of everything, so the game gets its position again afterwards.
   /// In the older drawing view everybody but the artist watches: the game's picture is the whole one.
   private var watchesDrawing: Bool { latestView["kind"] as? String == "drawing" && latestView["artist"] as? Bool != true }
+  /// The throttle lever stays where the player left it while the menu, Control Center or a dropped
+  /// connection lets go of everything, so the game gets its position again afterwards. Only the flight
+  /// stick on the screen speaks for its lever.
   private func resendThrottle() {
-    if settingsMenu == nil, gameMenu == nil, let flight = surface as? FlightView { flight.restoreThrottle(flight.throttle) }
+    if settingsMenu == nil, gameMenu == nil, let flight = surface as? FlightView, !flight.isHidden, flight.superview != nil { flight.restoreThrottle(flight.throttle) }
   }
   private func legacyComputers() {
     let panel = ComputersPanel()
@@ -1459,6 +1475,7 @@ import UIKit
     // Input first: restoring the throttle sends it, so after the settings close the game has the
     // lever's position again instead of the neutral input the open settings sent.
     next.onInput = { [weak self] c in self?.surfaceInput(c) }
+    (next as? DrawnSurface)?.onDisconnect = { [weak self] in self?.leave(considerReview: true) }
     if let flight = next as? FlightView { flight.restoreThrottle(savedThrottle) }
     pad.mirror = next
     content.addSubview(next)
@@ -1470,11 +1487,19 @@ import UIKit
     applyOrientation()
     view.setNeedsLayout()
   }
-  /// SELECT belongs to the phone while the game is absent; never forward it as game input.
-  private func consumeDisconnect(_ c: Controls) -> Bool {
+  /// On the home SELECT is SCAN QR.
+  private func consumeScan(_ c: Controls) -> Bool {
     let down = c.buttons[8] > 0.5, fresh = down && !selectWasDown
     selectWasDown = down
-    if currentKind == "entry", !session.ready, settingsMenu == nil, practice == nil, fresh { scan(); return true }
+    guard fresh, currentKind == "entry", !session.ready, settingsMenu == nil, practice == nil else { return false }
+    scan(); return true
+  }
+  /// The Gamepad's SELECT belongs to the phone while the game is absent; never forward it as game input.
+  /// Only the key that says DISCONNECT leaves: the wheel and the flight stick have their own way out
+  /// (`onDisconnect`), and a connected gamepad has no such key.
+  private func consumeDisconnect(_ c: Controls) -> Bool {
+    let fresh = c.buttons[8] > 0.5 && !selectWasDown
+    if consumeScan(c) { return true }
     guard disconnectAvailable, fresh else { return false }
     leave(considerReview: true); return true
   }
@@ -1482,7 +1507,7 @@ import UIKit
   /// throttle never change a value. Otherwise input goes to the game.
   private func surfaceInput(_ c: Controls) {
     let outbound = linkPresses.route(c, paused: padLinkPaused, lever: surface?.mode == .flight ? 7 : nil)
-    if consumeDisconnect(c) { return }
+    if consumeScan(c) { return }
     guard !inputPaused, presentedViewController == nil else { return }
     // Under a game's own list the wheel or flight stick is out of sight and sends nothing.
     if gameMenu != nil { return }
@@ -1511,7 +1536,10 @@ import UIKit
   private func removeSurface() {
     guard let current = surface else { return }
     if let remote = current as? RemoteView { savedRemotePage = remote.selectedPage }
+    // Nothing of it goes on: a throttle that keeps its place would reach the game from the next controller.
+    current.onInput = nil
     current.reset()
+    session.neutral()
     if current.mode == .remote { session.clearMotionIssue() }
     remoteMotionEpoch += 1
     remoteMotion.pause()
@@ -1696,6 +1724,8 @@ import UIKit
     if (latestView["kind"] as? String) != (v["kind"] as? String)
       || (latestView["phase"] as? String) != (v["phase"] as? String)
     {
+      // A gas that stays ends with the round, or the next car drives off by itself.
+      (surface as? WheelView)?.dropGas()
       session.neutral()
       pad.reset()
       // The throttle has no spring: its lever still stands where it was, so the game gets it again.
@@ -3077,12 +3107,15 @@ import UIKit
       let degrees = wrapDegrees(angle-level-MotionSettings.wheelCentre)
       let raw = max(-1, min(1, degrees / max(10, MotionSettings.wheelRange/2)))
       let dz = MotionSettings.deadzone
-      let value = abs(raw) <= dz ? 0 : (raw < 0 ? -1 : 1) * (abs(raw)-dz)/(1-dz)
-      tiltValue = value
-      session.controls.axes[0] = value
-      if touchingController { played(session.controls) }
-      session.sendInput(at:data.timestamp*1000)
+      steer(abs(raw) <= dz ? 0 : (raw < 0 ? -1 : 1) * (abs(raw)-dz)/(1-dz), at:data.timestamp*1000)
     }
+  }
+  /// The phone was turned: the Gamepad steers with it.
+  func steer(_ value: Double, at: Double?) {
+    tiltValue = value
+    session.controls.axes[0] = value
+    if touchingController { played(session.controls) }
+    session.sendInput(at:at)
   }
   private func physicalControllers() {
     for controller in GCController.controllers() {
@@ -3112,17 +3145,23 @@ import UIKit
     }
   }
   /// A gamepad connected to the phone does what the drawn controls do: it drives the open menu, the home, practice or the game.
-  func physicalInput(_ c: Controls) {
+  /// On a game's own list it is the menu pad and sends nothing else: the bottom button is the check, the right one is back.
+  func physicalInput(_ raw: Controls) {
+    let c = physical.route(raw)
     guard !inputPaused, presentedViewController == nil else { return }
-    if consumeDisconnect(c) { return }
+    if consumeScan(c) { return }
     if settingsMenu != nil { return proPageOpen ? () : menuInput(c) }
     if bay.active && bay.mode == .pair { return homeInput(c) }
     if practice != nil { return practiceInput(c) }
     guard gameSurface?.connectionSuspended != true else { return session.neutral() }
     menuPrevious = c
+    if gameMenu != nil { return sendMenuKeys(Self.gameMenuKeys(physical.arrows(c), checkAtBottom: true)) }
     session.controls.axes = c.axes
     session.controls.buttons = c.buttons
     played(session.controls)
+    // A gamepad reports all of itself each time: the back key that closed a menu, let go later, must not pull the
+    // flight stick's lever to zero.
+    (surface as? FlightView)?.keepThrottle(in: &session.controls)
     session.sendInput()
   }
   /// A shiny look on the controller follows the phone's tilt while the app is in front, effects are

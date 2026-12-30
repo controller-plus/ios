@@ -471,7 +471,7 @@ enum Kit {
     if legendHidden { ctx.restoreGState(); return }
     let letter: CGPath
     switch legend {
-    case .text(let word) where wordSize != nil: letter = Paint.glyphs(word, font: Paint.rounded(wordSize!, .heavy), center: c)
+    case .text(let word) where wordSize != nil: letter = Paint.glyphs(word, font: Paint.rounded(wordSize!, .heavy), center: c, inside: CGSize(width: r * 1.7, height: r * 1.7))
     case .text(let word) where legend.isWord && !ownWord: letter = Paint.keyName(word, font: Paint.rounded(r * (word.count > 4 ? 0.5 : 0.62), .heavy), center: c, radius: r)
     case .text(let label): letter = Paint.glyphs(label, font: Paint.rounded(r * (label.count > 1 ? 0.62 : 1.02), .heavy), center: c, fit: r * 1.7)
     // A shape takes a single letter's place, at that letter's size and stem weight.
@@ -644,7 +644,9 @@ class DrawnSurface: UIView {
   var hidesLegends: Bool { false }
   #endif
   var instruments = GamepadInstruments() { didSet { if oldValue != instruments { instrumentsChanged() } } }
-  func instrumentsChanged() { screen.gameLines = instruments.lcd; big.charge = instruments.charge }
+  func instrumentsChanged() { showGameLines(); big.charge = instruments.charge }
+  /// A meter that a big button shows round itself is not on the display as well.
+  private func showGameLines() { screen.gameLines = cockpit.map { $0.lines(instruments.lcd, charge: instruments.charge) } ?? instruments.lcd }
   /// A game's own big buttons (its view's `cockpit`). They take the places of the arrows, the four
   /// buttons, L, R and SELECT, and the display gets wider. Other buttons under the thumbs: every touch
   /// is let go.
@@ -652,6 +654,7 @@ class DrawnSurface: UIView {
     didSet {
       guard oldValue != cockpit else { return }
       screen.dashReadout = cockpit != nil
+      showGameLines()
       letGo()
       refreshGeometry()
     }
@@ -670,6 +673,8 @@ class DrawnSurface: UIView {
   var onInput: ((Controls) -> Void)?
   var touchAt: Double?
   var onMenu: (() -> Void)?
+  /// The key that says DISCONNECT was tapped: the finger lifted on it while the game was still away.
+  var onDisconnect: (() -> Void)?
   /// The design canvas: 460 units tall and as wide as the screen's shape, so every mode fills
   /// the phone edge to edge like the pad.
   var canvas: CGSize { fit.size }

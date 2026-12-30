@@ -35,23 +35,30 @@ final class WheelView: DrawnSurface, ControlSurface {
   private var buttonsC: CGPoint { gasStays ? rightC : leftC }
   private var crossC: CGPoint { gasStays ? leftC : rightC }
   private var arm: CGFloat { dishR * 0.83 }
-  /// On a narrow screen a little less, so that two keys side by side keep a gap.
-  private var keyR: CGFloat { min(dishR * 0.45, (dishR - 6) / 2 - 1) }
   /// The pedals end where their printed names still fit below them (a 12-unit lip, then 6).
   private var pedalBottom: CGFloat { min(432 + dy, hardware.maxY - 38) }
   private var brakeRect: CGRect { CGRect(x: hardware.minX + 14, y: pedalBottom - 243, width: pedalW, height: 243) }
   private var gasRect: CGRect { CGRect(x: hardware.maxX - 14 - pedalW, y: pedalBottom - 243, width: pedalW, height: 243) }
-  /// Four keys in a tall diamond: each is wider than a thumb, and the whole console is theirs.
-  private var keyReach: CGSize { CGSize(width: dishR - keyR - 6, height: min(dishR * 1.08, fieldB - keyR - 6)) }
+  /// Four keys in a tall diamond: each is wider than a thumb, and the whole console is theirs. On a narrow
+  /// screen and in a short window they get smaller, so that four units always stay between two of them.
+  private var diamond: (keyR: CGFloat, reach: CGSize) {
+    var r = min(dishR * 0.45, (dishR - 6) / 2 - 1)
+    while true {
+      let reach = CGSize(width: dishR - r - 6, height: min(dishR * 1.08, fieldB - r - 6))
+      if r < 8 || min(hypot(reach.width, reach.height), reach.width * 2, reach.height * 2) >= r * 2 + 4 - 1e-6 { return (r, reach) }
+      r -= 0.5
+    }
+  }
+  private var keyR: CGFloat { diamond.keyR }
   /// Centre and standard button index (0 bottom, 1 right, 2 left, 3 top), as on the gamepad. None on a
   /// game's own wheel.
   private var keys: [(c: CGPoint, index: Int)] {
     guard cockpit == nil else { return [] }
-    let c = buttonsC, d = keyReach
+    let c = buttonsC, d = diamond.reach
     return [(CGPoint(x: c.x, y: c.y + d.height), 0), (CGPoint(x: c.x + d.width, y: c.y), 1), (CGPoint(x: c.x - d.width, y: c.y), 2), (CGPoint(x: c.x, y: c.y - d.height), 3)]
   }
   /// The one dish under them.
-  private var dish: CGRect { let c = buttonsC, h = keyReach.height + keyR + 6; return CGRect(x: c.x - dishR, y: c.y - h, width: dishR * 2, height: h * 2) }
+  private var dish: CGRect { let c = buttonsC, h = diamond.reach.height + keyR + 6; return CGRect(x: c.x - dishR, y: c.y - h, width: dishR * 2, height: h * 2) }
   /// A game's own big buttons, beside the brake and beside the gas.
   private var bigKeys: [[BigKey]] {
     guard let cockpit else { return [] }
@@ -297,9 +304,13 @@ final class WheelView: DrawnSurface, ControlSurface {
       ctx.strokePath()
     }
   }
+  /// The key that says DISCONNECT while the game is away. It is a key of its own and sends nothing.
+  private var wayOut: Target? { disconnects ? cockpit == nil ? .select : .start : nil }
   override func closeChanged() {
-    // START and DISCONNECT share a key on a game's own dash: a finger on one never becomes the other.
-    if cockpit != nil, startDown { targets = targets.filter { $0.value != .start }; startDown = false; update() }
+    // DISCONNECT shares its key with SELECT, or with START on a game's own dash: a finger on one never
+    // becomes the other.
+    let shared = cockpit == nil ? Target.select : .start
+    if targets.values.contains(shared) { targets = targets.filter { $0.value != shared }; selectDown = false; startDown = targets.values.contains(.start); update() }
     selectPart?.setNeedsDisplay()
     startPart?.setNeedsDisplay()
     deck?.setNeedsDisplay()
@@ -673,11 +684,9 @@ final class WheelView: DrawnSurface, ControlSurface {
     for (i, k) in keys.enumerated() { c.buttons[k.index] = keyDown[i] ? 1 : 0 }
     c.buttons[4] = paddleDown[0] ? 1 : 0
     c.buttons[5] = paddleDown[1] ? 1 : 0
-    c.buttons[8] = selectDown ? 1 : 0
-    c.buttons[9] = startDown ? 1 : 0
+    c.buttons[8] = selectDown && wayOut != .select ? 1 : 0
+    c.buttons[9] = startDown && wayOut != .start ? 1 : 0
     big.write(to: &c)
-    // Without the game START is DISCONNECT, which SELECT sends on the regular dash.
-    if cockpit != nil, disconnects { c.buttons[8] = c.buttons[9]; c.buttons[9] = 0 }
     emitInput(c)
   }
 
@@ -797,8 +806,10 @@ final class WheelView: DrawnSurface, ControlSurface {
   private func finish(_ touches: Set<UITouch>, cancelled: Bool = false) {
     touchAt = touches.map { $0.timestamp*1000 }.max()
     defer { touchAt = nil }
+    var leaves = false
     for t in touches {
       guard let target = targets.removeValue(forKey: ObjectIdentifier(t)) else { continue }
+      if !cancelled, target == wayOut, self.target(at: design(t.location(in: self))) == target { leaves = true }
       switch target {
       case .big(let button): if !targets.values.contains(target) { big.release(button); Haptics.shared.play(.release) }
       case .key(let i): keyDown[i] = false; keyParts[i].setNeedsDisplay(); Haptics.shared.play(.release)
@@ -833,6 +844,7 @@ final class WheelView: DrawnSurface, ControlSurface {
       }
     }
     update()
+    if leaves { onDisconnect?() }
   }
   private var pedalLocked = [false,false]
   private func setPedal(gas isGas: Bool, _ value: Double) {

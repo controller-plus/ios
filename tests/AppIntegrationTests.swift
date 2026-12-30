@@ -112,8 +112,8 @@ final class AppIntegrationTests: XCTestCase {
         }
         let epoch = s.peerDrain.epoch
         s.receiveRoomState(["room": ["host": false]])
-        var press = Controls(); press.buttons[8] = 1
-        controller.pad.onInput?(press)
+        if let remote = controller.pad.mirror as? RemoteView { remote.onDisconnect?() }
+        else { var press = Controls(); press.buttons[8] = 1; controller.pad.onInput?(press) }
         XCTAssertEqual(s.connectionState, .stopped)
         XCTAssertTrue(f.relay.closed); XCTAssertTrue(f.candidate.closed); XCTAssertTrue(f.peer.closed)
         XCTAssertNil(s.directUpgrade.attempt); XCTAssertNil(s.retryTask)

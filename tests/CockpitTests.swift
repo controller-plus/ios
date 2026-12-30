@@ -17,6 +17,7 @@ final class CockpitTests: XCTestCase {
     super.setUp()
     hadMode = ControllerMode.ownChosen; ownMode = ControllerMode.own; stays = MotionSettings.gasStays
     MotionSettings.gasStays = true
+    ControllerMode.saved = .gamepad
   }
   override func tearDown() {
     ControllerMode.game = nil
@@ -41,12 +42,13 @@ final class CockpitTests: XCTestCase {
     let cases: [(String, [String])] = [
       (#"{"button":"face.west","label":" DRIFT ","look":"tire"}"#, ["2 DRIFT tire 0.0"]),
       (#"[{"button":"face.south","label":"BOOST","look":"boost","needs":0.3},{"button":"shoulder.left","label":"HORN","look":"fire"}]"#, ["0 BOOST boost 0.3", "4 HORN fire 0.0"]),
-      (#"[{"button":"menu.select","label":"CAMERA"},{"button":"stick.right.press","label":"TENLETTERS"}]"#, ["8 CAMERA plain 0.0", "11 TENLETTERS plain 0.0"]),
+      (#"[{"button":"menu.select","label":"CAMERA"},{"button":"shoulder.right","label":"TENLETTERS"}]"#, ["8 CAMERA plain 0.0", "5 TENLETTERS plain 0.0"]),
       // Two on a side at most, and the wrong ones do not count.
       (#"[{"button":"face.east","label":"A"},{"button":"face.west","label":"B"},{"button":"face.north","label":"C"}]"#, ["1 A plain 0.0", "2 B plain 0.0"]),
       (#"[{"button":"face.east","label":""},7,null,{"button":"face.west","label":"B"},{"button":"face.west","label":"AGAIN"},{"button":"face.north","label":"C"}]"#, ["2 B plain 0.0", "3 C plain 0.0"]),
-      // The triggers are the pedals, START has its own key and the arrows belong to menus.
+      // The triggers are the pedals, START has its own key, the arrows belong to menus and a stick's click has no key there.
       (#"{"button":"trigger.right","label":"GAS"}"#, []), (#"{"button":"trigger.left","label":"BRAKE"}"#, []),
+      (#"{"button":"stick.left.press","label":"CROUCH"}"#, []), (#"[{"button":"stick.right.press","label":"ZOOM"},{"button":"face.west","label":"B"}]"#, ["2 B plain 0.0"]),
       (#"{"button":"menu.start","label":"START"}"#, []), (#"{"button":"dpad.up","label":"UP"}"#, []),
       (#"{"button":"face.middle","label":"GO"}"#, []), (#"{"button":0,"label":"GO"}"#, []), (#"{"label":"GO"}"#, []),
       // A button without a usable name is no button.
@@ -91,10 +93,29 @@ final class CockpitTests: XCTestCase {
     XCTAssertEqual(try read(#"{"face.south":0.74,"shoulder.left":1}"#).charge, [0: 0.74, 4: 1])
     XCTAssertEqual(try read(#"{"face.south":0}"#).charge, [0: 0]); XCTAssertEqual(try read("{}").charge, [:])
     for wrong in [#"{"face.south":1.01}"#, #"{"gas":0.5}"#, "[]", #"{"face.south":1.2}"#, #"{"face.south":-0.1}"#, #"{"face.south":true}"#, #"{"face.south":"0.5"}"#, #"{"face.south":0.5,"dpad.up":0.5}"#,
-      #"{"face.south":0.5,"trigger.right":0.5}"#, #"{"face.south":0,"face.east":0,"face.west":0,"face.north":0,"shoulder.left":0}"#, "[0.5]", "0.5", "null"] {
+      #"{"face.south":0.5,"trigger.right":0.5}"#, #"{"face.south":0.5,"stick.left.press":0.5}"#, #"{"face.south":0,"face.east":0,"face.west":0,"face.north":0,"shoulder.left":0}"#, "[0.5]", "0.5", "null"] {
       XCTAssertNil(try read(wrong).charge, wrong)
       XCTAssertEqual(try read(wrong).lcd, ["128 KM/H"], wrong)
     }
+  }
+  /// Games keep sending the boost as text for older apps. Beside a ring that shows it, that line is left out.
+  @MainActor func testAMeterOnAButtonsRingIsNotOnTheDisplayToo() throws {
+    let bar = "BOOST [####------]", own = [0: 0.4]
+    XCTAssertEqual(Self.car.lines(["128 KM/H", bar, "LAP 2/3"], charge: own), ["128 KM/H", "LAP 2/3"])
+    XCTAssertEqual(Self.car.lines(["128 KM/H", " Boost [----------] "], charge: [0: 0]), ["128 KM/H"])
+    // Only what the ring says now: another meter, more than a meter, a button without a charge or without a ring stays.
+    for (line, charge) in [("NITRO [####------]", own), ("BOOST [####] 40%", own), ("BOOST 40%", own), ("BOOST []", own), ("BOOST[####]", own), ("BOOST [40%]", own), ("[####]", own),
+      (bar, [:]), (bar, [2: 0.4]), ("DRIFT [####------]", [2: 0.4])] as [(String, [Int: Double])] {
+      XCTAssertEqual(Self.car.lines(["128 KM/H", line], charge: charge), ["128 KM/H", line], line)
+    }
+    XCTAssertEqual(Self.car.lines(["128 KM/H", bar], charge: nil), ["128 KM/H", bar])
+    XCTAssertNil(Self.car.lines([bar], charge: own), "with nothing left the display is the phone's own"); XCTAssertNil(Self.car.lines(nil, charge: own))
+    // The wheel shows it that way, and all of it without the game's own buttons.
+    let wheel = WheelView(frame: Self.small)
+    wheel.instruments = GamepadInstruments(try view(#""instruments":{"lcd":["128 KM/H","BOOST [####------]"],"charge":{"face.south":0.4}}"#))
+    XCTAssertEqual(wheel.screen.gameLines, ["128 KM/H", bar])
+    lay(wheel, Self.car); XCTAssertEqual(wheel.screen.gameLines, ["128 KM/H"])
+    lay(wheel, nil); XCTAssertEqual(wheel.screen.gameLines, ["128 KM/H", bar])
   }
   func testAGamesListIsReadWholeOrNotAtAll() throws {
     let whole = try XCTUnwrap(GameMenu(try view(#""menu":{"title":" PAUSED ","rows":["RESUME",{"label":"CHANGE VIEW","value":"BEHIND","help":"Where the camera is."}],"at":1}"#)))
@@ -173,6 +194,21 @@ final class CockpitTests: XCTestCase {
       for gone in ["dpad", "l", "r", "select", "fire", "button1", "button3"] { XCTAssertFalse(shown.contains(name + "." + gone), gone) }
     }
   }
+  /// `view` on a screen of its own with that safe area. The simulator's own counts too, so what the view
+  /// really has is corrected to the screen under test.
+  @MainActor private func stand(_ view: DrawnSurface, on size: CGSize, side: CGFloat, bottom: CGFloat, line: UInt = #line) -> UIWindow {
+    let window = UIWindow(frame: CGRect(origin: .zero, size: size)), holder = UIViewController()
+    window.rootViewController = holder; window.isHidden = false
+    view.frame = holder.view.bounds; holder.view.addSubview(view)
+    let wanted = UIEdgeInsets(top: 0, left: side, bottom: bottom, right: side)
+    for _ in 0..<4 where view.safeAreaInsets != wanted {
+      let now = view.safeAreaInsets, more = holder.additionalSafeAreaInsets
+      holder.additionalSafeAreaInsets = UIEdgeInsets(top: more.top + wanted.top - now.top, left: more.left + wanted.left - now.left, bottom: more.bottom + wanted.bottom - now.bottom, right: more.right + wanted.right - now.right)
+      view.frame = holder.view.bounds; holder.view.layoutIfNeeded(); view.setNeedsLayout(); view.layoutIfNeeded()
+    }
+    XCTAssertEqual(view.safeAreaInsets, wanted, line: line); XCTAssertEqual(view.bounds.size, size, line: line)
+    return window
+  }
   /// Phones with and without a notch, the closed Duo with its camera on either side, the opened one and
   /// iPads. A window of exactly the simulator's own size takes the way that simulator is held, so the
   /// phones here are a point wider.
@@ -181,20 +217,10 @@ final class CockpitTests: XCTestCase {
       (CGSize(width: 667, height: 375), 0, 0, 44), (CGSize(width: 853, height: 393), 59, 21, 155), (CGSize(width: 875, height: 402), 62, 21, 155), (CGSize(width: 957, height: 440), 62, 21, 155),
       (CGSize(width: 678, height: 466), 47, 21, 44), (CGSize(width: 678, height: 466), 84, 21, 44), (CGSize(width: 951, height: 669), 0, 21, 155), (CGSize(width: 1133, height: 744), 0, 21, 155), (CGSize(width: 1376, height: 1032), 0, 20, 155)]
     let slalom = Cockpit(left: [CockpitButton(button: 3, label: "BOOST", look: .boost)], right: [Self.fire, CockpitButton(button: 2, label: "STEADY")])
-    for screen in screens {
+    for screen in screens { try autoreleasepool {
       for (view, name) in [(WheelView(frame: .zero) as DrawnSurface, "wheel"), (FlightView(frame: .zero), "flight")] {
-        let window = UIWindow(frame: CGRect(origin: .zero, size: screen.size)), holder = UIViewController()
-        window.rootViewController = holder; window.isHidden = false
+        let window = stand(view, on: screen.size, side: screen.side, bottom: screen.bottom)
         defer { window.isHidden = true }
-        view.frame = holder.view.bounds; holder.view.addSubview(view)
-        // The simulator's own safe area counts too: what the view really has is corrected to the screen under test.
-        let wanted = UIEdgeInsets(top: 0, left: screen.side, bottom: screen.bottom, right: screen.side)
-        for _ in 0..<4 where view.safeAreaInsets != wanted {
-          let now = view.safeAreaInsets, more = holder.additionalSafeAreaInsets
-          holder.additionalSafeAreaInsets = UIEdgeInsets(top: more.top + wanted.top - now.top, left: more.left + wanted.left - now.left, bottom: more.bottom + wanted.bottom - now.bottom, right: more.right + wanted.right - now.right)
-          view.frame = holder.view.bounds; holder.view.layoutIfNeeded(); view.setNeedsLayout(); view.layoutIfNeeded()
-        }
-        XCTAssertEqual(view.safeAreaInsets, wanted, name); XCTAssertEqual(view.bounds.size, screen.size, name)
         for cockpit in [Self.car, Self.full, slalom, Cockpit(left: [Self.drift]), Cockpit(right: [Self.fire])] {
           lay(view, cockpit)
           let words = (cockpit.left + cockpit.right).map { $0.label }.joined(separator: " ")
@@ -210,6 +236,21 @@ final class CockpitTests: XCTestCase {
         }
         XCTAssertGreaterThan(wide, view.screen.frame.width * 1.15, "\(message): a game's own display is wider")
       }
+    } }
+  }
+  /// In a short window the bar at the bottom takes a large part of the height: the regular keys get smaller
+  /// there, and two of them never touch.
+  @MainActor func testTheRegularKeysNeverTouchInAShortWindow() throws {
+    for (view, name, ids) in [(WheelView(frame: .zero) as DrawnSurface, "wheel", [0, 1, 2, 3]), (FlightView(frame: .zero), "flight", [1, 2, 3])] {
+      for size in [CGSize(width: 560, height: 200), CGSize(width: 720, height: 240), CGSize(width: 1200, height: 240), CGSize(width: 900, height: 300), CGSize(width: 1200, height: 360)] { try autoreleasepool {
+        let window = stand(view, on: size, side: 0, bottom: 21)
+        defer { window.isHidden = true }
+        lay(view, nil)
+        let keys = try ids.map { try place("\(name).button\($0)", view) }
+        for (i, key) in keys.enumerated() { for other in keys[(i + 1)...] {
+          XCTAssertGreaterThanOrEqual((hypot(key.midX - other.midX, key.midY - other.midY) - (key.width + other.width) / 2) / view.scale, 3.99, "\(name) \(size)")
+        } }
+      } }
     }
   }
   @MainActor private func check(_ view: DrawnSurface, _ name: String, _ cockpit: Cockpit, least: CGFloat, _ message: String) throws {
@@ -287,6 +328,24 @@ final class CockpitTests: XCTestCase {
       }
     }
   }
+  /// Beside a large button a small one is nearer by its middle long before the thumb is on it. The edge counts.
+  @MainActor func testEveryButtonOwnsItsWholeCap() throws {
+    let rig = Rig(FlightView(frame: Self.wide)); lay(rig.view, Cockpit(right: [Self.boost, CockpitButton(button: 2, label: "FIRE", look: .fire)]))
+    let keys = rig.view.big.keys, large = keys[0], small = keys[1]
+    XCTAssertGreaterThan(large.radius, small.radius * 1.5)
+    func held(_ x: CGFloat, _ y: CGFloat) -> [Int] { let thumb = finger(x, y); rig.press(thumb); defer { rig.lift(thumb) }; return rig.held }
+    for key in keys { for i in 0..<36 {
+      let turn = CGFloat(i) * .pi / 18
+      XCTAssertEqual(held(key.center.x + cos(turn) * (key.radius - 1), key.center.y + sin(turn) * (key.radius - 1)), [key.button.button], "\(key.button.label) \(i * 10)")
+    } }
+    // Between the two the nearer edge has it.
+    let dx = small.center.x - large.center.x, dy = small.center.y - large.center.y, far = hypot(dx, dy), gap = far - large.radius - small.radius
+    XCTAssertGreaterThan(gap, 8)
+    for step in stride(from: CGFloat(1), to: gap, by: 2) where abs(step - gap / 2) > 0.5 {
+      let share = (large.radius + step) / far
+      XCTAssertEqual(held(large.center.x + dx * share, large.center.y + dy * share), [step < gap / 2 ? 0 : 2], "\(step) of \(gap)")
+    }
+  }
   @MainActor func testAButtonIsHeldUntilItsLastFingerLifts() throws {
     let rig = Rig(WheelView(frame: Self.wide)); lay(rig.view, Self.car)
     let drift = try place("wheel.button2", rig.view), boost = try place("wheel.button0", rig.view)
@@ -317,48 +376,128 @@ final class CockpitTests: XCTestCase {
     lay(rig.view, nil)
     XCTAssertTrue(names(rig.view).contains("wheel.dpad")); XCTAssertFalse(names(rig.view).contains("wheel.button4"))
   }
-  /// SELECT is not on a game's own dash, so without the game START is the way out: it sends what SELECT
-  /// sends then. A finger that was on START as the game went never leaves by itself.
-  @MainActor func testStartIsTheWayOutOnceTheGameIsGone() throws {
+  /// Without the game SELECT says DISCONNECT, and START does on a game's own dash, which has no SELECT. That is a
+  /// key of its own: it acts as the finger lifts on it while the game is still away, and sends the game nothing.
+  @MainActor func testDisconnectActsAsTheFingerLiftsOnIt() throws {
     for (view, name) in [(WheelView(frame: Self.wide) as DrawnSurface, "wheel"), (FlightView(frame: Self.wide), "flight")] {
-      let rig = Rig(view); lay(view, Self.car)
-      func spoken() -> String? { (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }.first { $0.accessibilityIdentifier == name + ".start" }?.accessibilityLabel }
-      let key = finger(on: try place(name + ".start", view))
-      rig.press(key); XCTAssertEqual(rig.held, [9]); XCTAssertEqual(spoken(), tr("Start"))
-      view.disconnects = true
-      XCTAssertEqual(rig.held, [], name); XCTAssertEqual(spoken(), tr("Disconnect"))
-      rig.move(key); rig.lift(key); XCTAssertEqual(rig.held, [], name)
-      rig.press(key); XCTAssertEqual(rig.held, [8], name)
-      view.disconnects = false; XCTAssertEqual(rig.held, [], name)
+      let rig = Rig(view)
+      var left = 0
+      view.onDisconnect = { left += 1 }
+      for (cockpit, id, button, word) in [(Self.car, name + ".start", 9, "Start"), (nil, name + ".select", 8, "Select")] as [(Cockpit?, String, Int, String)] {
+        lay(view, cockpit); left = 0
+        func spoken() -> String? { (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }.first { $0.accessibilityIdentifier == id }?.accessibilityLabel }
+        let spot = try place(id, view), key = finger(on: spot), on = key.position
+        rig.press(key); XCTAssertEqual(rig.held, [button], id); XCTAssertEqual(spoken(), tr(word))
+        // The game goes while a finger is on the key: that press was no DISCONNECT.
+        view.disconnects = true
+        XCTAssertEqual(rig.held, [], id); XCTAssertEqual(spoken(), tr("Disconnect")); rig.lift(key); XCTAssertEqual(left, 0, id)
+        // Slid off, or taken away by a call.
+        rig.press(key); XCTAssertEqual(rig.held, [], id); XCTAssertEqual(left, 0, "not on the press")
+        key.position = CGPoint(x: spot.midX, y: spot.maxY + 60); rig.move(key); rig.lift(key); XCTAssertEqual(left, 0, id)
+        key.position = on; rig.press(key); view.touchesCancelled([key], with: nil); XCTAssertEqual(left, 0, id)
+        // The game is back before the finger lifts.
+        rig.press(key); view.disconnects = false; rig.lift(key); XCTAssertEqual(left, 0, id); XCTAssertEqual(rig.held, [], id)
+        view.disconnects = true; rig.press(key); rig.lift(key); XCTAssertEqual(left, 1, id); XCTAssertEqual(rig.held, [], id)
+        view.disconnects = false
+      }
     }
   }
 
   // MARK: What they look like
 
   @MainActor func testTheWheelsTurnAtOnceAndRunOut() {
-    typealias Run = (look: CockpitButton.Look, charge: Double?, first: Double, sixth: Double, top: Double, later: Double, stops: Int)
-    let runs: [Run] = [(.tire, nil, 90, 540, 900, 181.71, 90), (.boost, nil, 108, 648, 1080, 218.05, 93), (.boost, 0.5, 108, 648, 1080, 218.05, 93)]
+    typealias Run = (look: CockpitButton.Look, first: Double, sixth: Double, top: Double, later: Double, stops: Int)
+    let runs: [Run] = [(.tire, 90, 540, 900, 181.71, 90), (.boost, 108, 648, 1080, 218.05, 93)]
     for run in runs {
       var speeds = [Double](), speed = 0.0
-      func turn(_ down: Bool) { speed = CockpitPaint.spin(run.look, speed, down: down, charge: run.charge, dt: 1.0 / 60); speeds.append(speed) }
+      func turn(_ on: Bool) { speed = CockpitPaint.spin(run.look, speed, turning: on, dt: 1.0 / 60); speeds.append(speed) }
       for _ in 0..<12 { turn(true) }
       XCTAssertEqual(speeds[0], run.first, accuracy: 0.01); XCTAssertEqual(speeds[5], run.sixth, accuracy: 0.01); XCTAssertEqual(speed, run.top, accuracy: 0.01)
       speeds = []
       while speed > 0, speeds.count < 1000 { turn(false) }
       XCTAssertEqual(speeds[29], run.later, accuracy: 0.01); XCTAssertEqual(speeds.count, run.stops)
     }
-    // An empty turbine does not start, and the other looks have no wheel.
-    XCTAssertEqual(CockpitPaint.spin(.boost, 0, down: true, charge: 0, dt: 0.1), 0)
-    for look in [CockpitButton.Look.plain, .fire] { XCTAssertEqual(CockpitPaint.spin(look, 0, down: true, charge: nil, dt: 0.1), 0) }
+    // The other looks have no wheel.
+    for look in [CockpitButton.Look.plain, .fire] { XCTAssertEqual(CockpitPaint.spin(look, 0, turning: true, dt: 0.1), 0) }
   }
   @MainActor func testTheRingShowsTheChargeAndWhenItIsEnough() throws {
     let wheel = WheelView(frame: Self.small); lay(wheel, Self.car)
     let turbine = try XCTUnwrap(wheel.big.art.last)
-    for (charge, lit, ready) in [(nil, 24, true), (0.74, 18, true), (0.3, 7, true), (0.2, 5, false), (0, 0, false), (1, 24, true)] as [(Double?, Int, Bool)] {
+    func fill(_ charge: Double?) {
       var readings = [String: Any]()
       if let charge { readings["charge"] = ["face.south": charge] }
       wheel.instruments = GamepadInstruments(["kind": "gamepad", "instruments": readings])
+    }
+    for (charge, lit, ready) in [(nil, 24, true), (0.74, 18, true), (0.3, 7, true), (0.2, 5, false), (0, 0, false), (1, 24, true)] as [(Double?, Int, Bool)] {
+      fill(charge)
       XCTAssertEqual(turbine.lit, lit, "\(String(describing: charge))"); XCTAssertEqual(turbine.ready, ready, "\(String(describing: charge))")
+    }
+    // Held too early it only sinks. Once it burns it goes on below the mark, until it is empty or let go.
+    fill(0.2); wheel.big.press(0); XCTAssertFalse(turbine.burning); XCTAssertFalse(turbine.moves)
+    for (charge, burns) in [(0.3, true), (0.05, true), (0, false), (0.2, false), (nil, true), (0.2, true)] as [(Double?, Bool)] {
+      fill(charge); XCTAssertEqual(turbine.burning, burns, "\(String(describing: charge))")
+    }
+    XCTAssertTrue(turbine.moves); wheel.big.release(0); XCTAssertFalse(turbine.burning)
+    wheel.big.press(0); XCTAssertFalse(turbine.burning, "a new press starts from the mark again"); wheel.big.release(0)
+    // Its lights shine from the mark on; before it the same number is grey.
+    func lights(_ ready: Bool) -> (blue: Int, grey: Int) {
+      let bytes = drawn(CGSize(width: 220, height: 220)) { CockpitPaint.chargeRing($0, lit: 12, needs: 0.6, ready: ready) }
+      var blue = 0, grey = 0
+      for i in stride(from: 0, to: bytes.count, by: 4) {
+        let r = Int(bytes[i]), g = Int(bytes[i + 1]), b = Int(bytes[i + 2])
+        if b > r + 90 { blue += 1 }
+        if abs(r - 0x87) + abs(g - 0x92) + abs(b - 0xa1) < 12 { grey += 1 }
+      }
+      return (blue, grey)
+    }
+    XCTAssertEqual(lights(false).blue, 0); XCTAssertGreaterThan(lights(false).grey, 600)
+    XCTAssertGreaterThan(lights(true).blue, 600); XCTAssertLessThan(lights(true).grey, 20)
+  }
+  /// What `paint` leaves on black, with its middle in the middle of the picture.
+  @MainActor private func drawn(_ size: CGSize, _ paint: (CGContext) -> Void) -> [UInt8] {
+    let format = UIGraphicsImageRendererFormat(); format.scale = 1
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { c in
+      c.cgContext.setFillColor(UIColor.black.cgColor); c.cgContext.fill(CGRect(origin: .zero, size: size))
+      c.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+      paint(c.cgContext)
+    }
+    let width = Int(size.width), height = Int(size.height)
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    bytes.withUnsafeMutableBytes { b in
+      let ctx = CGContext(data: b.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      ctx.draw(image.cgImage!, in: CGRect(origin: .zero, size: size))
+    }
+    return bytes
+  }
+  /// L, R and SELECT have no letter in a finish whose ink a plain button could take, and a word can be of any
+  /// script: it reads on the cap's own colour, and it stays on the cap.
+  @MainActor func testAPlainButtonsWordReadsOnEveryCapAndStaysOnIt() throws {
+    var white = ControllerLook.matched("classic"); white.body = "#ffffff"
+    XCTAssertEqual(white.theme.bumper.lookHex, "#ffffff")
+    let r: CGFloat = 100, side = 260
+    func ink(_ word: String, _ theme: PadTheme, button: Int = 4) -> (strong: Int, box: CGRect) {
+      let key = BigKey(button: CockpitButton(button: button, label: word), center: .zero, radius: r)
+      let pictures = [false, true].map { hidden in drawn(CGSize(width: side, height: side)) { CockpitPaint.faceKey($0, key, theme: theme, down: false, wordHidden: hidden) } }
+      func colour(_ p: [UInt8], _ i: Int) -> UIColor { UIColor(red: CGFloat(p[i]) / 255, green: CGFloat(p[i + 1]) / 255, blue: CGFloat(p[i + 2]) / 255, alpha: 1) }
+      var strong = 0, box = CGRect.null
+      for y in 0..<side { for x in 0..<side {
+        let i = (y * side + x) * 4
+        guard (0..<3).contains(where: { abs(Int(pictures[0][i + $0]) - Int(pictures[1][i + $0])) > 60 }) else { continue }
+        box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
+        if LookContrast.ratio(colour(pictures[0], i), colour(pictures[1], i)) >= 3 { strong += 1 }
+      } }
+      return (strong, box)
+    }
+    for theme in PadTheme.all + [white.theme] { XCTAssertGreaterThan(ink("HORN", theme).strong, 900, "\(theme.id) \(theme.bumper.lookHex)") }
+    let cap = BigKey(button: Self.horn, center: .zero, radius: r).capRadius, rocket = String(try XCTUnwrap(UnicodeScalar(0x1F680)))
+    let tamil = String(String.UnicodeScalarView([0x0BA4, 0x0BCA, 0x0BB2, 0x0BC8, 0x0BA8, 0x0BCB, 0x0B95, 0x0BCD, 0x0B95, 0x0BBF].compactMap { UnicodeScalar($0) }))
+    XCTAssertEqual(tamil.unicodeScalars.count, 10)
+    for word in ["HORN", "BINOCULARS", "WWWWWWWWWW", tamil, rocket, "GO" + rocket, String(repeating: rocket, count: 10)] {
+      for button in [4, 0] {
+        let box = ink(word, .classic, button: button).box
+        XCTAssertGreaterThan(box.width, cap * 0.4, word); XCTAssertLessThanOrEqual(box.width, cap * 1.7 + 3, word)
+        XCTAssertLessThan(abs(box.midX - CGFloat(side) / 2), 5, word)
+      }
     }
   }
   /// How many of the pixels in the middle of a button (`share` of its radius to each side) are not the same.
@@ -469,6 +608,10 @@ final class CockpitTests: XCTestCase {
       } }
       XCTAssertGreaterThan(white, 200, word); XCTAssertEqual(bare, 0, word)
     }
+    // Ten of them still fit on the button.
+    let ten = row(String(repeating: rocket, count: 10))
+    let inked = (0..<240).filter { x in (0..<120).contains { y in let i = (y * 240 + x) * 4; return abs(Int(ten[i]) - 0x38) + abs(Int(ten[i + 1]) - 0xb6) + abs(Int(ten[i + 2]) - 0xff) > 60 } }
+    XCTAssertGreaterThan(inked.count, 100); XCTAssertLessThanOrEqual((inked.last ?? 240) - (inked.first ?? 0), 172)
   }
 
   // MARK: A game's own list
@@ -479,11 +622,11 @@ final class CockpitTests: XCTestCase {
   /// A phone in a game, with what it sends.
   @MainActor private final class Phone {
     let controller = GameViewController()
-    private(set) var sent = [[Double]](), rows = [Int]()
+    private(set) var sent = [[Double]](), axes = [[Double]](), rows = [Int]()
     init() {
       controller.loadViewIfNeeded()
       controller.view.frame = CGRect(x: 0, y: 0, width: 875, height: 402)
-      controller.session.captureInputSink = { [weak self] in self?.sent.append($0["buttons"] as? [Double] ?? []) }
+      controller.session.captureInputSink = { [weak self] in self?.sent.append($0["buttons"] as? [Double] ?? []); self?.axes.append($0["axes"] as? [Double] ?? []) }
       controller.session.captureEventSink = { [weak self] in
         guard $0["event"] as? String == "menu", let row = ($0["payload"] as? [String: Any])?["row"] as? Int else { return }
         self?.rows.append(row)
@@ -491,12 +634,30 @@ final class CockpitTests: XCTestCase {
     }
     var pad: ControllerPad { controller.pad }
     var wheel: WheelView? { pad.mirror as? WheelView }
+    var flight: FlightView? { pad.mirror as? FlightView }
+    /// How far the gas or the throttle was open, and where the sticks stood, in the last thing the game heard.
+    var power: Double { sent.last?[7] ?? -1 }
+    var sticks: [Double] { axes.last ?? [] }
     /// The numbers of the buttons the game was last told are held.
     var held: [Int] { (sent.last ?? []).enumerated().filter { $0.element > 0 }.map { $0.offset } }
     func show(_ view: [String: Any]) {
       controller.render(view)
       controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-      pad.layoutIfNeeded(); wheel?.layoutIfNeeded()
+      pad.layoutIfNeeded(); wheel?.layoutIfNeeded(); flight?.layoutIfNeeded()
+    }
+    /// What a gamepad connected to the phone reports.
+    func gamepad(_ buttons: [Int] = [], _ axes: [Double] = [0, 0, 0, 0]) {
+      var c = Controls()
+      for i in buttons { c.buttons[i] = 1 }
+      c.axes = axes
+      controller.physicalInput(c)
+    }
+    /// In the phone's own menu another shape is chosen, one after the other, and the menu is closed.
+    func choose(_ shapes: String...) {
+      pad.onMenu?()
+      for shape in shapes { controller.applyControllerSettings(["mode": shape]) }
+      pad.screen.goBack()
+      controller.view.layoutIfNeeded(); pad.layoutIfNeeded(); wheel?.layoutIfNeeded(); flight?.layoutIfNeeded()
     }
     /// What a finger there holds; it lifts again.
     func press(_ at: CGPoint) -> [Int] { pad.simulateTouches([at]); defer { pad.simulateTouches([]) }; return held }
@@ -569,6 +730,49 @@ final class CockpitTests: XCTestCase {
     phone.show(try view(paused(1))); XCTAssertEqual(screen.menu?.cursor, 1)
     XCTAssertTrue(phone.sent.allSatisfy { $0.allSatisfy { $0 == 0 } }, "a tap presses no key")
   }
+  /// The game may move its list while a finger is on it. The finger chose the row it went down on, and only
+  /// while that row is still under it.
+  @MainActor func testATapOnARowThatMovedOrChangedChoosesNothing() throws {
+    let names = (1...12).map { "ROW \($0)" }
+    func list(_ at: Int, _ names: [String], value: String = "OFF", help: String = "One.") -> String {
+      let rows = names.map { "{\"label\":\"\($0)\",\"value\":\"\(value)\",\"help\":\"\(help)\"}" }.joined(separator: ",")
+      return "\"title\":\"Car Demo\",\"menu\":{\"title\":\"PAUSED\",\"rows\":[\(rows)],\"at\":\(at)}"
+    }
+    let other = names.enumerated().map { $0.offset == 0 ? "RESTART" : $0.element }
+    let cases: [(what: String, start: Int, next: String, chosen: [Int])] = [
+      ("the list scrolled a row further", 3, list(4, names), []), ("another row stands there now", 3, list(3, other), []), ("the list is short now", 3, list(0, Array(names.dropFirst(11))), []),
+      ("the marked row moved", 1, list(2, names), [0]), ("a value and the help changed", 3, list(3, names, value: "ON", help: "Two."), [0])]
+    for test in cases {
+      let phone = Phone(); defer { phone.controller.session.close() }
+      phone.show(try view(list(test.start, names)))
+      let touch = finger(on: try XCTUnwrap(phone.read().dropFirst().first).accessibilityFrameInContainerSpace)
+      phone.pad.screen.touchesBegan([touch], with: nil)
+      phone.show(try view(test.next)); _ = phone.read()
+      phone.pad.screen.touchesEnded([touch], with: nil)
+      XCTAssertEqual(phone.rows, test.chosen, test.what)
+    }
+    // VoiceOver's row is the one it read, too.
+    let phone = Phone(); defer { phone.controller.session.close() }
+    phone.show(try view(list(3, names)))
+    let read = phone.read()
+    phone.show(try view(list(3, other)))
+    _ = read[1].accessibilityActivate(); XCTAssertEqual(phone.rows, []); _ = read[2].accessibilityActivate(); XCTAssertEqual(phone.rows, [1])
+  }
+  /// A row's explanation is read with the row. And a list that does not change is not drawn again: only the
+  /// phone's own menu keeps its values fresh.
+  @MainActor func testAListIsReadWithItsHelpAndRestsWhileNothingChanges() async throws {
+    let phone = Phone(); defer { phone.controller.session.close() }
+    phone.show(try view(#""title":"Car Demo","menu":{"title":"PAUSED","rows":["RESUME",{"label":"RESTART","value":"LAP 2","help":"Erases this run."}],"at":0}"#))
+    XCTAssertEqual(phone.read().map { $0.accessibilityHint }, [nil, nil, "Erases this run."])
+    XCTAssertEqual(phone.pad.screen.menu?.spoken(1), "2. RESTART, LAP 2")
+    let glass = phone.pad.screen.layer
+    glass.displayIfNeeded(); XCTAssertFalse(glass.needsDisplay())
+    try await Task.sleep(for: .milliseconds(1200))
+    XCTAssertFalse(glass.needsDisplay(), "a game's list rests")
+    phone.pad.onMenu?(); glass.displayIfNeeded()
+    try await Task.sleep(for: .milliseconds(1200))
+    XCTAssertTrue(glass.needsDisplay())
+  }
   @MainActor func testThePhonesOwnMenuGoesOverTheListAndBack() throws {
     let phone = Phone(); defer { phone.controller.session.close() }
     phone.show(try view(paused(1)))
@@ -610,5 +814,211 @@ final class CockpitTests: XCTestCase {
     let gamepad = Phone(); defer { gamepad.controller.session.close() }
     gamepad.show(try view(#""title":"Couch Party","menu":{"rows":["RESUME"]}"#)); XCTAssertTrue(gamepad.pad.gameConsole)
     gamepad.show(try view(#""title":"Couch Party""#)); XCTAssertFalse(gamepad.pad.console)
+  }
+
+  // MARK: Nothing carries over
+
+  private let party = #""title":"Couch Party""#, partyList = #""title":"Couch Party","menu":{"rows":["RESUME","RESTART"]}"#
+  /// The gas is left on, or the throttle pushed up, and the finger is gone.
+  @MainActor private func open(_ id: String, _ view: UIView, line: UInt = #line) throws {
+    let pedal = try place(id, view, line: line), foot = finger(pedal.midX, pedal.minY + pedal.height * 0.2)
+    view.touchesBegan([foot], with: nil); view.touchesEnded([foot], with: nil)
+  }
+  /// A new round or a waiting screen ends a gas that stays, or the next car drives off by itself. The flight
+  /// stick's throttle is a lever and keeps its place.
+  @MainActor func testAGasThatStaysEndsWithTheRoundAndAThrottleDoesNot() throws {
+    let phone = Phone(); defer { phone.controller.session.close() }
+    phone.show(try view(game))
+    for (next, kind) in [(game + #","phase":"countdown""#, "gamepad"), (#""title":"Car Demo""#, "waiting")] {
+      try open("wheel.gas", try XCTUnwrap(phone.wheel)); XCTAssertGreaterThan(phone.power, 0.5)
+      let before = phone.sent.count
+      phone.show(try view(next, kind: kind)); XCTAssertEqual(phone.power, 0, kind)
+      phone.show(try view(next, kind: kind)); XCTAssertEqual(phone.power, 0, kind)
+      XCTAssertGreaterThan(phone.sent.count, before)
+      // On to the next game: not one frame of it has gas.
+      let start = phone.sent.count
+      phone.show(try view(game + #","phase":"next""#))
+      XCTAssertTrue(phone.sent[start...].allSatisfy { $0[7] == 0 }, kind)
+      phone.show(try view(game))
+    }
+    // Within a round it stays, whatever else a view changes.
+    try open("wheel.gas", try XCTUnwrap(phone.wheel))
+    let gas = phone.power
+    phone.show(try view(#""title":"Car Demo","cockpit":{"right":{"button":"face.south","label":"HOP"}}"#)); XCTAssertEqual(phone.power, gas)
+
+    ControllerMode.saved = .flight; ControllerMode.game = nil
+    let pilot = Phone(); defer { pilot.controller.session.close() }
+    pilot.show(try view(party)); try open("flight.throttle", try XCTUnwrap(pilot.flight))
+    let level = pilot.power
+    XCTAssertGreaterThan(level, 0.5)
+    pilot.show(try view(party + #","phase":"next""#)); XCTAssertEqual(pilot.power, level)
+    pilot.show(try view(partyList + #","phase":"next""#)); XCTAssertEqual(pilot.power, 0, "nothing flies on under the list")
+    pilot.show(try view(party + #","phase":"next""#)); XCTAssertEqual(pilot.power, level, "the lever still stands there")
+  }
+  /// The lever's place belongs to the flight stick: another shape chosen over the list starts at rest.
+  @MainActor func testNoOtherControllerInheritsTheThrottle() throws {
+    ControllerMode.saved = .flight
+    let phone = Phone(); defer { phone.controller.session.close() }
+    phone.show(try view(party)); try open("flight.throttle", try XCTUnwrap(phone.flight)); XCTAssertGreaterThan(phone.power, 0.5)
+    phone.show(try view(partyList)); phone.choose("gamepad")
+    XCTAssertTrue(phone.pad.gameConsole, "the game's list is back on the screen")
+    let start = phone.sent.count
+    phone.show(try view(party))
+    XCTAssertNil(phone.pad.mirror); XCTAssertFalse(phone.pad.console)
+    XCTAssertGreaterThan(phone.sent.count, start)
+    XCTAssertTrue(phone.sent[start...].allSatisfy { $0.allSatisfy { $0 == 0 } }); XCTAssertTrue(phone.axes[start...].allSatisfy { $0.allSatisfy { $0 == 0 } })
+  }
+  /// The Remote has no list of the game's. When another shape is chosen while the game has its list open, the
+  /// Remote and its motion are gone before that list is there.
+  @MainActor func testTheRemoteIsGoneOnceTheListOpens() throws {
+    ControllerMode.saved = .remote
+    let phone = Phone(); defer { phone.controller.session.close() }
+    phone.show(try view(partyList))
+    XCTAssertTrue(phone.pad.mirror is RemoteView); XCTAssertNil(phone.pad.screen.menu)
+    phone.choose("wheel")
+    XCTAssertTrue(phone.pad.gameConsole); XCTAssertEqual(phone.pad.screen.menu?.isGames, true); XCTAssertNil(phone.pad.mirror)
+    XCTAssertNotNil(phone.pad.superview)
+    phone.show(try view(party)); XCTAssertNotNil(phone.wheel); XCTAssertFalse(phone.pad.console)
+    // There and back in the phone's menu: the list is there as the menu closes, not only with the next view.
+    ControllerMode.saved = .gamepad
+    let other = Phone(); defer { other.controller.session.close() }
+    other.show(try view(partyList)); XCTAssertTrue(other.pad.gameConsole)
+    other.choose("remote", "gamepad")
+    XCTAssertTrue(other.pad.gameConsole); XCTAssertEqual(other.pad.screen.menu?.isGames, true)
+  }
+  /// The key of the list that closed it is let go later: by VoiceOver a tenth of a second after it, by a thumb
+  /// when it likes. By then the flight stick stands there, and its throttle is not the pad's.
+  @MainActor func testAKeyOfTheListLetGoLateLeavesTheThrottleAlone() async throws {
+    ControllerMode.saved = .flight
+    for spoken in [true, false] {
+      let phone = Phone(); defer { phone.controller.session.close() }
+      phone.show(try view(party)); try open("flight.throttle", try XCTUnwrap(phone.flight))
+      let level = phone.power
+      XCTAssertGreaterThan(level, 0.5)
+      phone.show(try view(partyList)); XCTAssertEqual(phone.power, 0)
+      let id = phone.pad.labelSet.confirmsAtBottom ? "face.south" : "face.east", thumb = finger(on: try place(id, phone.pad))
+      if spoken { XCTAssertTrue(try XCTUnwrap((phone.pad.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }.first { $0.accessibilityIdentifier == id }).accessibilityActivate()) }
+      else { phone.pad.touchesBegan([thumb], with: nil) }
+      XCTAssertEqual(phone.held, [0])
+      phone.show(try view(party)); XCTAssertEqual(phone.power, level)
+      if spoken { try await Task.sleep(for: .milliseconds(250)) } else { phone.pad.touchesMoved([thumb], with: nil); phone.pad.touchesEnded([thumb], with: nil) }
+      XCTAssertEqual(phone.power, level, spoken ? "VoiceOver" : "a thumb")
+    }
+  }
+  /// The same for the back key that closes the phone's own menu, on the glass and on a connected gamepad.
+  @MainActor func testTheBackKeyOfTheSettingsLetGoLateLeavesTheThrottleAlone() throws {
+    ControllerMode.saved = .flight
+    for connected in [false, true] {
+      let phone = Phone(); defer { phone.controller.session.close() }
+      phone.show(try view(party)); try open("flight.throttle", try XCTUnwrap(phone.flight))
+      let level = phone.power, back = phone.pad.labelSet.confirmsAtBottom ? 1 : 0, who = connected ? "a gamepad" : "a thumb"
+      XCTAssertGreaterThan(level, 0.5)
+      phone.pad.onMenu?(); phone.pad.layoutIfNeeded(); XCTAssertNotNil(phone.pad.screen.menu); XCTAssertEqual(phone.power, 0, who)
+      let thumb = finger(on: try place(back == 1 ? "face.east" : "face.south", phone.pad))
+      if connected { phone.gamepad([back]) } else { phone.pad.touchesBegan([thumb], with: nil) }
+      XCTAssertNil(phone.pad.screen.menu, who); XCTAssertEqual(phone.power, level, who)
+      let start = phone.sent.count
+      if connected { phone.gamepad() } else { phone.pad.touchesMoved([thumb], with: nil); phone.pad.touchesEnded([thumb], with: nil) }
+      XCTAssertTrue(phone.sent[start...].allSatisfy { $0[7] == level }, who); XCTAssertEqual(phone.sticks[3], -level, who)
+    }
+    // A connected gamepad has a throttle of its own. The one that is pushed further counts, and its buttons are free.
+    let phone = Phone(); defer { phone.controller.session.close() }
+    phone.show(try view(party))
+    phone.gamepad([2], [0, 0, 0, 1]); XCTAssertEqual(phone.held, [2]); XCTAssertEqual(phone.sticks[3], 1, "a lever at zero has no say")
+    try open("flight.throttle", try XCTUnwrap(phone.flight))
+    let level = phone.power
+    phone.gamepad([2]); XCTAssertEqual(phone.held, [2, 7]); XCTAssertEqual(phone.power, level)
+    phone.gamepad([7], [0, 0, 0, -1]); XCTAssertEqual(phone.power, 1); XCTAssertEqual(phone.sticks[3], -1)
+    phone.gamepad(); XCTAssertEqual(phone.power, level)
+  }
+  /// A thumb that still rests on the list as it closes has no say any more and stops no other: the next finger on
+  /// the controller counts at once, on the gas of the wheel as on the keys of the Gamepad.
+  @MainActor func testAThumbLeftOnTheListStopsNoOtherFinger() throws {
+    for mode in [ControllerMode.wheel, .gamepad] {
+      ControllerMode.saved = mode; ControllerMode.game = nil
+      let phone = Phone(); defer { phone.controller.session.close() }
+      phone.show(try view(partyList))
+      let rest = finger(on: try place("dpad.left", phone.pad)), check = finger(on: try place(phone.pad.labelSet.confirmsAtBottom ? "face.south" : "face.east", phone.pad))
+      phone.pad.touchesBegan([rest], with: nil); phone.pad.touchesBegan([check], with: nil); XCTAssertEqual(phone.held, [0, 14])
+      phone.show(try view(party)); XCTAssertEqual(phone.held, [])
+      let controller: UIView = phone.wheel ?? phone.pad, key = try place(mode == .wheel ? "wheel.gas" : "face.north", controller)
+      XCTAssertEqual(phone.wheel == nil, mode == .gamepad)
+      // The finger lands on the controller, not on the list that was there, and no view keeps the glass to itself.
+      let at = CGPoint(x: key.midX, y: key.minY + key.height * 0.3)
+      var under = phone.controller.view.hitTest(controller.convert(at, to: phone.controller.view), with: nil)
+      XCTAssertTrue(under === controller, mode.rawValue); XCTAssertTrue(controller.isMultipleTouchEnabled)
+      while let view = under { XCTAssertFalse(view.isExclusiveTouch); under = view.superview }
+      XCTAssertFalse(phone.pad.isExclusiveTouch); XCTAssertFalse(phone.pad.screen.isExclusiveTouch)
+      let next = finger(at.x, at.y)
+      controller.touchesBegan([next], with: nil)
+      let held = mode == .wheel ? [7] : [3]
+      XCTAssertEqual(phone.held, held, mode.rawValue)
+      for thumb in [rest, check] { phone.pad.touchesMoved([thumb], with: nil); phone.pad.touchesEnded([thumb], with: nil); XCTAssertEqual(phone.held, held, mode.rawValue) }
+      controller.touchesEnded([next], with: nil)
+    }
+  }
+  /// The Gamepad's tilt steering starts afresh after a list: the phone was held some other way meanwhile.
+  @MainActor func testTheAngleFromBeforeAListNeverSteersAfterIt() throws {
+    ControllerMode.saved = .gamepad
+    let phone = Phone(); defer { phone.controller.session.close() }
+    phone.show(try view(party))
+    phone.controller.applyControllerSettings(["steering": "on"])
+    func turned() { phone.controller.steer(0.8, at: nil); XCTAssertEqual(phone.sticks, [0.8, 0, 0, 0]) }
+    turned()
+    let start = phone.axes.count
+    phone.show(try view(partyList)); phone.show(try view(party))
+    XCTAssertGreaterThan(phone.axes.count, start + 1); XCTAssertTrue(phone.axes[start...].allSatisfy { $0[0] == 0 })
+    turned()
+    let own = phone.axes.count
+    phone.pad.onMenu?(); phone.pad.screen.goBack()
+    XCTAssertTrue(phone.axes[own...].allSatisfy { $0[0] == 0 }, "the phone's own menu")
+  }
+  /// A gamepad connected to the phone works the list as the menu pad does and sends the game nothing else. What
+  /// is still held on it as the list opens or closes counts once it was let go.
+  @MainActor func testAConnectedGamepadWorksTheListAndHoldsNothingAcrossIt() throws {
+    let phone = Phone(); defer { phone.controller.session.close() }
+    let rest = [0.0, 0, 0, 0]
+    phone.show(try view(game)); phone.gamepad([9]); XCTAssertEqual(phone.held, [9])
+    phone.show(try view(paused(0))); XCTAssertEqual(phone.held, [])
+    // START is still down when the trigger follows. Another START would close the list again.
+    phone.gamepad([9, 7], [0, 0, 1, 1]); XCTAssertEqual(phone.held, []); XCTAssertEqual(phone.sticks, rest)
+    phone.gamepad([7]); phone.gamepad([9, 7]); XCTAssertEqual(phone.held, [9], "pressed afresh"); phone.gamepad()
+    // The bottom button is the check and the right one is back on every phone.
+    for button in 0..<16 {
+      phone.gamepad([button], [0, 0, 0.9, 0.9]); XCTAssertEqual(phone.held, [0, 1, 9, 12, 13, 14, 15].contains(button) ? [button] : [], "\(button)"); XCTAssertEqual(phone.sticks, rest)
+      phone.gamepad(); XCTAssertEqual(phone.held, [])
+    }
+    // The left stick is the arrows, the stronger direction only.
+    for (x, y, held) in [(0, -0.55, []), (0, -0.62, [12]), (0.3, -0.45, [12]), (0, -0.35, []), (0.9, 0.7, [15]), (0.2, 0.3, []), (-0.7, 0.3, [14]), (0, 0, []), (0.1, 1, [13]), (0, 0, [])] as [(Double, Double, [Int])] {
+      phone.gamepad([], [x, y, 0, 0]); XCTAssertEqual(phone.held, held, "\(x) \(y)"); XCTAssertEqual(phone.sticks, rest)
+    }
+    // The check closes the list, and the thumb is still on it in the game. Sticks and triggers are positions and count at once.
+    phone.gamepad([0]); XCTAssertEqual(phone.held, [0]); phone.show(try view(game)); XCTAssertEqual(phone.held, [])
+    phone.gamepad([0, 7], [0.8, 0, 0, 0]); XCTAssertEqual(phone.held, [7]); XCTAssertEqual(phone.sticks, [0.8, 0, 0, 0])
+    phone.gamepad([7]); phone.gamepad([0, 7]); XCTAssertEqual(phone.held, [0, 7])
+    // A stick that is pushed as the list opens moves nothing before it was back.
+    phone.gamepad([], [0, 1, 0, 0]); phone.show(try view(paused(0))); phone.gamepad([], [0, 0.9, 0, 0]); XCTAssertEqual(phone.held, [])
+    phone.gamepad([], [0, 0.2, 0, 0]); phone.gamepad([], [0, 0.9, 0, 0]); XCTAssertEqual(phone.held, [13]); phone.gamepad()
+    // The phone's own menu in between: a button that is still down neither chooses there nor in the list after it.
+    phone.gamepad([0, 1]); phone.pad.onMenu?()
+    let menu = try XCTUnwrap(phone.pad.screen.menu)
+    phone.gamepad([0, 1], [0.1, 0, 0, 0]); XCTAssertTrue(phone.pad.screen.menu === menu); XCTAssertTrue(menu.isMain)
+    phone.pad.screen.goBack(); phone.gamepad([0, 1]); XCTAssertEqual(phone.pad.screen.menu?.isGames, true); XCTAssertEqual(phone.held, [])
+  }
+  /// Button 8 is only a number: a game's own button may send it, and a connected gamepad has it. Neither says
+  /// DISCONNECT, so neither leaves.
+  @MainActor func testOnlyTheKeyThatSaysDisconnectLeaves() throws {
+    let phone = Phone(); defer { phone.controller.session.close() }
+    let session = phone.controller.session
+    session.closed = false; session.ready = true
+    session.receiveRoomState(["room": ["host": true]])
+    phone.show(try view(#""title":"Car Demo","modes":["wheel"],"cockpit":{"left":{"button":"menu.select","label":"CAMERA"}}"#))
+    let wheel = try XCTUnwrap(phone.wheel), camera = finger(on: try place("wheel.button8", wheel)), key = finger(on: try place("wheel.start", wheel))
+    wheel.touchesBegan([camera], with: nil); XCTAssertEqual(phone.held, [8]); wheel.touchesEnded([camera], with: nil)
+    session.receiveRoomState(["room": ["host": false]]); XCTAssertTrue(wheel.disconnects)
+    wheel.touchesBegan([camera], with: nil); wheel.touchesEnded([camera], with: nil); XCTAssertFalse(session.closed)
+    phone.gamepad([8]); phone.gamepad(); XCTAssertFalse(session.closed)
+    wheel.touchesBegan([key], with: nil); XCTAssertFalse(session.closed); XCTAssertEqual(phone.held, [])
+    wheel.touchesEnded([key], with: nil); XCTAssertTrue(session.closed)
   }
 }

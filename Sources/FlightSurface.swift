@@ -48,12 +48,18 @@ final class FlightView: DrawnSurface, ControlSurface {
   private var console: CGFloat { canvas.width - edge - 116 }
   /// FIRE sits in the middle of the console's room right of the dish, so its guard collar
   /// stands clear of the dish and of the console's edge by the same gap.
-  private var fireC: CGPoint { CGPoint(x: (dish.maxX + pods[1].maxX) / 2, y: 304 + dy + keyShift) }
+  private var fireC: CGPoint { CGPoint(x: (dish.maxX + pods[1].maxX) / 2, y: bow.mid) }
   private let fireR: CGFloat = 58
-  private let keyR: CGFloat = 42
+  /// B X Y stand in a bow, the middle one halfway. In a short window they get smaller and never touch.
+  private var bow: (top: CGFloat, mid: CGFloat, low: CGFloat, keyR: CGFloat) {
+    let top = max(192, 200 + dy + keyShift), low = 408 + dy + keyShift
+    return (top, (top + low) / 2, low, min(42, hypot(26, (low - top) / 2) / 2 - 2))
+  }
+  private var keyR: CGFloat { bow.keyR }
   /// Centre and standard button index; FIRE is button 0. None on a game's own flight stick.
   private var keys: [(c: CGPoint, index: Int)] {
-    cockpit != nil ? [] : [(CGPoint(x: console - 112, y: max(192, 200 + dy + keyShift)), 3), (CGPoint(x: console - 138, y: 304 + dy + keyShift), 2), (CGPoint(x: console - 112, y: 408 + dy + keyShift), 1)]
+    let b = bow
+    return cockpit != nil ? [] : [(CGPoint(x: console - 112, y: b.top), 3), (CGPoint(x: console - 138, y: b.mid), 2), (CGPoint(x: console - 112, y: b.low), 1)]
   }
   /// The dish under B X Y.
   private var dish: CGRect { CGRect(x: keys[1].c.x - keyR - 6, y: keys[0].c.y - keyR - 6, width: (keyR + 6) * 2 + 26, height: keys[2].c.y - keys[0].c.y + (keyR + 6) * 2) }
@@ -224,7 +230,7 @@ final class FlightView: DrawnSurface, ControlSurface {
         // A guard collar around FIRE and a dish under B X Y.
         let collar = CGPath(ellipseIn: CGRect(x: fireC.x - fireR - 16, y: fireC.y - fireR - 16, width: (fireR + 16) * 2, height: (fireR + 16) * 2), transform: nil)
         recess(ctx, collar, theme.dish.shade(-0.1), depth: 1.4)
-        recess(ctx, CGPath(roundedRect: dish, cornerWidth: 50, cornerHeight: 50, transform: nil), theme.dish, depth: 0.8)
+        recess(ctx, CGPath(roundedRect: dish, cornerWidth: keyR + 8, cornerHeight: keyR + 8, transform: nil), theme.dish, depth: 0.8)
         // Hazard stripes on the guard's lip.
         ctx.saveGState()
         ctx.addPath(collar)
@@ -296,9 +302,13 @@ final class FlightView: DrawnSurface, ControlSurface {
       ctx.strokePath()
     }
   }
+  /// The key that says DISCONNECT while the game is away. It is a key of its own and sends nothing.
+  private var wayOut: Target? { disconnects ? cockpit == nil ? .select : .start : nil }
   override func closeChanged() {
-    // START and DISCONNECT share a key on a game's own dash: a finger on one never becomes the other.
-    if cockpit != nil, startDown { targets = targets.filter { $0.value != .start }; startDown = false; update() }
+    // DISCONNECT shares its key with SELECT, or with START on a game's own dash: a finger on one never
+    // becomes the other.
+    let shared = cockpit == nil ? Target.select : .start
+    if targets.values.contains(shared) { targets = targets.filter { $0.value != shared }; selectDown = false; startDown = targets.values.contains(.start); update() }
     selectPart?.setNeedsDisplay()
     startPart?.setNeedsDisplay()
     deck?.setNeedsDisplay()
@@ -626,23 +636,27 @@ final class FlightView: DrawnSurface, ControlSurface {
     lamps.setNeedsDisplay()
     emit()
   }
+  /// The lever stands where it was left, also in what a gamepad connected to the phone reports. Full throttle is
+  /// the right stick pushed up, and the right trigger with it where the player wants that.
+  func keepThrottle(in c: inout Controls) {
+    guard throttle > 0 else { return }
+    c.axes[3] = min(c.axes[3], -throttle)
+    if MotionSettings.triggerThrottle { c.buttons[7] = max(c.buttons[7], throttle) }
+  }
   private func emit() {
     var c = Controls()
     c.axes[0] = roll
     c.axes[1] = pitch
-    c.axes[3] = -throttle  // Full throttle is the right stick pushed up.
-    c.buttons[7] = MotionSettings.triggerThrottle ? throttle : 0
+    keepThrottle(in: &c)
     c.buttons[0] = fireDown ? 1 : 0
     for (i, k) in keys.enumerated() { c.buttons[k.index] = keyDown[i] ? 1 : 0 }
     c.buttons[4] = endDown[0] ? 1 : 0
     c.buttons[5] = endDown[1] ? 1 : 0
     c.buttons[6] = airBrake
     for i in dirs { c.buttons[i] = 1 }
-    c.buttons[8] = selectDown ? 1 : 0
-    c.buttons[9] = startDown ? 1 : 0
+    c.buttons[8] = selectDown && wayOut != .select ? 1 : 0
+    c.buttons[9] = startDown && wayOut != .start ? 1 : 0
     big.write(to: &c)
-    // Without the game START is DISCONNECT, which SELECT sends on the regular dash.
-    if cockpit != nil, disconnects { c.buttons[8] = c.buttons[9]; c.buttons[9] = 0 }
     emitInput(c)
   }
 
@@ -745,8 +759,10 @@ final class FlightView: DrawnSurface, ControlSurface {
   private func finish(_ touches: Set<UITouch>, cancelled: Bool = false) {
     touchAt = touches.map { $0.timestamp*1000 }.max()
     defer { touchAt = nil }
+    var leaves = false
     for t in touches {
       guard let target = targets.removeValue(forKey: ObjectIdentifier(t)) else { continue }
+      if !cancelled, target == wayOut, self.target(at: design(t.location(in: self))) == target { leaves = true }
       switch target {
       case .big(let button): if !targets.values.contains(target) { big.release(button); Haptics.shared.play(.release) }
       case .fire: fireDown = false; firePart.setNeedsDisplay(); Haptics.shared.play(.release)
@@ -766,6 +782,7 @@ final class FlightView: DrawnSurface, ControlSurface {
       }
     }
     update()
+    if leaves { onDisconnect?() }
   }
 
   // MARK: Accessibility

@@ -150,8 +150,12 @@ final class ControllerNoticeTests: XCTestCase {
       controller.session.receiveRoomState(["room":["host":true]])
       XCTAssertFalse(controller.pad.disconnects)
       controller.session.receiveRoomState(["room":["host":false]])
-      var input = Controls(); input.buttons[8] = 1
-      controller.pad.onInput?(input)
+      // Each controller has its own key that says DISCONNECT; on the Gamepad it is SELECT.
+      switch controller.pad.mirror {
+      case let drawn as DrawnSurface: drawn.onDisconnect?()
+      case let remote as RemoteView: remote.onDisconnect?()
+      default: var input = Controls(); input.buttons[8] = 1; controller.pad.onInput?(input)
+      }
       XCTAssertTrue(controller.session.closed); XCTAssertFalse(controller.session.ready)
       XCTAssertNil(controller.session.hostPresent); XCTAssertNil(controller.session.issue)
       XCTAssertFalse(controller.pad.disconnects)
