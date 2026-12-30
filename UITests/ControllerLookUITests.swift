@@ -124,7 +124,7 @@ final class ControllerLookUITests: XCTestCase {
       let mode = app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES '^[0-9]+[.] Shape.*'")).firstMatch
       XCTAssertTrue(mode.waitForExistence(timeout:5))
       capture("remote-"+hand+"-settings-lcd")
-      app.buttons["Controller options"].tap()
+      app.buttons["menu.select"].tap()
       XCTAssertTrue(app.buttons["remote-center"].waitForExistence(timeout:5))
       app.terminate()
     }

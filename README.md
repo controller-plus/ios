@@ -25,8 +25,8 @@ Tilt your iPhone to steer. Draw a clue on your iPad while friends guess on the T
 
 | **[Bumper Circuit](https://controller.plus/play#game=bumper-circuit)** | **[Sky Slalom](https://controller.plus/play#game=sky-slalom)** |
 | --- | --- |
-| ![The steering wheel in Bumper Circuit: a brake on the left, an accelerator on the right and round keys that say RESET, DRIFT, BRAKE and BOOST](docs/images/wheel.webp) | ![The flight controls in Sky Slalom: a throttle on the left, a horizon indicator in the middle and round keys that say BOOST, STEADY, BRAKE and FIRE](docs/images/flight.webp) |
-| Tilt to steer and hold the right pedal to accelerate. Hold **DRIFT** through a bend, then let go for a boost. | Push the throttle up and bank through the rings. **STEADY** levels the wings. |
+| ![The steering wheel in Bumper Circuit: a brake and a D-pad on the left, round keys that say RESET, DRIFT, BRAKE and BOOST and the gas on the right, L and R in the corners](docs/images/wheel.webp) | ![The flight controls in Sky Slalom: a throttle and a D-pad on the left, a horizon indicator in the middle, round keys that say BOOST, STEADY and BRAKE and a large FIRE key on the right](docs/images/flight.webp) |
+| Tilt to steer and slide the gas up. It stays where you leave it, so your thumb is free for **DRIFT**: hold it through a bend, then let go for a boost. | Slide the throttle up and bank through the rings. Pull it below zero to brake. **STEADY** levels the wings. |
 
 ## See whose phone is whose
 
@@ -42,7 +42,7 @@ Start with Classic, one of the free finishes. [See the Pro finishes](https://con
 
 ![Two controllers with the same camo pattern: Pixel Camo in green and brown, and the same finish painted teal and orange with a matte body](docs/images/own-colors.webp)
 
-Or paint it yourself. Open **Menu**, then **Colours**, and pick a color for the body, buttons, D-pad and accent. **Surface** makes the body glossy or matte. Try any mix for free. Keeping it needs [Pro](https://controller.plus/pro).
+Or paint it yourself. Open **Menu > Look > Colours** and pick a color for the body, buttons, D-pad and accent. **Surface** makes the body glossy or matte. Try any mix for free. Keeping it needs [Pro](https://controller.plus/pro).
 
 ## Build your own
 

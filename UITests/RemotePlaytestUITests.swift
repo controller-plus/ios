@@ -21,7 +21,7 @@ final class RemotePlaytestUITests: XCTestCase {
     XCTAssertGreaterThan(primary.width,secondary.width*1.5)
     XCTAssertGreaterThan(primary.midX,secondary.midX); XCTAssertGreaterThan(primary.midY,secondary.midY)
     print("Playtest feedback: turning both channels off in MENU")
-    app.buttons["remote-menu"].tap()
+    app.buttons["remote-menu"].tap(); openMenuList(.feel,app)
     for title in ["Game rumble","Game sounds"] {
       let row = app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES %@","^[0-9]+[.] "+NSRegularExpression.escapedPattern(for:title)+".*")).firstMatch
       for _ in 0..<32 { if row.exists { break }; app.buttons["dpad.down"].tap() }
@@ -30,7 +30,7 @@ final class RemotePlaytestUITests: XCTestCase {
       if !row.label.uppercased().contains("OFF") { app.buttons["dpad.left"].tap() }
       XCTAssertTrue(row.label.uppercased().contains("OFF"),row.label)
     }
-    app.buttons["Controller options"].tap()
+    app.buttons["Controller options"].tap(); app.buttons["Controller options"].tap()
     XCTAssertTrue(app.buttons["remote-menu"].waitForExistence(timeout:3))
     _ = try request("view?title=Racket%20Demo&feedback=rumble,sound")
     let warning = app.buttons["game-feedback-off"]

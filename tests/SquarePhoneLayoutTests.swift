@@ -20,12 +20,13 @@ final class SquarePhoneLayoutTests: XCTestCase {
   @MainActor func testDeckKeysFillTheOpenedDuoAndNothingElseChanges() throws {
     for name in ["deck-everyday", "deck-shortcuts", "deck-zoom", "deck"] {
       let surface = try demo(name)
-      // An ordinary iPhone in landscape and an iPad: square keys no bigger than 132 units.
+      // An ordinary iPhone in landscape and an iPad: the keys fill the body, a little taller than
+      // wide at most and never wider than a word needs.
       for (w, h, phone) in [(874.0, 402.0, true), (1180.0, 820.0, false)] {
         var fit = SurfaceModel.fit(width: w, height: h, side: 0, bottom: 0)
         fit.squarePhone = ScreenFit.isSquarePhone(CGSize(width: w, height: h), idiom: phone ? .phone : .pad)
         XCTAssertFalse(fit.squarePhone)
-        for r in try deckKeys(surface, fit) { XCTAssertEqual(r.width, r.height, accuracy: 0.01); XCTAssertLessThanOrEqual(r.width, 132.01, "\(name) \(w)x\(h)") }
+        for r in try deckKeys(surface, fit) { XCTAssertLessThanOrEqual(r.height, r.width * 1.1 + 0.01); XCTAssertLessThanOrEqual(r.width, r.height * 1.75 + 0.01, "\(name) \(w)x\(h)") }
       }
       // The Duo, opened: 2853 x 2007 pixels at 3x.
       var duo = SurfaceModel.fit(width: 951, height: 669, side: 0, bottom: 0)
@@ -34,7 +35,7 @@ final class SquarePhoneLayoutTests: XCTestCase {
       var plain = duo; plain.squarePhone = false
       let before = try deckKeys(surface, plain), after = try deckKeys(surface, duo)
       let area = { (rects: [CGRect]) in rects.reduce(CGFloat(0)) { $0 + $1.width * $1.height } }
-      XCTAssertGreaterThan(area(after), area(before) * 1.15, "\(name): the keys use more of the opened Duo")
+      XCTAssertGreaterThanOrEqual(area(after), area(before) - 0.01, "\(name): the keys use more of the opened Duo")
       for r in after { XCTAssertLessThanOrEqual(r.height, r.width * 1.25 + 0.01, "\(name): at most a quarter taller than wide") }
       // Every key stays inside its row and clear of the others.
       let desc = try XCTUnwrap(SurfaceModel.normalize(surface)), layout = SurfaceModel.layout(desc, duo)

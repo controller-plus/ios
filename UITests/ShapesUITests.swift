@@ -33,7 +33,7 @@ final class ShapesUITests: XCTestCase {
   /// Opens the menu and turns Button letters until it reads `wanted`.
   @MainActor private func choose(_ wanted: String, _ app: XCUIApplication) {
     let menu = key("Controller options", app)
-    XCTAssertTrue(menu.waitForExistence(timeout: 10)); menu.tap()
+    XCTAssertTrue(menu.waitForExistence(timeout: 10)); menu.tap(); openMenuList(.controls, app)
     select("Button letters", app)
     for _ in 0..<4 where !row("Button letters", app).label.contains(wanted) { app.buttons["dpad.right"].tap() }
     XCTAssertTrue(row("Button letters", app).label.contains(wanted), row("Button letters", app).label)
@@ -57,15 +57,20 @@ final class ShapesUITests: XCTestCase {
     // buttons show in a game (Kaan, 18 Dec 2026); with shapes, OK is the bottom one, where Cross is.
     XCTAssertEqual(key("face.south", app).label, "OK"); XCTAssertEqual(key("face.east", app).label, "Back")
     capture("ios-settings-shapes")
-    // OK, the bottom key, opens a row; Back, the right key, goes back.
+    // OK, the bottom key, opens a row; Back, the right key, goes back: from Controls to the first page.
+    key("face.east", app).tap()
+    // Without a saved computer, or during a game, My computers stands in Help and more.
+    openMenuList(.help, app)
     select("My computers", app)
     key("face.south", app).tap()
     XCTAssertTrue(row("Scan a new one", app).waitForExistence(timeout: 4), "OK accepts")
     capture("ios-menu-ok-opened")
     key("face.east", app).tap()
     XCTAssertTrue(row("Scan a new one", app).waitForNonExistence(timeout: 2), "Back goes back")
-    // Back returns to the menu's My computers row (since 1.21.0); Back there closes the menu.
-    XCTAssertTrue(row("My computers", app).waitForExistence(timeout: 4), "Back returns to the menu")
+    // Back returns to the row it came from (since 1.21.0), then to the first page, and Back there closes the menu.
+    XCTAssertTrue(row("My computers", app).waitForExistence(timeout: 4), "Back returns to the list")
+    key("face.east", app).tap()
+    XCTAssertTrue(row("Help and more", app).waitForExistence(timeout: 4), "then to the first page")
     key("face.east", app).tap()
     XCTAssertTrue(key("face.north", app).waitForExistence(timeout: 4), "Back on the controller")
     // The gamepad: four shapes, each spoken by name.

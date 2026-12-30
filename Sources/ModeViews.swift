@@ -95,6 +95,9 @@ enum MotionSettings {
   static var tiltSteering: Bool { get { d.object(forKey: "wheel.tilt") as? Bool ?? true } set { d.set(newValue, forKey: "wheel.tilt") } }
   /// Wheel: degrees of phone rotation from full left to full right.
   static var wheelRange: Double { get { d.object(forKey: "wheel.range") as? Double ?? 90 } set { d.set(newValue, forKey: "wheel.range") } }
+  /// Wheel: the gas keeps the level the thumb left it at (true), or springs back like a pedal.
+  /// The thumb that stays free gets the four buttons: the right one, or the left one.
+  static var gasStays: Bool { get { d.object(forKey: "wheel.gas.stays") as? Bool ?? true } set { d.set(newValue, forKey: "wheel.gas.stays") } }
   /// Flight: fly by tilting the phone (true) or by dragging the instrument like a stick.
   static var tiltFlight: Bool { get { d.object(forKey: "flight.tilt") as? Bool ?? true } set { d.set(newValue, forKey: "flight.tilt") } }
   static var relativeStick: Bool { get { d.bool(forKey:"stick.relative") } set { d.set(newValue,forKey:"stick.relative") } }

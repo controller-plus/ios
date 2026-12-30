@@ -48,7 +48,7 @@ struct AnalyticsContext: Equatable {
   }
 
   static let screens: Set<String> = ["home", "scanner", "code", "menu", "gamepad", "wheel", "flight", "remote", "game",
-                                     "practice", "pro", "guide", "support", "bluetooth", "desktop", "site", "unknown"]
+                                     "practice", "pro", "guide", "support", "computer", "bluetooth", "desktop", "site", "unknown"]
   /// A short BCP 47 tag (letters, digits and hyphens, at most 35 characters), else nil.
   static func language(_ tag: String?) -> String? {
     guard let tag, (2...35).contains(tag.utf8.count), tag.utf8.first.map({ (65...90).contains($0) || (97...122).contains($0) }) == true,

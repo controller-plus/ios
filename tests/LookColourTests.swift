@@ -243,10 +243,10 @@ final class LookColourTests: XCTestCase {
     XCTAssertEqual(t.bodyTop.lookHex, "#3d6bff"); XCTAssertEqual(t.buttons[0].lookHex, "#e5484d"); XCTAssertEqual(t.dpad.lookHex, "#101010")
     XCTAssertEqual(t.plus?.lookHex, "#19c3c9"); XCTAssertEqual(t.accent.first?.lookHex, "#19c3c9")
     XCTAssertEqual(t.ownColours, ["body", "buttons", "dpad", "accent"])
-    // Classic's own Remote mould gives way to colours of the player's own.
+    // The Remote wears the gamepad's own colours for the same letters, and the player's own ones too.
     var classic = ControllerLook.matched("classic"); classic.colours = ",#3d6bff,,"
     XCTAssertEqual(classic.theme.remotePalette.buttons[2].lookHex, classic.theme.buttons[2].lookHex)
-    XCTAssertEqual(ControllerLook.matched("classic").theme.remotePalette.buttons[2].lookHex, "#a32c59")
+    XCTAssertEqual(ControllerLook.matched("classic").theme.remotePalette.buttons.map(\.lookHex), PadTheme.named("classic").buttons.map(\.lookHex))
   }
   @MainActor func testMatteDropsTheSweepAndSlowsTheMetal() {
     var look = ControllerLook.matched("chrome")

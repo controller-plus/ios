@@ -248,12 +248,7 @@ extension PadTheme {
   var remotePalette: PadTheme {
     var t=self
     // Colours of the player's own replace the mould's keys and stick.
-    if sourceButtons=="classic" && !ownColours.contains("buttons") {
-      t.buttons[2] = .hex("#a32c59");t.buttons[1] = .hex("#3d64a2")
-      t.labels[2] = mixed ? LookContrast.ink(on:t.buttons[2]) : .hex("#fff8ef")
-      t.labels[1] = mixed ? LookContrast.ink(on:t.buttons[1]) : .hex("#fff8ef")
-      if mixed {t.buttonRims=t.buttons.map {LookContrast.ink(on:$0)}}
-    }
+    if sourceButtons=="classic" && !ownColours.contains("buttons") && mixed {t.buttonRims=t.buttons.map {LookContrast.ink(on:$0)}}
     if sourceButtons=="classic" && !ownColours.contains("dpad") {
       t.stick = .hex("#615d68")
       if mixed {t.stickRim=LookContrast.ink(on:t.stick)}

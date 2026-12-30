@@ -214,6 +214,101 @@ enum Kit {
     ctx.restoreGState()
     Paint.inner(ctx, socket, offset: CGSize(width: 0, height: -1.5), blur: 1.5, color: UIColor.white.withAlphaComponent(0.22))
   }
+  // MARK: The parts the wheel and the flight stick share with the gamepad
+
+  static func crossPath(center c: CGPoint, arm a: CGFloat) -> CGPath {
+    let h = a * 0.355, k = h * 0.32, p = CGMutablePath()
+    let pts: [CGPoint] = [
+      CGPoint(x: -h, y: -a), CGPoint(x: h, y: -a), CGPoint(x: h, y: -h), CGPoint(x: a, y: -h), CGPoint(x: a, y: h), CGPoint(x: h, y: h),
+      CGPoint(x: h, y: a), CGPoint(x: -h, y: a), CGPoint(x: -h, y: h), CGPoint(x: -a, y: h), CGPoint(x: -a, y: -h), CGPoint(x: -h, y: -h),
+    ].map { CGPoint(x: c.x + $0.x, y: c.y + $0.y) }
+    p.move(to: CGPoint(x: (pts[11].x + pts[0].x) / 2, y: (pts[11].y + pts[0].y) / 2))
+    for i in 0..<12 { p.addArc(tangent1End: pts[i], tangent2End: pts[(i + 1) % 12], radius: [2, 5, 8, 11].contains(i) ? k * 0.8 : k) }
+    p.closeSubpath()
+    return p
+  }
+  /// The gamepad's D-pad on another surface: the same cross, arrows and held light.
+  static func cross(_ ctx: CGContext, center c: CGPoint, arm a: CGFloat, theme: PadTheme, dirs: Set<Int>) {
+    let path = crossPath(center: c, arm: a), d = theme.dpad
+    let shift = CGPoint(x: (dirs.contains(15) ? 3.5 : 0) - (dirs.contains(14) ? 3.5 : 0), y: (dirs.contains(13) ? 3.5 : 0) - (dirs.contains(12) ? 3.5 : 0))
+    Paint.drop(ctx, path, offset: CGSize(width: shift.x * 0.6, height: 5 + shift.y * 0.6), blur: dirs.isEmpty ? 7 : 5, color: UIColor.black.withAlphaComponent(0.55))
+    Paint.linear(ctx, path, [d.shade(0.9), d.shade(0.2), d], from: CGPoint(x: c.x, y: c.y - a), to: CGPoint(x: c.x, y: c.y + a), locations: [0, 0.35, 1])
+    Paint.inner(ctx, path, offset: CGSize(width: 0, height: 2), blur: 2, color: UIColor.white.withAlphaComponent(0.28), keep: true)
+    Paint.inner(ctx, path, offset: CGSize(width: 0, height: -2.5), blur: 4, color: UIColor.black.withAlphaComponent(0.55), keep: true)
+    for (i, angle) in [(12, -CGFloat.pi / 2), (13, CGFloat.pi / 2), (14, CGFloat.pi), (15, 0)] where dirs.contains(i) {
+      Paint.radial(ctx, path, [UIColor.black.withAlphaComponent(0.6), .clear], center: CGPoint(x: c.x + cos(angle) * a, y: c.y + sin(angle) * a), radius: a * 0.95)
+    }
+    lookRim(ctx, path, theme.dpadRim)
+    for (i, x, y) in [(12, CGFloat(0), CGFloat(-1)), (13, 0, 1), (14, -1, 0), (15, 1, 0)] where dirs.contains(i) {
+      let h = a * 0.355 + 1, near = min(x, 0) * (a + 1) - abs(y) * h, top = min(y, 0) * (a + 1) - abs(x) * h
+      ctx.saveGState()
+      ctx.clip(to: CGRect(x: c.x + near, y: c.y + top, width: abs(x) * (a + 1) + abs(y) * h * 2, height: abs(y) * (a + 1) + abs(x) * h * 2))
+      heldLight(ctx, path, d, fade: (CGPoint(x: c.x + x * a * 0.18, y: c.y + y * a * 0.18), CGPoint(x: c.x + x * a * 0.5, y: c.y + y * a * 0.5)))
+      ctx.restoreGState()
+    }
+    let dimple = CGPath(ellipseIn: CGRect(x: c.x - a * 0.26, y: c.y - a * 0.26, width: a * 0.52, height: a * 0.52), transform: nil)
+    Paint.radial(ctx, dimple, [d.shade(-0.4), d.shade(0.35)], center: CGPoint(x: c.x, y: c.y - a * 0.06), radius: a * 0.3)
+    Paint.inner(ctx, dimple, offset: CGSize(width: 0, height: 2), blur: 3, color: UIColor.black.withAlphaComponent(0.6), keep: true)
+    for angle in [-CGFloat.pi / 2, .pi / 2, .pi, 0] {
+      let arrow = triangle(CGPoint(x: c.x + cos(angle) * a * 0.8, y: c.y + sin(angle) * a * 0.8), angle: angle, size: a * 0.11)
+      ctx.addPath(arrow)
+      ctx.setFillColor(UIColor.black.withAlphaComponent(0.55).cgColor)
+      ctx.fillPath()
+      Paint.inner(ctx, arrow, offset: CGSize(width: 0, height: 1), blur: 1, color: UIColor.white.withAlphaComponent(0.25), keep: true)
+    }
+  }
+  /// A small arrow whose point is at `tip`.
+  static func triangle(_ tip: CGPoint, angle: CGFloat, size s: CGFloat) -> CGPath {
+    let p = CGMutablePath()
+    p.move(to: tip)
+    p.addLine(to: CGPoint(x: tip.x - cos(angle) * s * 1.6 + cos(angle + .pi / 2) * s, y: tip.y - sin(angle) * s * 1.6 + sin(angle + .pi / 2) * s))
+    p.addLine(to: CGPoint(x: tip.x - cos(angle) * s * 1.6 - cos(angle + .pi / 2) * s, y: tip.y - sin(angle) * s * 1.6 - sin(angle + .pi / 2) * s))
+    p.closeSubpath()
+    return p
+  }
+  /// The two grooves under four buttons, as in the gamepad's dish.
+  static func grooves(_ north: CGPoint, _ east: CGPoint, _ south: CGPoint, _ west: CGPoint, radius r: CGFloat) -> [CGPath] {
+    [(west, north), (south, east)].map { a, b in
+      let length = hypot(b.x - a.x, b.y - a.y) + r * 2.5, thick = r * 2.5
+      var t = CGAffineTransform(translationX: (a.x + b.x) / 2, y: (a.y + b.y) / 2).rotated(by: atan2(b.y - a.y, b.x - a.x))
+      return CGPath(roundedRect: CGRect(x: -length / 2, y: -thick / 2, width: length, height: thick), cornerWidth: thick / 2, cornerHeight: thick / 2, transform: &t)
+    }
+  }
+  /// L and R on the wheel and the flight stick: a metal key at each end of the dash, under the
+  /// index fingers, where the gamepad has its shoulder keys. `mark` paints beside the letter.
+  static func endKey(_ ctx: CGContext, _ rect: CGRect, letter: String, left: Bool, down: Bool, theme: PadTheme, mark: (CGContext, CGPoint) -> Void) {
+    ctx.saveGState()
+    if down { ctx.translateBy(x: 0, y: 2) }
+    let path = CGPath(roundedRect: rect, cornerWidth: 15, cornerHeight: 15, transform: nil)
+    Paint.drop(ctx, path, offset: CGSize(width: 0, height: down ? 1 : 4), blur: down ? 2 : 6, color: UIColor.black.withAlphaComponent(0.6))
+    metal(ctx, path, base: theme.controlFX == .none ? .hex("#33333b") : theme.bumper.mix(.black, 0.3), angle: 0)
+    if down { heldLight(ctx, path, theme.bumper) }
+    let ink = UIColor.white.withAlphaComponent(0.92)
+    // A short key (the closed Duo) keeps the letter and its mark the same share apart.
+    let apart = min(1, rect.width / 122)
+    let word = Paint.glyphs(letter, font: Paint.rounded(30, .heavy), center: CGPoint(x: rect.midX + (left ? -21 : 21) * apart, y: rect.midY + 0.5))
+    ctx.addPath(word); ctx.setFillColor(ink.cgColor); ctx.fillPath()
+    ctx.setFillColor(ink.withAlphaComponent(0.62).cgColor)
+    ctx.setStrokeColor(ink.withAlphaComponent(0.62).cgColor)
+    mark(ctx, CGPoint(x: rect.midX + (left ? 23 : -23) * apart, y: rect.midY))
+    ctx.restoreGState()
+  }
+  /// The light behind a lever that stays: chevrons from the bottom up to its level. `off` is a
+  /// level that is kept but not sent now (the brake is down).
+  static func chevrons(_ ctx: CGContext, _ rect: CGRect, level: CGFloat, off: Bool, count: Int = 9, tone: UIColor = .hex("#3ee86b"), top: UIColor = .hex("#ffb52e")) {
+    let step = rect.height / CGFloat(count), w = min(24, rect.width / 2 - 8)
+    for i in 0..<count {
+      let y = rect.maxY - (CGFloat(i) + 0.5) * step, lit = CGFloat(i) + 0.5 < level * CGFloat(count)
+      let c = i >= count - 2 ? top : tone, p = CGMutablePath()
+      p.move(to: CGPoint(x: rect.midX - w, y: y + 7)); p.addLine(to: CGPoint(x: rect.midX, y: y - 6)); p.addLine(to: CGPoint(x: rect.midX + w, y: y + 7))
+      ctx.saveGState()
+      ctx.setLineWidth(7); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+      if lit && !off { ctx.setShadow(offset: .zero, blur: 9, color: c.cgColor) }
+      ctx.setStrokeColor((lit ? (off ? c.mix(.black, 0.55) : c) : UIColor.white.withAlphaComponent(0.09)).cgColor)
+      ctx.addPath(p); ctx.strokePath()
+      ctx.restoreGState()
+    }
+  }
   /// The dark well a wheel or an instrument sits in, behind the consoles.
   static func cockpit(_ ctx: CGContext, _ rect: CGRect, _ t: PadTheme) {
     let path = CGPath(rect: rect.insetBy(dx: -4, dy: -4), transform: nil)

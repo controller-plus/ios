@@ -16,6 +16,8 @@ struct SurfaceKey {
   var send: String?, image: String?
   /// A screen key filled with its colour: a vivid keycap rather than a lit display.
   var fill = false
+  /// The size every label of the same grid has, so neighbours never differ (0: its own).
+  var labelSize: CGFloat = 0
   /// A short live value on the key (LIVE 1:02:11, REC, a count), and its tone ("alert", "good").
   var badge: String?, badgeTone: String?
   /// Gestures the sender also wants on this key ("hold", "double"), sent as payload.gesture.
@@ -193,15 +195,17 @@ enum SurfaceModel {
     return ScreenFit(size: CGSize(width: w, height: h), scale: scale, side: max(12, side / scale), bottom: max(8, bottom / scale), corner: side > 0 || bottom > 0 ? 52 / scale : 0)
   }
   static func layout(_ desc: SurfaceDescription, _ fit: ScreenFit, top safeTop: CGFloat = 0) -> SurfaceLayout {
-    let left = fit.side + 12
-    let top = max(14,safeTop/max(0.001,fit.scale))
-    let content = CGRect(x:left,y:top,width:fit.size.width-left*2,height:fit.size.height-top-fit.bottom-12)
+    // The screen is a controller of its own: a body with black all round it, clear of the island,
+    // the corners and the home bar, like the gamepad's. Its parts keep inside that body.
+    let side = max(12,fit.side), y = max(8,safeTop/max(0.001,fit.scale)-6)
+    let body = CGRect(x:side,y:y,width:fit.size.width-side*2,height:fit.size.height-y-max(8,fit.bottom))
+    let content = body.insetBy(dx:plateRoom.width,dy:plateRoom.height)
     var parts: [SurfacePart] = []
     let unit = 1/max(0.001,fit.scale)
     func keyMinimum(_ n: SurfaceNode) -> CGFloat {
-      // A single game action has the same presence as a face key. Palette and
-      // number keys still keep their full 44-point faces on the smallest phone.
-      (n.keys.count == 1 && n.keys[0].tool == nil ? 64 : 44)*unit
+      // A single game action has the same presence as a face key. Palette, number and
+      // page keys still keep their full 44-point faces on the smallest phone.
+      (n.keys.count == 1 && n.keys[0].tool == nil && n.shape != "paddle" ? 64 : 44)*unit
     }
     func minimumSpan(_ n: SurfaceNode, horizontal: Bool, cross: CGFloat) -> CGFloat {
       if n.type == "keys" {
@@ -231,8 +235,9 @@ enum SurfaceModel {
         if n.type == "row", !horizontal {
           // A narrow tool tray can use another column. Measure the row by the
           // height at which all its children's minimum widths fit together.
-          var low: CGFloat = 0
-          var high = n.children.map { minimumSpan($0,horizontal:false,cross:cross) }.max() ?? 0
+          // It is never lower than one whole key.
+          var low = n.children.filter { $0.type == "keys" }.map { 24+keyMinimum($0) }.max() ?? 0
+          var high = max(low,n.children.map { minimumSpan($0,horizontal:false,cross:cross) }.max() ?? 0)
           for _ in 0..<24 {
             let height = (low+high)/2
             let width = n.children.reduce(CGFloat(0)) { $0+minimumSpan($1,horizontal:true,cross:height) }+CGFloat(max(0,n.children.count-1))*n.gap
@@ -286,7 +291,8 @@ enum SurfaceModel {
       }
       guard n.type != "spacer" else { return }
       var rect = r, node = n
-      if n.type == "canvas" { let w = min(r.width, r.height * n.aspect), h = w / n.aspect; rect = CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h) }
+      // The paper's frame ends where the key trays beside it end.
+      if n.type == "canvas" { let room = r.insetBy(dx: 9, dy: 9), w = min(room.width, room.height * n.aspect), h = w / n.aspect; rect = CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h) }
       if n.type == "keys" {
         node.keyMinimum = keyMinimum(n)
         node.roomy = fit.squarePhone && n.shape == "screen"
@@ -305,6 +311,9 @@ enum SurfaceModel {
       let chosen = lcds.filter({ parts[$0].rect.minY - top < 1 }).max(by: { parts[$0].rect.minX < parts[$1].rect.minX }) { parts[chosen].menu = true }
     return SurfaceLayout(content: content, parts: parts)
   }
+  /// The body's edge around its parts.
+  static let plateRoom = CGSize(width: 14, height: 13)
+  static func plate(_ layout: SurfaceLayout) -> CGRect { layout.content.insetBy(dx:-plateRoom.width,dy:-plateRoom.height) }
   static func keyGrid(_ n: SurfaceNode, _ r: CGRect) -> [(key: SurfaceKey, rect: CGRect)] {
     guard !n.keys.isEmpty else { return [] }
     let inner = r.insetBy(dx: 12, dy: 12), count = n.keys.count, gap: CGFloat = 12
@@ -315,9 +324,9 @@ enum SurfaceModel {
     }
     /// A roomy screen key: as big as its cell allows, up to a quarter taller than wide.
     func roomyKey(_ c: Int) -> CGSize {
-      let rows = ceil(CGFloat(count) / CGFloat(c))
-      let w = min((inner.width - gap * CGFloat(c - 1)) / CGFloat(c), (inner.height - gap * (rows - 1)) / rows)
-      return CGSize(width: w, height: min((inner.height - gap * (rows - 1)) / rows, w * 1.25))
+      let rows = ceil(CGFloat(count) / CGFloat(c)), cell = (inner.width - gap * CGFloat(c - 1)) / CGFloat(c)
+      let h = min((inner.height - gap * (rows - 1)) / rows, cell * 1.25)
+      return CGSize(width: min(cell, h * 1.75), height: h)
     }
     if n.flows {
       let area = { (c: Int) -> CGFloat in let s = roomyKey(c); return s.width * s.height }
@@ -327,9 +336,10 @@ enum SurfaceModel {
     var cw = (inner.width - gap * CGFloat(columns - 1)) / CGFloat(columns), ch = (inner.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
     if n.shape == "round" { cw = min(cw, ch, max(n.keyMinimum,count == 1 ? 190 : 96)); ch = cw }
     else if n.shape == "screen" && n.roomy { let s = roomyKey(columns); cw = s.width; ch = s.height }
-    else if n.shape == "screen" { cw = min(cw,ch,max(n.keyMinimum,132)); ch = cw }
+    else if n.shape == "screen" { ch = min(ch,cw*1.1); cw = min(cw,ch*1.75) }
     else if n.shape == "paddle" { ch = min(ch,max(n.keyMinimum,100)); cw = min(cw,ch*3.5) }
-    else { ch = min(ch,cw,max(n.keyMinimum,132)); cw = min(cw,ch*(n.shape == "tile" ? 2.2 : 1)) }
+    else if n.shape == "tile" && count == 1 { ch = min(ch,cw*1.8) }
+    else { ch = min(ch,cw,max(n.keyMinimum,132)); cw = min(cw,ch*(n.shape == "tile" ? 3.6 : n.keys.contains { $0.icon != nil } ? 1 : 1.9)) }
     let bx = inner.midX - (CGFloat(columns) * cw + gap * CGFloat(columns - 1)) / 2, by = inner.midY - (CGFloat(rows) * ch + gap * CGFloat(rows - 1)) / 2
     return n.keys.enumerated().map { i, key in
       let c = i % columns, row = i / columns, inRow = row == rows - 1 ? count - columns * (rows - 1) : columns
@@ -469,9 +479,9 @@ enum ControllerGeometry {
   }
   /// Greedy word wrapping, 5% size steps down to 60%, then horizontal fitting.
   static func fitWrappedText(_ input: String, width: CGFloat, height: CGFloat, size: CGFloat,
-    maxLines: Int = Int.max, breakLongWords: Bool = false, measure: (String, CGFloat) -> CGFloat) -> WrappedText {
+    maxLines: Int = Int.max, breakLongWords: Bool = false, least: CGFloat? = nil, measure: (String, CGFloat) -> CGFloat) -> WrappedText {
     var text = input.trimmingCharacters(in:.whitespacesAndNewlines)
-    let width = max(0.01,width), height = max(0.01,height), base = min(size,height/1.2), minimum = base*0.6
+    let width = max(0.01,width), height = max(0.01,height), base = min(size,height/1.2), minimum = min(base*0.6,least ?? base)
     if text.isEmpty { return WrappedText(lines:[],size:size,scaleX:1,lineHeight:size*1.2) }
     func wrap(_ size: CGFloat, _ room: CGFloat) -> [String] {
       text.components(separatedBy:"\n").flatMap { paragraph -> [String] in

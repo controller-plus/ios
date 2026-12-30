@@ -110,6 +110,7 @@ import UIKit
     }
     #endif
     Analytics.shared.start()
+    Newcomer.remember(newInstall: Analytics.shared.firstRun)
     VisitLog.shared.opened(newInstall: Analytics.shared.firstRun)
     AppPerformance.shared.screen = { [weak self] in self?.metricScreen ?? "unknown" }
     AppPerformance.shared.start()
@@ -152,7 +153,7 @@ import UIKit
     pad.onPro = { [weak self] in self?.showPro() }
     pad.onParts = { [weak self] held in self?.partKeys(held) }
     pad.onLanguage = { [weak self] in self?.showLanguage() }
-    pad.onWebsite = { DesktopLink.open(surface: "settings") }
+    pad.onWebsite = { [weak self] in self?.showSupport(.computer) }
     pad.onShare = { DesktopLink.share(surface: "settings", from: $0) }
     pad.onContact = { [weak self] in self?.emailUs() }
     #if DEBUG
@@ -200,7 +201,8 @@ import UIKit
     session.onReady = { [weak self] ready in
       self?.playReview.pause()
       if !ready { self?.modeReporter.joined() }
-      if ready { Newcomer.played() }
+      if ready, Newcomer.played(), Newcomer.asks { self?.firstGame = true }
+      (self?.surface as? WheelView)?.dropGas()
       self?.logConnection(ready)
       if ready, self?.joinPending == true {
         self?.joinPending = false
@@ -294,6 +296,7 @@ import UIKit
     if launch.contains("--body-effects-hidden") { pad.bodyEffectLayer.isHidden = true }
     #endif
     if launch.contains("--complete") { pad.completeControls = true }
+    if launch.contains("--gas-springs") { MotionSettings.gasStays = false } else if launch.contains("--free") { MotionSettings.gasStays = true }
     if launch.contains("--two-buttons") { pad.twoButtons = true }
     if launch.contains("--analog") { pad.analog = true }
     // --parts left,right,shoulders: a built controller, for screenshots of the real screen.
@@ -310,7 +313,9 @@ import UIKit
         let kv = pair.split(separator: "=")
         return kv.count == 2 ? (String(kv[0]), Double(kv[1]) ?? 0) : nil
       }, uniquingKeysWith: { $1 })
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.applyPose(values) }
+      // --pose-after <seconds>: once a game's own view has arrived.
+      let after = launch.firstIndex(of: "--pose-after").flatMap { launch.indices.contains($0 + 1) ? Double(launch[$0 + 1]) : nil } ?? 0.6
+      DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in self?.applyPose(values) }
     }
     // The app preview's choreography, recorded from the app's own rendering.
     if launch.contains("--demo") && !launch.contains("surface") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.runDemo() } }
@@ -352,7 +357,11 @@ import UIKit
       if gameSurface == nil { captureSurface(args) }
     #endif
     case "scanner": scan()
-    case "options": options()
+    case "options":
+      options()
+      #if DEBUG
+      if let i = args.firstIndex(of: "--menu-group"), args.indices.contains(i+1) { openGroup(args[i+1]) }
+      #endif
     case "code": bay.setMode(.code)
     case "waiting": currentKind = "waiting"; pad.attract = true; showController(bay: .waiting("Bumper Circuit", isName: true))
     case "gamepad": showPlayer(nil, "PLAYER 1"); pad.connectionText = "SAME WI-FI · 3 MS"; showPad()
@@ -368,6 +377,8 @@ import UIKit
     case "details": showConnectionDetails()
     case "report": showReport()
     case "contact": showSupport(.contact)
+    case "computer": showSupport(.computer)
+    case "worked": askIfItWorked()
     case "version": showSupport(.version)
     #endif
     default: break
@@ -852,7 +863,8 @@ import UIKit
   }
   private func practiceInput(_ c: Controls) {
     practiceControls = c
-    if c.buttons[8] > 0.5 && practicePrevious.buttons[8] <= 0.5 { stopPractice() }
+    // Whoever has never played gets the way to a real game when the small one ends.
+    if c.buttons[8] > 0.5 && practicePrevious.buttons[8] <= 0.5 { stopPractice(); if Newcomer.here { showSupport(.computer) } }
     practicePrevious = c
   }
   private func stopPracticeTimer() {
@@ -890,7 +902,7 @@ import UIKit
     Analytics.shared.track("mode_change", ["mode": ControllerMode.saved.rawValue])
     // The menu stays on the big screen; the chosen controller appears when it closes.
     let cursor = settingsMenu?.cursor ?? 0
-    let menu = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.playerClosesMenu() }
+    let menu = makeMenu()
     menu.cursor = min(cursor, menu.rows.count - 1)
     openMenu(menu)
   }
@@ -909,6 +921,23 @@ import UIKit
     } else if pressed(9) {
       enterCode()
     }
+  }
+  /// Somebody's first game on this phone is running, or ended without the question.
+  private var firstGame = false
+  /// After somebody's first game, one question on the controller's own screen. Without Usage data
+  /// nobody would read the answer.
+  private func askAfterFirstGame() {
+    guard firstGame else { return }
+    firstGame = false
+    if Analytics.shared.enabled { askIfItWorked() }
+  }
+  private func askIfItWorked() {
+    let question = LCDMenu(title: "Did it work?", rows: [
+      LCDMenu.Row(title: "Yes, it did", tone: .primary, help: "Thank you. Have fun!") { [weak self] _ in VisitLog.shared.worked(true); self?.closeSettings() },
+      LCDMenu.Row(title: "No", help: "Tell us what went wrong. It takes a minute.") { [weak self] _ in VisitLog.shared.worked(false); self?.closeSettings(); self?.showReport() },
+      LCDMenu.Row(title: "Skip", help: "Back to the controller.") { [weak self] _ in self?.closeSettings() }], footer: "A choose · B close") { [weak self] in self?.closeSettings() }
+    question.asks = true
+    openMenu(question)
   }
   /// MENU opens the menu; in the menu the same key is BACK: one step back, as B is.
   private func menuKey() {
@@ -1025,7 +1054,7 @@ import UIKit
       menuCandidate = nil
       if mixDecision == nil { previewingLook = false; show(look: keptLook) }
     } else if settingsMenu?.onHighlight != nil { show(look: mixDecision ?? keptLook) }
-    settingsMenu = nil
+    settingsMenu = nil; menuGroup = nil
     refreshDisconnectKeys()
     defer { scheduleViewResult(); applyOrientation() }
     if previewPixels, !Purchases.shared.available {
@@ -1133,6 +1162,7 @@ import UIKit
     gameWantsComplete = false
     applyPadStyle()
     showEntry()
+    if considerReview { askAfterFirstGame() }
     if eligible, let scene = view.window?.windowScene {
       playReview.afterLeaving(scene: scene) { [weak self, weak scene] in
         guard let self, let scene, let window = viewIfLoaded?.window else { return false }
@@ -1167,6 +1197,7 @@ import UIKit
     }
     qr.onReport = { [weak self] in self?.showReport() }
     qr.onCode = { [weak self] link in self?.joinByCode(link) }
+    qr.onWebsite = { [weak self] in self?.showSupport(.computer) }
     // No computer yet: the scanner offers the free app's website and its link.
     qr.showsDesktopApp = DesktopLink.showsOnScanner
     qr.modalPresentationStyle = .fullScreen
@@ -1662,6 +1693,8 @@ import UIKit
     } else { label = tr("Game screen") }
     guard !label.isEmpty, label != announcedMode else { return }
     announcedMode = label
+    // A screen with words on its glass says itself what it is: a notice on top would hide them.
+    if kind == "surface", gameSurface?.hasWords == true { UIAccessibility.post(notification:.announcement,argument:label); return }
     showNotice(label,seconds:2.6,identifier:"controller-mode",names:name.map { [$0] } ?? [],fromGame:fromGame)
   }
   private static let lookRows = [
@@ -1740,7 +1773,7 @@ import UIKit
     session.settings.changed();view.setNeedsLayout()
   }
   private func returnToLookRow(_ title:String) {
-    let menu=LCDMenu(title:"Menu",rows:settingRows(),footer:"< > change · B close") { [weak self] in self?.playerClosesMenu() }
+    let menu = makeMenu()
     menu.cursor=menu.rows.firstIndex { $0.title==title } ?? 0;openMenu(menu)
   }
   private func showOwnColours(_ id:String) {
@@ -1913,8 +1946,8 @@ import UIKit
       gameSurface?.playerLanguage = SurfaceKeyboard.shared.preferredLayout(L10n.keyboardLanguages)
       pad.refreshLayout()
       if let menu = settingsMenu {
-        let here = menu.title == "Menu" && menu.rows.indices.contains(menu.cursor) ? menu.rows[menu.cursor].title : "Language"
-        let fresh = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.playerClosesMenu() }
+        let here = menu.title == menuTitle && menu.rows.indices.contains(menu.cursor) ? menu.rows[menu.cursor].title : "Language"
+        let fresh = makeMenu()
         fresh.cursor = fresh.rows.firstIndex { $0.title == here } ?? 0
         openMenu(fresh)
       }
@@ -1927,11 +1960,14 @@ import UIKit
   }
 
   /// The menu on the controller's LCD, opened with the MENU key.
+  /// The open list of the menu, nil on its first page.
+  private var menuGroup: String?
   private func options() {
     guard !proPageOpen else { return }
     if settingsMenu != nil { return playerClosesMenu() }
     guard padScreen else { return legacyOptions() }
-    let menu = LCDMenu(title: "Menu", rows: settingRows(), footer: "< > change · B close") { [weak self] in self?.playerClosesMenu() }
+    menuGroup = nil
+    let menu = makeMenu()
     // Before a game the cursor starts on Scan QR code, the top row. In a game or practice it starts
     // on Shape, never on End practice or Disconnect: pressing A out of habit must not end anything.
     menu.cursor = joining ? 0 : menu.rows.firstIndex { $0.title == "Shape" } ?? 0
@@ -2099,6 +2135,11 @@ import UIKit
     case .wheel:
       rows.append(choice("steering", "Steering", "Steer by tilting the phone, or by dragging the rim.", [["tilt", "Tilt"], ["drag", "Drag"]],
         read: { MotionSettings.tiltSteering ? "tilt" : "drag" }, write: { MotionSettings.tiltSteering = $0 == "tilt" }))
+      rows.append(choice("gas", "Gas pedal", "Stays: it holds where you leave it, so your right thumb is free. Returns: it goes back to zero when you let go, and the buttons move to your left thumb.",
+        [["stays", "Stays"], ["springs", "Returns"]], read: { MotionSettings.gasStays ? "stays" : "springs" }, write: { [weak self] in
+          MotionSettings.gasStays = $0 == "stays"
+          (self?.surface as? WheelView)?.refreshGeometry()
+        }))
       rows.append(choice("wheel-turn", "Wheel turn", "How far you turn the phone for full lock.",
         [60, 90, 135, 180].map { [String($0), "\($0)\u{b0}"] }, read: { String(Int(MotionSettings.wheelRange)) },
         write: { MotionSettings.wheelRange = Double($0)! }))
@@ -2179,7 +2220,7 @@ import UIKit
     // Mode and layout may expose further choices in this same update.
     let order = ["mode", "layout", "part-left", "part-right", "part-shoulders", "triggers", "effects", "button-sound", "button-haptics", "game-rumble", "game-sounds", "labels",
       "stick-origin", "stick-tick", "trigger-drag", "flight-trigger",
-      "steering", "wheel-turn", "flying", "pitch", "sensitivity", "smoothing", "dead-zone", "hand", "buttons", "stick", "remote-motion", "look-surprise", "look-save"]
+      "steering", "gas", "wheel-turn", "flying", "pitch", "sensitivity", "smoothing", "dead-zone", "hand", "buttons", "stick", "remote-motion", "look-surprise", "look-save"]
     for id in order {
       guard let value = set[id], let row = controllerSettings().first(where: { $0.id == id }) else { continue }
       // A computer setting a part row to what the pad already shows changes nothing: it does not
@@ -2216,9 +2257,9 @@ import UIKit
     reportMotionState()
   }
   private func refreshSettingsMenu() {
-    guard let menu = settingsMenu, menu.title == "Menu" else { return }
+    guard let menu = settingsMenu, menu.title == menuTitle else { return }
     let title = menu.rows.indices.contains(menu.cursor) ? menu.rows[menu.cursor].title : "Shape", place = menu.cursor
-    menu.rows = settingRows()
+    menu.rows = menuRows()
     // A row whose title changed (Get Pro once Pro is active) keeps its place.
     menu.cursor = menu.rows.firstIndex(where: { $0.title == title }) ?? (menu.rows.indices.contains(place) ? place : 0)
     lcd.setNeedsDisplay()
@@ -2268,6 +2309,37 @@ import UIKit
   }
   /// On the home before a game, with nothing being practised.
   private var joining: Bool { currentKind == "entry" && practice == nil && !session.ready }
+  /// The first page holds what people open the menu for. Everything else sits in four short
+  /// lists, one press away, so no list is longer than a dozen rows.
+  private static let menuGroups: [(id: String, title: String, sections: [String], help: String)] = [
+    ("PLAY","Controls",["PLAY"],"Choose your buttons and sticks, their letters and how tilting works."),
+    ("LOOK","Look",["LOOK"],"The body, buttons, screen and effects of your controller."),
+    ("FEEL","Sound and vibration",["FEEL"],"What you hear and feel when you press a button."),
+    ("HELP","Help and more",["CONNECTION","ABOUT"],"Your name, the guide, how to contact us, connection details and privacy.")]
+  private var menuTitle: String { menuGroup.flatMap { id in Self.menuGroups.first { $0.id == id }?.title } ?? "Menu" }
+  private func makeMenu() -> LCDMenu {
+    let menu = LCDMenu(title: menuTitle, rows: menuRows(), footer: "< > change · B close") { [weak self] in self?.leaveGroup() }
+    menu.isMain = menuGroup == nil
+    return menu
+  }
+  private func openGroup(_ id: String) { menuGroup = id; openMenu(makeMenu()) }
+  private func leaveGroup() {
+    guard menuGroup != nil else { return playerClosesMenu() }
+    let title = menuTitle; menuGroup = nil
+    let menu = makeMenu()
+    menu.cursor = menu.rows.firstIndex { $0.title == title } ?? 0
+    openMenu(menu)
+  }
+  private func menuRows() -> [LCDMenu.Row] {
+    let all = settingRows()
+    func plain(_ rows: [LCDMenu.Row]) -> [LCDMenu.Row] { rows.map { var row = $0; row.section = ""; return row } }
+    if let group = Self.menuGroups.first(where: { $0.id == menuGroup }) {
+      return plain(group.sections.flatMap { section in all.filter { $0.section == section && !["Shape","Close"].contains($0.title) } })
+    }
+    return plain(all.filter { $0.section.isEmpty } + all.filter { $0.title == "Shape" }) + Self.menuGroups.map { group in
+      LCDMenu.Row(title: group.title, value: group.id == "LOOK" ? { [weak self] in self?.pad.theme.name ?? "" } : nil, help: group.help, adjustable: false) { [weak self] _ in self?.openGroup(group.id) }
+    }
+  }
   private func settingRows() -> [LCDMenu.Row] {
     let onOff = { (on: Bool) in on ? tr("On") : tr("Off") }
     var rows: [LCDMenu.Row] = [], top: [LCDMenu.Row] = []
@@ -2292,6 +2364,15 @@ import UIKit
       self?.closeSettings()
       self?.scan()
     })
+    // Something to do with the computer, so it stands with the ways in and out. A game has no use for it.
+    if currentKind != "entry", session.isComputer {
+      top.append(LCDMenu.Row(title: "Mouse & keys", help: "Ask the computer to let this phone use its mouse and keyboard.") { [weak self] _ in
+        guard let self else { return }
+        session.event("desktop-mode", ["enabled": true])
+        pad.hintFromGame = false; pad.hint = tr("Approve on your computer")
+        lcd.say(tr("Approve this phone on your computer"), seconds: 4)
+      })
+    }
     let computers = ComputerStore.all().count
     if joining {
       top.append(LCDMenu.Row(title: "Enter code", help: "Type the code shown under the QR on your computer or game.") { [weak self] _ in
@@ -2310,7 +2391,7 @@ import UIKit
     // Pro right above the first setting, where the cursor starts: impossible to miss.
     rows.append(LCDMenu.Row(title: "Language", value: { L10n.nativeName(L10n.tag) }, adjustable: false) { [weak self] _ in self?.showLanguage() })
     rows.append(LCDMenu.Row(title: Purchases.shared.available ? "Pro is active" : "Get Pro", tone: .pro, help: "Every finish and effect, the Pro network, and support for Controller+.", adjustable: false) { [weak self] _ in self?.showPro() })
-    rows.append(LCDMenu.Row(title: "Website / app", help: "controller.plus: the free app for Mac, Windows and Linux.", adjustable: false) { _ in DesktopLink.open(surface: "settings") })
+    rows.append(LCDMenu.Row(title: "Website / app", help: "controller.plus: the free app for Mac, Windows and Linux.", adjustable: false) { [weak self] _ in self?.showSupport(.computer) })
     rows += controllerSettings().flatMap { setting -> [LCDMenu.Row] in
       if setting.id == "part-left" || setting.id == "part-right" { return sideRows(setting) }
       return [menuRow(setting)]
@@ -2327,15 +2408,6 @@ import UIKit
         Orientation.followsDevice.toggle()
         self?.applyOrientation()
       })
-    }
-    if currentKind != "entry" {
-      rows.append(LCDMenu.Row(title: "Mouse & keys", help: "Ask the computer to let this phone use its mouse and keyboard.") { [weak self] _ in
-        guard let self else { return }
-        session.event("desktop-mode", ["enabled": true])
-        pad.hintFromGame = false; pad.hint = tr("Approve on your computer")
-        lcd.say(tr("Approve this phone on your computer"), seconds: 4)
-      })
-
     }
     rows.append(LCDMenu.Row(title: "Connection details", help: "Recent connection steps, times and support codes.") { [weak self] _ in self?.showConnectionDetails() })
     rows.append(LCDMenu.Row(title: "Report a problem", help: "Email hello@controller.plus with details and an optional screenshot.") { [weak self] _ in self?.showReport() })
@@ -2362,8 +2434,8 @@ import UIKit
       var row = row
       let name = row.title.lowercased()
       row.section = ["finish","body","buttons","screen","effect","colours","surface","surprise me","save this look","effects","button sparks","lcd","orientation"].contains(name) ? "LOOK" :
-        name.contains("sound") || name.contains("haptic") || name.contains("rumble") ? "FEEL" :
-        name.contains("scan") || name.contains("disconnect") || name.contains("connection") || name.contains("problem") || name.contains("computer") || name.contains("contact") || name == "name" || name == "mouse & keys" ? "CONNECTION" :
+        name.contains("sound") || name.contains("rumble") || name == "button vibration" ? "FEEL" :
+        name.contains("scan") || name.contains("disconnect") || name.contains("connection") || name.contains("problem") || name.contains("computer") || name.contains("contact") || name == "name" ? "CONNECTION" :
         name.contains("pro") || ["website / app","guide","usage data","crash reports","version","close"].contains(name) ? "ABOUT" : "PLAY"
       return row
     }
@@ -2422,7 +2494,7 @@ import UIKit
     if let top {
       if top is QRScanner { return "scanner" }
       if top is JoinCodeController || top is JoinNameController { return "code" }
-      if top is SupportController { return "support" }
+      if let page = top as? SupportController { return page.page == .computer ? "computer" : "support" }
       return "menu"
     }
     if view.subviews.contains(where: { $0 is ProView }) { return "pro" }
@@ -2651,8 +2723,7 @@ import UIKit
     guard !missing.isEmpty else { return }
     warnedFeedback.formUnion(missing)
     let lines = missing.map { $0 == "rumble" ? tr("RUMBLE IS OFF") : tr("SOUND IS OFF") }
-    let settings = missing.map { $0 == "rumble" ? tr("GAME RUMBLE") : tr("GAME SOUNDS") }.joined(separator:" / ")
-    showNotice((lines+[tr("MENU > {0} TO TURN ON", settings)]).joined(separator:"\n"),identifier:"game-feedback-off")
+    showNotice((lines+[tr("MENU > {0} TO TURN ON", tr("Sound and vibration").shownUppercased)]).joined(separator:"\n"),identifier:"game-feedback-off")
   }
   /// `names` are the names in the app's words (other players', a game's): capitals by the name rule.
   /// `fromGame`: the words are a computer's or game's own (shown as sent, in English capitals).
@@ -2720,6 +2791,7 @@ import UIKit
     gameSurface?.connectionSuspended = suspended
     surfaceStatus.connectionSuspended = suspended
     if release { session.neutral() }
+    if linkWasPaused != suspended { (surface as? WheelView)?.dropGas() }
     if linkWasPaused, !suspended { resendThrottle() }
     linkWasPaused = suspended
   }
@@ -3073,6 +3145,7 @@ import UIKit
     }
     controller.mailUnavailable = mailUnavailable
     controller.onReport = { [weak self] in self?.showReport() }
+    controller.onScan = { [weak self] in self?.closeSettings(); self?.scan() }
     controller.modalPresentationStyle = .fullScreen
     (presentedViewController ?? self).present(controller, animated: true)
   }

@@ -30,6 +30,7 @@ enum SettingsGuide {
       (tr("Remote motion"), tr("MOTION turns tracking on or off, retries stopped readings, or opens this app’s Settings if permission is blocked. Drag on the glass to aim without motion. TURN SPEED °/s means degrees turned in one second. ACCELERATION g means acceleration compared with gravity; a resting phone reads about zero. X is red, Y green and Z blue. The axes stay fixed to the phone in either hand.")),
       (tr("Tilt steering"), tr("Gamepad only. Tilt the phone to move the left stick.")),
       (tr("Steering"), tr("Wheel only. Tilt the phone to steer, or drag the rim with a thumb. Tap CENTER to make the way you hold the phone straight ahead.")),
+      (tr("Gas pedal"), tr("Stays: it holds where you leave it, so your right thumb is free. Returns: it goes back to zero when you let go, and the buttons move to your left thumb.")),
       (tr("Wheel turn"), tr("How far you turn the phone for full lock: 60 degrees is quick, 180 degrees is gentle.")),
       (tr("Smoothing"), tr("Steadies small hand shakes. Higher is calmer but responds a little later.")),
       (tr("Dead zone"), tr("Ignores tiny movements around straight ahead.")),

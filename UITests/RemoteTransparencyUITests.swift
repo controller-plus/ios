@@ -80,11 +80,10 @@ final class RemoteTransparencyUITests: XCTestCase {
     app.buttons["remote-menu"].tap()
     let mode = app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES '^[0-9]+[.] Shape.*'")).firstMatch
     XCTAssertTrue(mode.waitForExistence(timeout:5))
-    for _ in 0..<3 { app.buttons["dpad.down"].tap() }
-    capture("remote-settings")
+    openMenuList(.controls,app); capture("remote-settings")
     let hand = app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES '^[0-9]+[.] Hand.*'")).firstMatch
-    XCTAssertTrue(hand.exists)
-    app.buttons["Controller options"].tap()
+    XCTAssertTrue(hand.waitForExistence(timeout:3))
+    app.buttons["Controller options"].tap(); app.buttons["Controller options"].tap()
     XCTAssertTrue(app.buttons["remote-center"].waitForExistence(timeout:5))
     _ = try request("stage?name=unknown-notice")
     let unknown = XCTNSPredicateExpectation(predicate: NSPredicate(format:"label CONTAINS 'X42'"), object: app.buttons["connection-status"])

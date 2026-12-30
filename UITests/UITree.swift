@@ -35,3 +35,20 @@ func waitUntil(_ timeout: TimeInterval = 8, _ message: String = "Timed out waiti
   }
   return true
 }
+
+/// The menu's first page has the rows people open the menu for. Every setting stands in one of the
+/// four lists behind it.
+enum MenuList: String { case controls = "Controls", look = "Look", feel = "Sound and vibration", help = "Help and more" }
+
+/// Opens one of the four lists from the menu's first page as a player does: down to it, then OK.
+/// Back returns to the first page, and Back there closes the menu.
+@MainActor func openMenuList(_ list: MenuList, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+  let rows = app.descendants(matching: .any).matching(identifier: "lcd-row")
+  let row = rows.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+[.] " + list.rawValue + "(?:,.*)?$")).firstMatch
+  XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5), "The menu is open", file: file, line: line)
+  for _ in 0..<24 where !row.exists { app.buttons["dpad.down"].tap() }
+  XCTAssertTrue(row.exists, list.rawValue, file: file, line: line)
+  if !row.isSelected { row.tap() }
+  app.buttons["menu.start"].tap()
+  XCTAssertTrue(row.waitForNonExistence(timeout: 3), "OK opens " + list.rawValue, file: file, line: line)
+}

@@ -279,6 +279,8 @@ final class RemoteKey: UIControl {
   #endif
   var scale: CGFloat = 1 { didSet { setNeedsLayout() } }
   var change: ((Bool, Double) -> Void)?
+  /// The light on the cap, as on the gamepad's buttons.
+  private let gloss = CAGradientLayer()
   var usesTheme = false { didSet { appearance() } }
   var mixed = false { didSet { appearance() } }
   var contrastRim: UIColor? { didSet { appearance() } }
@@ -292,13 +294,14 @@ final class RemoteKey: UIControl {
     label.minimumScaleFactor = 1; label.numberOfLines = 2
     rim.fillColor = UIColor.hex("#827b80").cgColor
     collar.fillColor = UIColor.hex("#56515a").cgColor
-    for item in [castShadow,rim,collar,gradient,border,highlight,heldLine,heldRim] { layer.addSublayer(item) }
+    for item in [castShadow,rim,collar,gradient,gloss,border,highlight,heldLine,heldRim] { layer.addSublayer(item) }
+    gloss.colors = [UIColor.white.withAlphaComponent(0.55).cgColor,UIColor.white.withAlphaComponent(0).cgColor]
     heldLine.fillColor = UIColor.clear.cgColor; heldRim.fillColor = UIColor.clear.cgColor
     castShadow.fillColor = UIColor.black.cgColor; castShadow.shadowColor = UIColor.black.cgColor
     gradient.locations = [0,0.65,1]
     border.fillColor = UIColor.clear.cgColor; border.lineWidth = 2
     highlight.fillColor = UIColor.clear.cgColor
-    highlight.strokeColor = UIColor.hex("#ffccda").withAlphaComponent(0.4).cgColor; highlight.lineWidth = 2
+    highlight.strokeColor = UIColor.white.withAlphaComponent(0.35).cgColor; highlight.lineWidth = 2
     addSubview(label); accessibilityLabel = text; accessibilityIdentifier = id
     mark.isHidden = true; layer.addSublayer(mark)
     isAccessibilityElement = true; accessibilityTraits = .button
@@ -326,10 +329,11 @@ final class RemoteKey: UIControl {
     heldLine.path = UIBezierPath(ovalIn: bounds.insetBy(dx: 2 + bands.rim + bands.line / 2, dy: 2 + bands.rim + bands.line / 2)).cgPath
     let count = (label.text ?? "").count
     let size = max(10,CGFloat(count > 8 ? 14 : count > 4 ? 20 : count > 1 ? 22 : 32)*scale)
-    let base = UIFont(name:"DMSans-Regular",size:size) ?? UIFont.systemFont(ofSize:size)
-    label.font = UIFont(descriptor:base.fontDescriptor.withSymbolicTraits(.traitBold) ?? base.fontDescriptor,size:size)
-    label.attributedText = NSAttributedString(string:label.text ?? "",attributes:[.font:label.font!,
-      .foregroundColor:label.textColor!,.strokeColor:label.textColor!,.strokeWidth:-3.5])
+    let big = count == 1 ? bounds.width*0.52 : size
+    label.font = Paint.rounded(big,.heavy)
+    label.attributedText = NSAttributedString(string:label.text ?? "",attributes:[.font:label.font!,.foregroundColor:label.textColor!])
+    gloss.isHidden = mixed
+    gloss.frame = CGRect(x:bounds.width*0.19,y:bounds.height*0.07,width:bounds.width*0.62,height:bounds.height*0.36); gloss.cornerRadius = gloss.frame.height/2
     label.frame = bounds.insetBy(dx:2+6*scale,dy:2+6*scale)
     var hidden = false
     #if DEBUG
@@ -748,14 +752,15 @@ final class RemoteView: UIView, ControlSurface {
     let palette=theme.remotePalette
     effectLayoutKey=""
     // Classic's own mould and keys stay, unless the player gave those parts colours of their own.
-    let classicKeys=theme.sourceButtons == "classic" && !theme.ownColours.contains("buttons"), classicBody=theme.sourceBody == "classic" && !theme.ownColours.contains("body")
-    a.usesTheme = !classicKeys;b.usesTheme = !classicKeys
-    a.mixed=theme.mixed;b.mixed=theme.mixed;a.contrastRim=palette.buttonRims[2];b.contrastRim=palette.buttonRims[1];stick.palette(palette)
+    let classicBody=theme.sourceBody == "classic" && !theme.ownColours.contains("body")
+    a.usesTheme = true;b.usesTheme = true
+    a.mixed=theme.mixed;b.mixed=theme.mixed;a.contrastRim=palette.buttonRims[1];b.contrastRim=palette.buttonRims[2];stick.palette(palette)
     shell.backgroundColor = theme.bodyTop; shell.layer.borderColor = theme.bodyTop.mix(.white, 0.08).cgColor
     deckGradient.colors = !classicBody ? [theme.dish.cgColor,theme.dish.cgColor,theme.dish.cgColor] : [UIColor.hex("#dbd6cd").cgColor,UIColor.hex("#c7c1b8").cgColor,UIColor.hex("#b9b2ac").cgColor]
     bodyGradient.colors = classicBody ? [UIColor.hex("#e3e0d8").cgColor,UIColor.hex("#cac6bd").cgColor,UIColor.hex("#aaa69e").cgColor] : [theme.bodyTop.cgColor,theme.bodyTop.mix(theme.bodyBottom,0.55).cgColor,theme.bodyBottom.cgColor]
-    a.color=palette.buttons[2];b.color=palette.buttons[1]
-    a.label.textColor=palette.labels[2];b.label.textColor=palette.labels[1]
+    // The gamepad's own colours for the same letters.
+    a.color=palette.buttons[1];b.color=palette.buttons[2]
+    a.label.textColor=palette.labels[1];b.label.textColor=palette.labels[2]
     setNeedsLayout()
     screen.layer.borderColor = palette.bezel.cgColor
     screen.style=LCDScreen.Style(back:palette.lcdBack,ink:palette.lcdInk,glow:palette.lcdGlow)

@@ -91,7 +91,7 @@ final class MixMatchTests: XCTestCase {
       for key in keys {if let value=old[key] ?? nil{d.set(value,forKey:key)}else{d.removeObject(forKey:key)}}}
     if Purchases.shared.available {done();throw XCTSkip("This store already has Pro")}
     c.chooseLook(.matched("sand"));XCTAssertEqual(c.lookStore.committed,.matched("sand"))
-    c.pad.onMenu?();XCTAssertEqual(c.pad.screen.menu?.title,"Menu");return (c,done)
+    c.pad.onMenu?();XCTAssertEqual(c.pad.screen.menu?.title,"Menu");try c.pad.screen.openList("Look");return (c,done)
   }
   @MainActor private func choose(_ title:String,_ c:GameViewController,adjust:Int?=nil) throws {
     let menu=try XCTUnwrap(c.pad.screen.menu);menu.cursor=try XCTUnwrap(menu.rows.firstIndex{$0.title==title},title)
@@ -118,6 +118,7 @@ final class MixMatchTests: XCTestCase {
     XCTAssertEqual(c.lookStore.committed,.matched("sand"),"Nothing locked is saved before Pro")
     // Nested Back stays in the editor: the finish list shows the held look as its Mix and goes back.
     try choose("Finish",c);XCTAssertTrue(c.pad.screen.menu?.rows.contains{$0.title=="Mix"} ?? false);XCTAssertEqual(c.pad.look,candidate)
+    c.pad.screen.goBack();XCTAssertEqual(c.pad.screen.menu?.title,"Look");XCTAssertTrue(proPages(c).isEmpty);XCTAssertEqual(c.pad.look,candidate)
     c.pad.screen.goBack();XCTAssertEqual(c.pad.screen.menu?.title,"Menu");XCTAssertTrue(proPages(c).isEmpty);XCTAssertEqual(c.pad.look,candidate)
     // Back out of the menu: the Get Pro page, once, for this exact look.
     c.pad.screen.goBack()
@@ -137,7 +138,7 @@ final class MixMatchTests: XCTestCase {
     let (c,done)=try await freeMenuHost();defer{done()}
     c.controllerSettings().first{$0.id=="look-surprise"}?.write("random")
     let candidate=try XCTUnwrap(c.menuCandidate)
-    try choose("Close",c);XCTAssertEqual(proPages(c).count,1);XCTAssertEqual(c.mixDecision,candidate)
+    c.pad.screen.goBack();c.pad.screen.goBack();XCTAssertEqual(proPages(c).count,1);XCTAssertEqual(c.mixDecision,candidate)
     // A purchase or restore while the page is open (the entitlement is injected here).
     c.proArrived(proAvailable:true)
     XCTAssertEqual(c.lookStore.committed,candidate);XCTAssertNil(c.mixDecision);XCTAssertFalse(c.previewingLook)
@@ -151,14 +152,14 @@ final class MixMatchTests: XCTestCase {
     let (c,done)=try await freeMenuHost();defer{done()}
     // Get Pro while a locked look is held: the page decides it; the menu stays under the page.
     try choose("Body",c,adjust:1);let candidate=try XCTUnwrap(c.menuCandidate)
-    try choose("Get Pro",c)
+    c.pad.screen.goBack();try c.pad.screen.openList("Help and more");try choose("Get Pro",c)
     XCTAssertEqual(proPages(c).count,1);XCTAssertEqual(proPages(c).first?.source,"mix");XCTAssertEqual(c.mixDecision,candidate)
     try await closePro(c)
-    XCTAssertEqual(c.pad.screen.menu?.title,"Menu");XCTAssertEqual(c.pad.look,.matched("sand"));XCTAssertNil(c.menuCandidate)
-    c.pad.screen.goBack();XCTAssertTrue(proPages(c).isEmpty,"Once dismissed, leaving the menu shows no second page")
+    XCTAssertEqual(c.pad.screen.menu?.title,"Help and more");XCTAssertEqual(c.pad.look,.matched("sand"));XCTAssertNil(c.menuCandidate)
+    c.pad.screen.goBack();c.pad.screen.goBack();XCTAssertNil(c.pad.screen.menu);XCTAssertTrue(proPages(c).isEmpty,"Once dismissed, leaving the menu shows no second page")
     // A way out that is not Back (here Enter code) drops the held look without any page.
-    c.pad.onMenu?();try choose("Body",c,adjust:1);XCTAssertNotNil(c.menuCandidate)
-    try choose("Enter code",c)
+    c.pad.onMenu?();try c.pad.screen.openList("Look");try choose("Body",c,adjust:1);XCTAssertNotNil(c.menuCandidate)
+    c.pad.screen.goBack();try choose("Enter code",c)
     XCTAssertTrue(proPages(c).isEmpty);XCTAssertNil(c.menuCandidate);XCTAssertEqual(c.pad.look,.matched("sand"))
     c.presentedViewController?.dismiss(animated:false)
     for _ in 0..<40 where c.presentedViewController != nil {try await Task.sleep(for:.milliseconds(50))}
@@ -282,7 +283,7 @@ final class MixMatchTests: XCTestCase {
           XCTAssertFalse(keys.isEmpty);try check(v,keys,theme,mode+"-"+tag);frames+=1;controls+=keys.count
         }
         let remote=RemoteView(frame:CGRect(x:0,y:0,width:450,height:900));remote.effects=false;remote.testSafeAreaInsets = .zero;remote.theme=theme;remote.configure(view:["stick":true]);remote.layoutIfNeeded()
-        var keys=remote.subviews.compactMap{$0 as? RemoteKey}.filter{!$0.isHidden}.map{($0.accessibilityIdentifier ?? "remote",$0.frame,$0.accessibilityIdentifier=="face.south" ? 2 : 1)}
+        var keys=remote.subviews.compactMap{$0 as? RemoteKey}.filter{!$0.isHidden}.map{($0.accessibilityIdentifier ?? "remote",$0.frame,$0.accessibilityIdentifier=="face.south" ? 1 : 2)}
         if let stick=remote.subviews.first(where:{$0 is RemoteStick}) {let r=stick.frame;keys.append(("remote stick",r.insetBy(dx:r.width*0.16,dy:r.height*0.16),-2))}
         try check(remote,keys,theme.remotePalette,"remote-"+tag);frames+=1;controls+=keys.count
       }

@@ -16,7 +16,10 @@ final class UprightProUITests: XCTestCase {
     XCTAssertTrue(pro.waitForExistence(timeout: 5), "the upright settings console has a Get Pro key")
     let window = app.windows.firstMatch.frame
     XCTAssertGreaterThan(window.height, window.width, "the console is upright")
-    XCTAssertEqual(pro.frame.midX, window.midX, accuracy: 2, "centred under the screen")
+    let language = app.buttons.matching(NSPredicate(format: "label == 'Language'")).firstMatch
+    XCTAssertTrue(language.exists, "it shares its row with the Language key")
+    XCTAssertGreaterThan(pro.frame.minX, language.frame.maxX, "beside it, not over it")
+    XCTAssertLessThan(pro.frame.maxX, window.maxX - 16, "inside the body")
     if dpad.exists { XCTAssertLessThan(pro.frame.maxY, dpad.frame.minY, "above the D-pad") }
     XCTAssertTrue(["Get Pro", "Pro is active"].contains(pro.label))
     pro.tap()

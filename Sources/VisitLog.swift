@@ -44,6 +44,8 @@ import Foundation
   private var pressedBefore = false
   /// The status code on the screen now.
   private var shown: String?
+  /// The game that ended last: what "Did it work?" is about.
+  private var last: (mode: String, desktop: Bool)?
 
   // MARK: The visit
 
@@ -138,6 +140,11 @@ import Foundation
   func ended() { finish("closed") }
   /// The player left, or went on to something else.
   func left() { finish("left"); giveUp(forGood: true) }
+  /// The answer to "Did it work?". Skip says nothing.
+  func worked(_ yes: Bool) {
+    guard let last else { return }
+    send("worked", ["rid": PerfLimits.rid(), "mode": last.mode, "kind": kind(last.desktop), "yes": yes])
+  }
 
   private func pause() {
     if let since = play?.since { play?.played += max(0, now() - since); play?.since = nil }
@@ -147,6 +154,7 @@ import Foundation
     pause()
     guard let p = play else { return }
     play = nil
+    last = (p.mode, p.desktop)
     pressedBefore = p.pressed
     var fields: [String: Any] = ["rid": PerfLimits.rid(), "mode": p.mode, "kind": kind(p.desktop), "s": seconds(p.played),
                                  "why": p.hostGone ? "closed" : p.dropped ? "lost" : why, "back": p.back, "input": p.pressed]

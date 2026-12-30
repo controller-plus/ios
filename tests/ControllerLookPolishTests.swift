@@ -25,7 +25,10 @@ final class ControllerLookPolishTests: XCTestCase {
           }
         } else if part.node.type == "keys" {
           for key in SurfaceModel.keyGrid(part.node,part.rect) {
-            XCTAssertTrue(part.rect.contains(key.rect)); XCTAssertLessThanOrEqual(key.rect.height/key.rect.width,1.001)
+            XCTAssertTrue(part.rect.contains(key.rect))
+            // The one main key may fill its side of the body; keys of a grid stay near square.
+            let tallest = part.node.shape == "tile" && part.node.keys.count == 1 ? 1.801 : part.node.shape == "screen" ? 1.101 : 1.001
+            XCTAssertLessThanOrEqual(key.rect.height/key.rect.width,tallest)
             XCTAssertLessThanOrEqual(key.rect.width/key.rect.height,2.201)
           }
         }
@@ -40,7 +43,9 @@ final class ControllerLookPolishTests: XCTestCase {
       XCTAssertLessThan(keys[0].rect.maxX,keys[1].rect.minX)
       XCTAssertLessThan(keys[1].rect.maxX,keys[2].rect.minX)
       let open = try XCTUnwrap(SurfaceModel.keyGrid(keys[2].node,keys[2].rect).first)
-      XCTAssertLessThanOrEqual(open.rect.height,132)
+      let pad = try XCTUnwrap(SurfaceModel.keyGrid(keys[1].node,keys[1].rect).first)
+      XCTAssertGreaterThanOrEqual(open.rect.width*open.rect.height,pad.rect.width*pad.rect.height,"OPEN is the biggest key")
+      XCTAssertLessThanOrEqual(open.rect.height,open.rect.width*1.801)
       XCTAssertGreaterThanOrEqual(open.rect.width*fit.scale,44)
     }
   }

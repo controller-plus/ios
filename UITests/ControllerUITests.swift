@@ -43,7 +43,8 @@ final class ControllerUITests: XCTestCase {
         app.buttons["Controller options"].tap()
         let settings=app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES '^[0-9]+[.] Shape.*'")).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout:3),"Settings opened on the LCD.")
-        // The controller drives its own menu: D-pad down to Connection, then A.
+        // The controller drives its own menu: Help and more, D-pad down to Connection, then A.
+        openMenuList(.help,app)
         let row=app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES '^[0-9]+[.] Connection.*' AND selected == true")).firstMatch
         for _ in 0..<64 where !row.exists { app.buttons["dpad.down"].tap() }
         XCTAssertTrue(row.waitForExistence(timeout:3),"D-pad down reaches the Connection row.")
@@ -72,8 +73,11 @@ final class ControllerUITests: XCTestCase {
         XCTAssertTrue(selected("Shape").waitForExistence(timeout:3),"Settings open on Mode.")
         let mode=row("Shape").label
         app.buttons["face.south"].tap()
-        XCTAssertTrue(selected("Layout").waitForExistence(timeout:3),"A moved on to the next row.")
+        XCTAssertTrue(selected("Controls").waitForExistence(timeout:3),"A moved on to the next row.")
         XCTAssertEqual(row("Shape").label,mode,"A did not change the mode.")
+        openMenuList(.controls,app)
+        for _ in 0..<12 where !selected("Layout").exists { app.buttons["dpad.down"].tap() }
+        XCTAssertTrue(selected("Layout").waitForExistence(timeout:3),"D-pad down reaches Layout.")
         let layout=row("Layout").label
         app.buttons["face.south"].tap()
         // The next row depends on the layout (Full adds L2 / R2): only check that A left Layout as it was.
@@ -87,9 +91,11 @@ final class ControllerUITests: XCTestCase {
         app.buttons["dpad.left"].tap()
         XCTAssertTrue(rows.matching(NSPredicate(format:"label == %@",layout)).firstMatch.waitForExistence(timeout:3),"Left changed it back.")
         // A tap on a choice only selects it.
-        row("Shape").tap()
-        XCTAssertTrue(selected("Shape").waitForExistence(timeout:3),"A tap selected Mode.")
-        XCTAssertEqual(row("Shape").label,mode,"A tap did not change the mode.")
+        for _ in 0..<12 where !row("Button letters").exists { app.buttons["dpad.down"].tap() }
+        let letters=row("Button letters").label
+        row("Button letters").tap()
+        XCTAssertTrue(selected("Button letters").waitForExistence(timeout:3),"A tap selected Button letters.")
+        XCTAssertEqual(row("Button letters").label,letters,"A tap did not change the letters.")
         let shot=XCTAttachment(screenshot:XCUIScreen.main.screenshot());shot.name="Settings after A, arrows and a tap";shot.lifetime = .keepAlways;add(shot)
     }
 }

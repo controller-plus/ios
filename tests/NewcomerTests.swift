@@ -53,6 +53,17 @@ final class NewcomerTests: XCTestCase {
     XCTAssertEqual(header(), ["Contact & desktop app", "hello@controller.plus"])
   }
 
+  /// Only an install that kept its first game from the start is asked about it: an older one may
+  /// have played before the app remembered that.
+  func testOnlyAnInstallThatKeptItsFirstGameFromTheStartIsAskedAboutIt() {
+    let kept = UserDefaults.standard.object(forKey: Newcomer.fromTheStart)
+    defer { UserDefaults.standard.set(kept, forKey: Newcomer.fromTheStart) }
+    UserDefaults.standard.removeObject(forKey: Newcomer.fromTheStart)
+    Newcomer.remember(); XCTAssertFalse(Newcomer.asks); XCTAssertTrue(Newcomer.here, "it still says where the code is")
+    Newcomer.remember(newInstall: true); XCTAssertTrue(Newcomer.asks)
+    Newcomer.remember(); XCTAssertTrue(Newcomer.asks, "the next starts change nothing")
+  }
+
   func testAPhoneWithASavedComputerIsNoNewcomer() {
     let computer = RememberedComputer(id: "newcomer-" + UUID().uuidString, name: "Studio Mac", os: "macOS", host: "127.0.0.1",
       port: 49639, path: "/ws", fingerprint: PinFixtures.leafPin, origin: "http://127.0.0.1:49631", lastUsed: Date())

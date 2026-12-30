@@ -1,11 +1,12 @@
 import CoreMotion
 import UIKit
 
-/// The phone as a flight stick, drawn like the pad: a glareshield with warning lamps and the
-/// LCD, an attitude instrument in a screwed bezel, a throttle lever with an afterburner gate, and
-/// a guarded FIRE button with B X Y. Tilt the phone (or drag the instrument) to roll and pitch;
-/// LEVEL recentres. The game sees a standard controller: left stick rolls and pitches, the right
-/// stick Y (and RT) is throttle, A fires.
+/// The phone as a flight stick: a whole gamepad with an attitude instrument in its middle. The
+/// throttle stands at the left edge and stays where it is left; pulled below zero it brakes and
+/// springs back. A D-pad lies where the left thumb rests, the guarded FIRE button with B X Y
+/// under the right one, L and R at the ends of the glareshield under the index fingers. Tilt the
+/// phone (or drag the instrument) to roll and pitch; LEVEL recentres. The game sees a standard
+/// controller: left stick rolls and pitches, the right stick Y (and RT) is throttle, LT brakes.
 final class FlightView: DrawnSurface, ControlSurface {
   // The guarded key sends the bottom button. Keep its translated default until a game names it.
   private var customAction: FaceLegend? { faceLabels?.count == 4 ? legend(0) : nil }
@@ -25,8 +26,19 @@ final class FlightView: DrawnSurface, ControlSurface {
   /// lower half.
   private var cx: CGFloat { canvas.width / 2 }
   private var dy: CGFloat { max(0, (canvas.height - 460) / 2) }
-  /// The lever ends where THROTTLE still fits below it.
-  private var track: CGRect { CGRect(x: edge + 88, y: min(404 + dy, hardware.maxY - 52) - 232, width: 34, height: 232) }
+  private var podW: CGFloat { min(294, cx - hardware.minX - 130) }
+  private var dishR: CGFloat { (podW - 114) / 2 }
+  private var crossC: CGPoint { CGPoint(x: hardware.minX + podW - 8 - dishR, y: (136 + hardware.maxY) / 2) }
+  private var arm: CGFloat { dishR * 0.83 }
+  /// The throttle's well by the edge, as high as the wheel's pedals; THROTTLE fits below it.
+  private var well: CGRect { let b = min(432 + dy, hardware.maxY - 38); return CGRect(x: hardware.minX + 14, y: b - 243, width: 76, height: 243) }
+  /// The lever's middle from zero up to full, and below zero the brake it springs back from.
+  private var track: CGRect { CGRect(x: well.minX, y: well.minY + 28, width: well.width, height: well.height - 28 - 28 - brakeRoom) }
+  private let brakeRoom: CGFloat = 46
+  /// L and R, set into the ends of the glareshield. A narrow or notched screen (the closed Duo) leaves
+  /// less room before MENU: the keys get narrower there and never touch its well.
+  private var endW: CGFloat { min(122, menuC.x - menuR - 13 - (hardware.minX + 11)) }
+  private func endRect(_ i: Int) -> CGRect { CGRect(x: i == 0 ? hardware.minX + 11 : hardware.maxX - 11 - endW, y: 45, width: endW, height: 70) }
   /// FIRE and its keys rise on short screens so the lowest key's dish stays inside.
   private var keyShift: CGFloat { min(0, hardware.maxY - 24 - (438 + dy)) }
   /// Where the FIRE console's B X Y, their dish and the console's left side hang from.
@@ -42,39 +54,39 @@ final class FlightView: DrawnSurface, ControlSurface {
   }
   /// The dish under B X Y.
   private var dish: CGRect { CGRect(x: keys[1].c.x - keyR - 18, y: keys[0].c.y - keyR - 14, width: (keyR + 18) * 2 + 26, height: keys[2].c.y - keys[0].c.y + (keyR + 14) * 2) }
-  /// The instrument takes the room between the throttle's scale and the key dish.
-  private var cockpit: (min: CGFloat, max: CGFloat) { (track.maxX + 150 + 14, console - 138 - keyR - 18 - 14) }
-  private var plateSize: CGFloat { min(300, max(200, cockpit.max - cockpit.min)) }
+  /// The instrument takes the room between the throttle's console and the key dish, which a camera
+  /// in the corner of a short screen (the closed Duo) makes narrow.
+  private var cockpit: (min: CGFloat, max: CGFloat) { (hardware.minX + podW + 10, console - 138 - keyR - 18 - 14) }
+  private var plateSize: CGFloat { min(300, max(160, cockpit.max - cockpit.min)) }
   private var centre: CGPoint { CGPoint(x: (cockpit.min + cockpit.max) / 2, y: 292 + dy) }
   private var ball: CGFloat { plateSize * 0.44 }
   private var plate: CGRect { CGRect(x: centre.x - plateSize / 2, y: centre.y - plateSize / 2, width: plateSize, height: plateSize) }
-  private var hood: CGRect { CGRect(x: cx - 170, y: 8, width: 340, height: 126) }
+  private var hood: CGRect { CGRect(x: cx - 170, y: 8, width: 340, height: 120) }
   /// The glareshield: one module across the top, its wings ending in rounded corners inside the screen.
-  private var wings: CGRect { CGRect(x: hardware.minX, y: 32, width: hardware.width, height: 76) }
-  private var bezelRect: CGRect { CGRect(x: cx - 138, y: 38, width: 276, height: 82) }
+  private var wings: CGRect { CGRect(x: hardware.minX, y: 32, width: hardware.width, height: 96) }
+  private var bezelRect: CGRect { CGRect(x: cx - 138, y: 37, width: 276, height: 82) }
   private var glass: CGRect { bezelRect.insetBy(dx: 10, dy: 8) }
   /// The dash row, as on any controller: MENU and SELECT on the left, START and LEVEL on the right.
-  private var menuC: CGPoint { CGPoint(x: cx - 260, y: 60) }
-  private var selectC: CGPoint { CGPoint(x: cx - 192, y: 60) }
-  private var startC: CGPoint { CGPoint(x: cx + 192, y: 60) }
-  private var levelC: CGPoint { CGPoint(x: cx + 260, y: 60) }
+  private var menuC: CGPoint { CGPoint(x: cx - 260, y: 70) }
+  private var selectC: CGPoint { CGPoint(x: cx - 192, y: 70) }
+  private var startC: CGPoint { CGPoint(x: cx + 192, y: 70) }
+  private var levelC: CGPoint { CGPoint(x: cx + 260, y: 70) }
   private let menuR: CGFloat = 20
   /// The side consoles: separate modules below the glareshield, inside the screen. The throttle
   /// console starts higher, beside the hood; FIRE's starts below it.
   private var pods: [CGRect] {
-    // The throttle console ends 8 units before the hood on narrow screens rather than stepping
-    // around it; its scale and names keep their room.
-    let b = hardware, l = min(track.maxX + 150, hood.minX - 8), r = console - 196
-    return [CGRect(x: b.minX, y: 114, width: l - b.minX, height: b.maxY - 114), CGRect(x: r, y: 142, width: b.maxX - r, height: b.maxY - 142)]
+    let b = hardware, l = b.minX + podW, r = console - 196
+    return [CGRect(x: b.minX, y: 136, width: l - b.minX, height: b.maxY - 136), CGRect(x: r, y: 136, width: b.maxX - r, height: b.maxY - 136)]
   }
 
   // MARK: State
 
   private var roll = 0.0, pitch = 0.0, tilt: (roll: Double, pitch: Double) = (0, 0), last: (roll: Double, pitch: Double)?
   private(set) var throttle = 0.0, fireDown = false, keyDown = [false, false, false], levelDown = false, menuDown = false, selectDown = false, startDown = false
+  private var airBrake = 0.0, endDown = [false, false], dirs: Set<Int> = []
   private var held: (touch: ObjectIdentifier, start: CGPoint)?
   private var targets: [ObjectIdentifier: Target] = [:]
-  private enum Target: Equatable { case throttle, fire, key(Int), level, menu, select, start, instrument }
+  private enum Target: Equatable { case throttle, fire, key(Int), end(Int), cross, level, menu, select, start, instrument }
   private var lastStep = 0, blink = false, blinkTimer: Timer?
   private var rollFilter = MotionSettings.filter(), pitchFilter = MotionSettings.filter(), filterLevel = MotionSettings.smoothing
   private var flyingHold = FlyingHold()
@@ -84,7 +96,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   private let ballClip = CALayer(), ballMask = CAShapeLayer()
   private var podsPart: PartLayer!, deck: PartLayer!, lamps: PartLayer!, levelPart: PartLayer!, menuPart: PartLayer!, selectPart: PartLayer!, startPart: PartLayer!
   private var platePart: PartLayer!, ballPart: PartLayer!, glassPart: PartLayer!
-  private var leverPart: PartLayer!, firePart: PartLayer!, keyParts: [PartLayer] = []
+  private var leverPart: PartLayer!, firePart: PartLayer!, keyParts: [PartLayer] = [], endParts: [PartLayer] = [], crossPart: PartLayer!
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -105,6 +117,8 @@ final class FlightView: DrawnSurface, ControlSurface {
     leverPart = part(3) { [weak self] ctx in self?.paintLever(ctx) }
     firePart = part(3) { [weak self] ctx in self?.paintFire(ctx) }
     keyParts = (0..<3).map { i in part(3) { [weak self] ctx in self?.paintKey(ctx, i) } }
+    endParts = (0..<2).map { i in part(3) { [weak self] ctx in self?.paintEnd(ctx, i) } }
+    crossPart = part(3) { [weak self] ctx in guard let self else { return }; Kit.cross(ctx, center: self.crossC, arm: self.arm, theme: self.theme, dirs: self.dirs) }
     update()
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -121,7 +135,9 @@ final class FlightView: DrawnSurface, ControlSurface {
     place(menuPart, CGRect(x: menuC.x - 34, y: menuC.y - 26, width: 68, height: 62), pad: 8)
     place(platePart, plate, pad: 26)
     place(glassPart, plate, pad: 4)
-    place(leverPart, CGRect(x: track.minX - 80, y: track.minY - 40, width: 230, height: track.height + 80), pad: 10)
+    place(leverPart, well.insetBy(dx: -14, dy: -8), pad: 10)
+    for (i, p) in endParts.enumerated() { place(p, endRect(i), pad: 14) }
+    place(crossPart, CGRect(x: crossC.x - arm, y: crossC.y - arm, width: arm * 2, height: arm * 2), pad: 16)
     place(firePart, CGRect(x: fireC.x - fireR, y: fireC.y - fireR, width: fireR * 2, height: fireR * 2), pad: 30)
     for (i, k) in keys.enumerated() { place(keyParts[i], CGRect(x: k.c.x - keyR, y: k.c.y - keyR, width: keyR * 2, height: keyR * 2), pad: 16) }
     // The ball turns and slides under a round window.
@@ -161,28 +177,10 @@ final class FlightView: DrawnSurface, ControlSurface {
     // Hardware on black: the throttle quadrant and the FIRE console are separate modules.
     for (i, _) in pods.enumerated() {
       if i == 0 {
-        // The throttle quadrant: a slot and its scale.
-        recess(ctx, CGPath(roundedRect: track.insetBy(dx: -40, dy: -26), cornerWidth: 30, cornerHeight: 30, transform: nil), theme.dpadRecess.shade(-0.08), depth: 1.2)
-        let slot = CGPath(roundedRect: track.insetBy(dx: 8, dy: 0), cornerWidth: 9, cornerHeight: 9, transform: nil)
-        ctx.addPath(slot)
-        ctx.setFillColor(UIColor.black.cgColor)
-        ctx.fillPath()
-        Paint.inner(ctx, slot, offset: CGSize(width: 0, height: 3), blur: 4, color: UIColor.white.withAlphaComponent(0.12))
-        // The afterburner gate, top tenth.
-        let ab = CGRect(x: track.maxX + 20, y: track.minY, width: 10, height: track.height * 0.1)
-        ctx.setFillColor(UIColor.hex("#ff7a1c").withAlphaComponent(0.85).cgColor)
-        ctx.fill(ab)
-        for k in 0...10 {
-          let y = track.maxY - CGFloat(k) / 10 * track.height
-          ctx.setFillColor(theme.print.withAlphaComponent(k % 5 == 0 ? 0.9 : 0.5).cgColor)
-          ctx.fill(CGRect(x: track.maxX + 34, y: y - 1, width: k % 5 == 0 ? 18 : 10, height: 2))
-        }
-        // The detents are printed like a real throttle quadrant's, in English in every language (as on Android): IDLE, MIL and AB have no
-        // everyday translations, and one translated mark beside two English ones read as a mistake.
-        Kit.word(ctx, "AB", center: CGPoint(x: track.maxX + 80, y: track.minY + 12), size: 14, color: .hex("#ff7a1c"), light: false, tracking: 0.8, fit: 48)
-        Kit.word(ctx, "MIL", center: CGPoint(x: track.maxX + 84, y: track.maxY - track.height * 0.8), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 0.8, fit: 56)
-        Kit.word(ctx, "IDLE", center: CGPoint(x: track.maxX + 88, y: track.maxY), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 0.8, fit: 64)
-        Kit.word(ctx, tr("THROTTLE"), center: CGPoint(x: track.midX, y: track.maxY + 38), size: 12, color: theme.print.shade(-0.22), light: lightPrint, tracking: 1.2, fit: 150)
+        // The throttle's dark well, with its brake printed below zero, and the D-pad's recess.
+        recess(ctx, CGPath(roundedRect: well.insetBy(dx: -8, dy: -8), cornerWidth: 26, cornerHeight: 26, transform: nil), .hex("#1b1b20"), depth: 1.3)
+        Kit.word(ctx, tr("THROTTLE"), center: CGPoint(x: well.midX, y: well.maxY + 22), size: 14, color: theme.print.shade(-0.3), light: lightPrint, tracking: 0.8, fit: well.width + 18)
+        recess(ctx, CGPath(ellipseIn: CGRect(x: crossC.x - dishR, y: crossC.y - dishR, width: dishR * 2, height: dishR * 2), transform: nil), theme.dpadRecess, depth: 1)
       } else {
         // A guard collar around FIRE and a dish under B X Y.
         let collar = CGPath(ellipseIn: CGRect(x: fireC.x - fireR - 16, y: fireC.y - fireR - 16, width: (fireR + 16) * 2, height: (fireR + 16) * 2), transform: nil)
@@ -216,6 +214,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     ctx.setFillColor(theme.lcdBack.cgColor)
     ctx.fillPath()
     Paint.inner(ctx, g, offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.55), keep: true)
+    for i in 0..<2 { recess(ctx, CGPath(roundedRect: endRect(i).insetBy(dx: -4, dy: -4), cornerWidth: 19, cornerHeight: 19, transform: nil), theme.dpadRecess.shade(-0.1), depth: 0.8) }
     let names = [(disconnects ? "DISCONNECT" : selectCloses ? "CLOSE" : scansOnSelect ? "SCAN QR" : "SELECT", selectC, CGFloat(30)), (scansOnSelect ? "ENTER CODE" : "START", startC, 30), ("MENU", menuC, 32), ("LEVEL", levelC, 32)]
     Kit.dashKeys(self, ctx, pills: [selectC, startC], rounds: [menuC, levelC], radius: menuR, names: names.map { ($0.0, CGPoint(x: $0.1.x, y: $0.1.y + $0.2)) })
   }
@@ -223,7 +222,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   var stallWarning: Bool { instruments.stall }
   var afterburnerOn: Bool { throttle >= 0.9 }
   private func paintLamps(_ ctx: CGContext) {
-    let names = ["LINK", "AB", "STALL"], w: CGFloat = 70, gap: CGFloat = 12
+    let names = ["LINK", "MAX", "STALL"], w: CGFloat = 70, gap: CGFloat = 12
     let x0 = hood.midX - (w * 3 + gap * 2) / 2
     let stall = stallWarning
     for (i, name) in names.enumerated() {
@@ -396,32 +395,44 @@ final class FlightView: DrawnSurface, ControlSurface {
       ctx.strokePath()
     }
   }
-  private var leverY: CGFloat { track.maxY - CGFloat(throttle) * track.height }
-  private func paintLever(_ ctx: CGContext) {
-    let y = leverY, knob = CGRect(x: track.midX - 62, y: y - 24, width: 124, height: 48)
-    // The stem and the T-handle grip.
-    let stem = CGPath(roundedRect: CGRect(x: track.midX - 7, y: y, width: 14, height: track.maxY - y + 10), cornerWidth: 7, cornerHeight: 7, transform: nil)
-    Kit.metal(ctx, stem, base: metalBase, angle: 90)
-    let grip = CGPath(roundedRect: knob, cornerWidth: 22, cornerHeight: 22, transform: nil)
-    Paint.drop(ctx, grip, offset: CGSize(width: 0, height: 8), blur: 10, color: UIColor.black.withAlphaComponent(0.65))
-    let rubber = theme.mixed ? theme.stick : UIColor.hex("#232229")
-    Paint.linear(ctx, grip, [rubber.shade(1.2), rubber.shade(0.2), rubber.shade(-0.3)], from: CGPoint(x: 0, y: knob.minY), to: CGPoint(x: 0, y: knob.maxY))
-    for k in 0..<7 {
-      let x = knob.minX + 22 + CGFloat(k) * 13.5
-      ctx.setFillColor(UIColor.black.withAlphaComponent(0.45).cgColor)
-      ctx.fill(CGRect(x: x, y: knob.minY + 9, width: 4, height: knob.height - 18))
+  private var leverY: CGFloat { track.maxY - CGFloat(throttle) * track.height + CGFloat(airBrake) * brakeRoom }
+  private func paintEnd(_ ctx: CGContext, _ i: Int) {
+    // Left and right: where the rudder goes in most flying games.
+    Kit.endKey(ctx, endRect(i), letter: i == 0 ? "L" : "R", left: i == 0, down: endDown[i], theme: theme) { ctx, c in
+      ctx.addPath(Kit.triangle(CGPoint(x: c.x + (i == 0 ? -11 : 11), y: c.y), angle: i == 0 ? .pi : 0, size: 11)); ctx.fillPath()
     }
-    let stripe = CGPath(roundedRect: CGRect(x: knob.minX + 6, y: knob.midY - 3, width: 14, height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)
-    ctx.addPath(stripe)
-    ctx.setFillColor((throttle >= 0.9 ? UIColor.hex("#ff7a1c") : accent).cgColor)
-    if throttle >= 0.9 { ctx.setShadow(offset: .zero, blur: 10, color: UIColor.hex("#ff7a1c").cgColor) }
-    ctx.fillPath()
-    ctx.setShadow(offset: .zero, blur: 0, color: nil)
+  }
+  private func paintLever(_ ctx: CGContext) {
+    let y = leverY, warm = UIColor.hex("#ff7a1c"), full = throttle >= 0.9
+    // Lit from zero up to the lever; below zero the brake.
+    let run = CGRect(x: well.minX, y: track.minY - 20, width: well.width, height: track.maxY - track.minY + 20)
+    Kit.chevrons(ctx, run, level: CGFloat(throttle), off: false, count: 7, top: warm)
+    ctx.setFillColor(theme.controlFX == .none ? UIColor.white.withAlphaComponent(0.35).cgColor : accent.withAlphaComponent(0.5).cgColor)
+    ctx.fill(CGRect(x: well.minX, y: track.maxY + 24, width: well.width, height: 2))
+    let word = Paint.glyphs(tr("BRAKE"), font: Paint.rounded(13, .heavy), center: CGPoint(x: well.midX, y: track.maxY + 47), tracking: 0.8, fit: well.width - 10)
+    ctx.saveGState()
+    if airBrake > 0 { ctx.setShadow(offset: .zero, blur: 8, color: UIColor.hex("#ff4d4d").cgColor) }
+    ctx.addPath(word); ctx.setFillColor(UIColor.hex("#ff6b6b").withAlphaComponent(airBrake > 0 ? 1 : 0.75).cgColor); ctx.fillPath()
+    ctx.restoreGState()
+    let knob = CGRect(x: well.midX - 44, y: y - 24, width: 88, height: 48)
+    let grip = CGPath(roundedRect: knob, cornerWidth: 20, cornerHeight: 20, transform: nil)
+    Paint.drop(ctx, grip, offset: CGSize(width: 0, height: 8), blur: 10, color: UIColor.black.withAlphaComponent(0.7))
+    let rubber = theme.mixed ? theme.stick : UIColor.hex("#35343d")
+    Paint.linear(ctx, grip, [rubber.shade(1.1), rubber.shade(0.2), rubber.shade(-0.3)], from: CGPoint(x: 0, y: knob.minY), to: CGPoint(x: 0, y: knob.maxY))
+    for k in 0..<5 {
+      ctx.setFillColor(UIColor.black.withAlphaComponent(0.45).cgColor)
+      ctx.fill(CGRect(x: knob.midX - 28 + CGFloat(k) * 13, y: knob.minY + 10, width: 4, height: knob.height - 20))
+    }
+    for x in [knob.minX + 7, knob.maxX - 13] {
+      let stripe = CGPath(roundedRect: CGRect(x: x, y: knob.midY - 3, width: 6, height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)
+      ctx.saveGState()
+      if full { ctx.setShadow(offset: .zero, blur: 10, color: warm.cgColor) }
+      ctx.addPath(stripe); ctx.setFillColor((full ? warm : accent).cgColor); ctx.fillPath()
+      ctx.restoreGState()
+    }
     Paint.inner(ctx, grip, offset: CGSize(width: 0, height: 3), blur: 3, color: UIColor.white.withAlphaComponent(0.25))
     Kit.lookRim(ctx,grip,theme.stickRim)
-    if throttle >= 0.9 {
-      Paint.drop(ctx, grip, offset: .zero, blur: 14, color: UIColor.hex("#ff7a1c").withAlphaComponent(0.9))
-    }
+    if targets.values.contains(.throttle) { Kit.heldLight(ctx, grip, rubber) }
   }
   private func paintFire(_ ctx: CGContext) {
     Kit.faceKey(ctx, center: fireC, radius: fireR, color: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], legend: flightAction, labelColor: theme.mixed ? theme.labels[1] : .white, down: fireDown, neon: theme.controlFX == .neon && !theme.mixed, mixed: theme.mixed, rim: theme.buttonRims[1], legendHidden: hidesLegends, ownWord: customAction == nil)
@@ -475,6 +486,8 @@ final class FlightView: DrawnSurface, ControlSurface {
     if index == 9 { startDown = down; startPart.setNeedsDisplay() }
     if index == 10 { levelDown = down; levelPart.setNeedsDisplay() }
     if index == 16 { menuDown = down; menuPart.setNeedsDisplay() }
+    if index == 4 || index == 5 { endDown[index - 4] = down; endParts[index - 4].setNeedsDisplay() }
+    if (12...15).contains(index) { if down { dirs.insert(index) } else { dirs.remove(index) }; crossPart.setNeedsDisplay() }
     if down { Haptics.shared.play(.button) }
     update()
   }
@@ -534,6 +547,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     menuDown = false
     selectDown = false
     startDown = false
+    airBrake = 0; endDown = [false, false]; dirs = []
     held = nil
     targets = [:]
     roll = 0; pitch = 0; tilt = (0,0); last = nil; rollFilter = MotionSettings.filter(); pitchFilter = MotionSettings.filter()
@@ -551,9 +565,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   }
   private func update() {
     applyAttitude()
-    let q = { (v: Double) in (v * 20).rounded() / 20 }
-    screen.gauges = [LCDScreen.Gauge(label: tr("ROLL"), value: q(roll), signed: true), LCDScreen.Gauge(label: tr("PTCH"), value: q(-pitch), signed: true), LCDScreen.Gauge(label: tr("THR"), value: q(throttle))]
-    screen.gaugeTag = throttle >= 0.9 ? "AB" : (MotionSettings.tiltFlight && last != nil && held == nil ? tr("TILT") : tr("DRAG"))
+    // The instrument shows the attitude and the lever shows the throttle: the glass is the game's.
     lamps.setNeedsDisplay()
     emit()
   }
@@ -565,6 +577,10 @@ final class FlightView: DrawnSurface, ControlSurface {
     c.buttons[7] = MotionSettings.triggerThrottle ? throttle : 0
     c.buttons[0] = fireDown ? 1 : 0
     for (i, k) in keys.enumerated() { c.buttons[k.index] = keyDown[i] ? 1 : 0 }
+    c.buttons[4] = endDown[0] ? 1 : 0
+    c.buttons[5] = endDown[1] ? 1 : 0
+    c.buttons[6] = airBrake
+    for i in dirs { c.buttons[i] = 1 }
     c.buttons[8] = selectDown ? 1 : 0
     c.buttons[9] = startDown ? 1 : 0
     emitInput(c)
@@ -580,9 +596,19 @@ final class FlightView: DrawnSurface, ControlSurface {
     if dashHits[0].contains(p) { return .menu }
     if dashHits[1].contains(p) { return .select }
     if dashHits[2].contains(p) { return .start }
-    if CGRect(x: track.minX - 90, y: track.minY - 50, width: 230, height: track.height + 100).contains(p) { return .throttle }
+    for i in 0..<2 where p.y < 126 && (i == 0 ? p.x < endRect(0).maxX + 6 : p.x > endRect(1).minX - 6) { return .end(i) }
+    if hypot(p.x - crossC.x, p.y - crossC.y) < dishR + 8 { return .cross }
+    if well.insetBy(dx: -26, dy: -26).contains(p) { return .throttle }
     if !MotionSettings.tiltFlight || last == nil, hypot(p.x - centre.x, p.y - centre.y) < ball + 16 { return .instrument }
     return nil
+  }
+  private func steerCross(_ p: CGPoint) {
+    let dx = p.x - crossC.x, dy = p.y - crossC.y
+    let next = hypot(dx, dy) < dishR * 0.16 ? [] : ControllerPad.dpadDirections(angle: atan2(dy, dx) * 180 / .pi, console: false)
+    guard next != dirs else { return }
+    if !next.subtracting(dirs).isEmpty { PressFeedback.press(.button) }
+    dirs = next
+    crossPart.setNeedsDisplay()
   }
   private func setThrottle(_ y: CGFloat) {
     let v = Double(min(1, max(0, (track.maxY - y) / track.height)))
@@ -591,6 +617,10 @@ final class FlightView: DrawnSurface, ControlSurface {
     else if step != lastStep { Haptics.shared.tick() }
     lastStep = step
     throttle = v
+    // Pulled below zero: the brake, which springs back when the thumb lifts.
+    let pulled = y > track.maxY + 8 ? min(1, Double((y - track.maxY - 8) / (brakeRoom - 12))) : 0
+    if (pulled > 0) != (airBrake > 0) { Haptics.shared.play(.edge) }
+    airBrake = pulled
     leverPart.setNeedsDisplay()
   }
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -608,6 +638,8 @@ final class FlightView: DrawnSurface, ControlSurface {
       case .select: selectDown = true; selectPart.setNeedsDisplay(); PressFeedback.press(.small)
       case .start: startDown = true; startPart.setNeedsDisplay(); PressFeedback.press(.small)
       case .throttle: setThrottle(p.y)
+      case .cross: steerCross(p)
+      case .end(let i): endDown[i] = true; endParts[i].setNeedsDisplay(); PressFeedback.press(.shoulder)
       case .instrument: held = (ObjectIdentifier(t), p)
       }
     }
@@ -622,6 +654,7 @@ final class FlightView: DrawnSurface, ControlSurface {
       let p = design(t.location(in: self))
       switch target {
       case .throttle: setThrottle(p.y); changed = true
+      case .cross: steerCross(p); changed = true
       case .instrument:
         guard let h = held, h.touch == ObjectIdentifier(t) else { continue }
         let half = ball * 0.9
@@ -647,7 +680,9 @@ final class FlightView: DrawnSurface, ControlSurface {
       case .menu: menuDown = false; menuPart.setNeedsDisplay(); if !cancelled { onMenu?() }
       case .select: selectDown = false; selectPart.setNeedsDisplay()
       case .start: startDown = false; startPart.setNeedsDisplay()
-      case .throttle: break  // The lever stays where it was left.
+      case .throttle: airBrake = 0; leverPart.setNeedsDisplay()  // The lever stays where it was left; the brake springs back.
+      case .cross: dirs = []; crossPart.setNeedsDisplay()
+      case .end(let i): endDown[i] = false; endParts[i].setNeedsDisplay()
       case .instrument:
         if held?.touch == ObjectIdentifier(t) {
           held = nil
@@ -675,7 +710,10 @@ final class FlightView: DrawnSurface, ControlSurface {
       }
       element(customAction?.spokenName ?? tr("Fire"), "flight.fire", CGRect(x: fireC.x - fireR, y: fireC.y - fireR, width: fireR * 2, height: fireR * 2))
       for k in keys { element(legend(k.index).spokenName, "flight.button\(k.index)", CGRect(x: k.c.x - keyR, y: k.c.y - keyR, width: keyR * 2, height: keyR * 2)) }
-      element(tr("Throttle"), "flight.throttle", track)
+      element(tr("Throttle"), "flight.throttle", well)
+      element(tr("D-pad"), "flight.dpad", CGRect(x: crossC.x - arm, y: crossC.y - arm, width: arm * 2, height: arm * 2))
+      element("L", "flight.l", endRect(0))
+      element("R", "flight.r", endRect(1))
       element(tr("Level"), "flight.level", dashHits[3])
       element(disconnects ? tr("Disconnect") : scansOnSelect ? tr("Scan QR code") : tr("Select"), "flight.select", dashHits[1])
       element(scansOnSelect ? tr("Enter code") : tr("Start"), "flight.start", dashHits[2])

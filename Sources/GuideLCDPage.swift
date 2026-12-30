@@ -15,7 +15,7 @@ final class GuideLCDPage: UIView {
   private lazy var down = key("",symbol:"chevron.down",id:"guide-down") { [weak self] in self?.document.move(1) }
   private lazy var previous = key(tr("BACK"),id:"guide-previous") { [weak self] in self?.onPrevious?() }
   private lazy var nextKey = key(tr("NEXT"),id:"guide-next") { [weak self] in self?.onNext?() }
-  private lazy var close = key(tr("CLOSE"),id:"guide-close",style:.magenta) { [weak self] in self?.onClose?() }
+  private lazy var close = key(tr("CLOSE"),id:"guide-close",style:.dark) { [weak self] in self?.onClose?() }
 
   init(eyebrow: String, title: String, body: String) {
     super.init(frame:.zero)

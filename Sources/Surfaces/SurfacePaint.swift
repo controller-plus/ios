@@ -36,9 +36,8 @@ enum SurfacePaint {
   }
   static func font(_ size: CGFloat, _ pixel: Bool) -> UIFont {
     if pixel { return Theme.pixel(max(1, size), bold: true) }
-    let s = max(1, size), base = UIFont(name: "ArialRoundedMTBold", size: s) ?? Paint.rounded(s)
-    let cascade = UIFont.systemFont(ofSize: s, weight: .heavy).fontDescriptor
-    return UIFont(descriptor: base.fontDescriptor.addingAttributes([.cascadeList: [cascade]]), size: s)
+    // The letters of the gamepad's own buttons.
+    return Paint.rounded(max(1, size), .heavy)
   }
   static func textWidth(_ text: String, _ size: CGFloat, _ pixel: Bool) -> CGFloat { CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font(size, pixel)])), nil, nil, nil)) }
   static func fitSize(_ text: String, _ width: CGFloat, _ size: CGFloat, min minimum: CGFloat = 8, pixel: Bool = true) -> CGFloat {
@@ -48,14 +47,14 @@ enum SurfacePaint {
   }
   @discardableResult static func label(_ ctx: CGContext, _ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: UIColor, align: String = "center", pixel: Bool = false, maxWidth: CGFloat? = nil, deboss: Bool = false) -> CGFloat {
     guard !text.isEmpty else { return 0 }
-    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font(size, pixel), .foregroundColor: color, .strokeColor: color, .strokeWidth: pixel ? 0 : -3.5]))
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font(size, pixel), .foregroundColor: color]))
     let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), squeeze = maxWidth.map { width > $0 && width > 0 ? max(0, $0 / width) : 1 } ?? 1, shown = width * squeeze
     let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
     let dy = ink.isNull ? size * 0.375 : ink.midY
     let x0 = align == "left" ? x : align == "right" ? x - shown : x - shown / 2
     ctx.saveGState(); ctx.translateBy(x: x0, y: y + dy); ctx.scaleBy(x: squeeze, y: -1); ctx.textMatrix = .identity
     if deboss {
-      let light = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font(size, pixel), .foregroundColor: c("#fff5"), .strokeColor: c("#fff5"), .strokeWidth: pixel ? 0 : -3.5]))
+      let light = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font(size, pixel), .foregroundColor: c("#fff5")]))
       ctx.textPosition = CGPoint(x: 0, y: -1.2); CTLineDraw(light, ctx)
     }
     ctx.textPosition = .zero; CTLineDraw(line, ctx); ctx.restoreGState()
@@ -71,8 +70,8 @@ enum SurfacePaint {
   }
   struct LCDGeometry { var strip: Bool, glass: CGRect, menu: CGPoint, radius: CGFloat; var quick: CGPoint? = nil; var targetSize: CGFloat = 44 }
   @discardableResult static func wrapped(_ ctx: CGContext, _ text: String, _ rect: CGRect, _ size: CGFloat,
-    _ ink: UIColor, pixel: Bool = false, maxLines: Int = Int.max, align: String = "center", deboss: Bool = false, breakLongWords: Bool = false) -> ControllerGeometry.WrappedText {
-    let fitted = ControllerGeometry.fitWrappedText(text,width:rect.width,height:rect.height,size:size,maxLines:maxLines,breakLongWords:breakLongWords) { textWidth($0,$1,pixel) }
+    _ ink: UIColor, pixel: Bool = false, maxLines: Int = Int.max, align: String = "center", deboss: Bool = false, breakLongWords: Bool = false, least: CGFloat? = nil) -> ControllerGeometry.WrappedText {
+    let fitted = ControllerGeometry.fitWrappedText(text,width:rect.width,height:rect.height,size:size,maxLines:maxLines,breakLongWords:breakLongWords,least:least) { textWidth($0,$1,pixel) }
     let x = align == "left" ? rect.minX : rect.midX, top = rect.midY-fitted.height/2
     ctx.saveGState(); ctx.translateBy(x:x,y:0); ctx.scaleBy(x:fitted.scaleX,y:1)
     for (i,line) in fitted.lines.enumerated() { label(ctx,line,0,top+(CGFloat(i)+0.5)*fitted.lineHeight,fitted.size,ink,align:align,pixel:pixel,deboss:deboss) }
@@ -80,9 +79,9 @@ enum SurfacePaint {
   }
   static func lcdGeometry(_ r: CGRect, withMenu: Bool = true, quick: SurfaceKey? = nil, minimum: CGFloat = 44) -> LCDGeometry {
     let strip = r.width >= r.height*1.6, gear: CGFloat = !withMenu ? 0 : quick != nil ? max(58,minimum+8) : min(58,max(44,strip ? r.height*0.62 : r.width*0.3))
-    let cx = r.maxX-12-gear/2+4
+    let cx = r.maxX-12-gear/2+4, edge: CGFloat = strip && r.height < 96 ? 8 : 12
     return LCDGeometry(strip:strip,
-      glass: strip || quick != nil ? CGRect(x:r.minX+12,y:r.minY+12,width:r.width-24-gear,height:r.height-24) : CGRect(x:r.minX+12,y:r.minY+12,width:r.width-24,height:r.height-24-gear),
+      glass: strip || quick != nil ? CGRect(x:r.minX+12,y:r.minY+edge,width:r.width-24-gear,height:r.height-edge*2) : CGRect(x:r.minX+12,y:r.minY+12,width:r.width-24,height:r.height-24-gear),
       menu: quick != nil ? CGPoint(x:cx,y:r.midY-minimum/2) : strip ? CGPoint(x:cx,y:r.midY) : CGPoint(x:r.midX,y:r.maxY-12-gear/2+4),
       radius:quick != nil ? min(16,minimum*0.32) : min(19,gear*0.34),quick:withMenu && quick != nil ? CGPoint(x:cx,y:r.midY+minimum/2) : nil,targetSize:minimum)
   }
@@ -102,27 +101,10 @@ enum SurfacePaint {
     inner(ctx, p, 7 * depth, 5 * depth, c("#0000006b")); inner(ctx, p, 4, -3 * depth, c("#ffffff38"))
   }
   static func shell(_ ctx: CGContext, _ layout: SurfaceLayout, _ fit: ScreenFit, _ t: PadTheme) {
-    let w = fit.size.width, h = fit.size.height, body = CGPath(rect: CGRect(x: -4, y: -4, width: w + 8, height: h + 8), transform: nil)
-    linear(ctx, body, [t.bodyTop, t.bodyBottom], 0, h)
-    Paint.radial(ctx, body, [c(t.id == "classic" ? "#ffffff38" : "#ffffff1a"), c("#ffffff00")], center: CGPoint(x: w / 2, y: h * 0.18), radius: w * 0.42)
+    // The gamepad's own body: the finish with its pattern, light and grain, black all round it.
+    Kit.body(ctx, plate(layout), t, under: [])
     var seed: UInt32 = 7
     func next(_ n: CGFloat) -> CGFloat { seed = seed &* 1664525 &+ 1013904223; return CGFloat(seed % 10000) / 10000 * n }
-    for i in 0..<2600 { ctx.setFillColor(c(i % 2 == 1 ? "#ffffff09" : "#00000009").cgColor); let x = next(w), y = next(h); ctx.fill(CGRect(x: x, y: y, width: 1.4, height: 1.4)) }
-    if t.id == "crystal" {
-      for _ in 0..<52 {
-        var p = CGPoint(x: next(w), y: next(h)); ctx.move(to: p)
-        for j in 0..<3 { if j % 2 == 1 { p.x += next(120) - 60 } else { p.y += next(90) - 45 }; ctx.addLine(to: p) }
-        ctx.setStrokeColor(c("#bfe8ff29").cgColor); ctx.setLineWidth(2); ctx.strokePath(); fill(ctx, circle(p.x, p.y, 3), c("#bfe8ff38"))
-      }
-    }
-    let grip = min(150, fit.side + 70)
-    for left in [true, false] {
-      let r = CGPath(rect: CGRect(x: left ? 0 : w - grip, y: 0, width: grip, height: h), transform: nil)
-      Paint.linear(ctx, r, [c("#00000029"), c("#00000000")], from: CGPoint(x: left ? 0 : w, y: 0), to: CGPoint(x: left ? grip : w - grip, y: 0))
-    }
-    let edge = outline(fit)
-    inner(ctx, edge, 6, 5, t.rimLight); inner(ctx, edge, 10, -6, c("#00000052"))
-    if let island = fit.island { Kit.islandSocket(ctx, island, canvas: fit.size) }
     for part in layout.parts {
       let n = part.node, r = part.rect
       guard r.width > 0, r.height > 0 else { continue }
@@ -153,15 +135,35 @@ enum SurfacePaint {
       }
     }
   }
-  static func outline(_ fit: ScreenFit) -> CGPath { rr(CGRect(origin: .zero, size: fit.size).insetBy(dx: 2, dy: 2), max(4, fit.corner)) }
-  static func turnGlow(_ ctx: CGContext, _ fit: ScreenFit, _ color: String, _ phase: Double) {
-    ctx.saveGState(); ctx.setAlpha(0.35 + 0.35 * (0.5 + 0.5 * sin(phase))); inner(ctx, outline(fit), 18, 0, c(color)); ctx.restoreGState()
+  static func plate(_ layout: SurfaceLayout) -> CGPath { rr(SurfaceModel.plate(layout), 44) }
+  /// Whose turn it is: the body's edge in that player's colour.
+  static func turnGlow(_ ctx: CGContext, _ layout: SurfaceLayout, _ color: String, _ phase: Double) {
+    let edge = plate(layout)
+    ctx.saveGState(); ctx.setAlpha(0.55 + 0.35 * (0.5 + 0.5 * sin(phase))); inner(ctx, edge, 14, 0, c(color)); stroke(ctx, edge, c(color), 3); ctx.restoreGState()
+  }
+  /// A picture's colour on a key of `ground`: its own, made lighter on a dark key and darker on a
+  /// light one until it can be seen. A colour that cannot, such as white on a white key, is the ink.
+  static func legible(_ color: UIColor, on ground: UIColor, _ ink: UIColor) -> UIColor {
+    let bright = light(ground)
+    for step in stride(from: CGFloat(bright ? 0 : 0.12), through: 0.6, by: 0.12) {
+      let mixed = color.mix(bright ? .black : .white, step)
+      if LookContrast.ratio(mixed, ground) >= 3 { return mixed }
+    }
+    return ink
+  }
+  /// One size for all labels of a grid with pictures: the largest at which each fits its key on one line.
+  static func gridLabel(_ keys: [(key: SurfaceKey, rect: CGRect)]) -> CGFloat {
+    var size: CGFloat = 19
+    for (k,r) in keys where !k.label.isEmpty && k.icon != nil {
+      while size > 12, textWidth(k.label.uppercased(),size,false) > r.width-16 { size -= 0.5 }
+    }
+    return size
   }
   static func light(_ color: UIColor) -> Bool { var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0; color.getRed(&r, green: &g, blue: &b, alpha: &a); return (r * 299 + g * 587 + b * 114) * 255 / 1000 > 165 }
   static func key(_ ctx: CGContext, _ k: SurfaceKey, _ r: CGRect, _ t: PadTheme, shape: String = "round", pressed: Bool = false, selected: Bool = false) {
     guard r.width > 0, r.height > 0 else { return }
     let cx = r.midX, cy = r.midY, accent = c("#ffc94a")
-    ctx.saveGState(); if k.disabled { ctx.setAlpha(0.42) }
+    ctx.saveGState(); if k.disabled { ctx.setAlpha(k.label.isEmpty ? 0.42 : 0.68) }
     if shape == "round" {
       let radius = min(r.width, r.height) / 2, p = circle(cx, cy, radius)
       if selected { ctx.saveGState(); shadow(ctx,10,0,0,accent); stroke(ctx, circle(cx, cy, radius + 5.5), accent, 3.2); ctx.restoreGState() }
@@ -181,6 +183,27 @@ enum SurfacePaint {
         let well=rr(r.insetBy(dx:3,dy:3),min(14,r.width*0.14))
         fill(ctx,well,t.rubber.shade(-0.5));inner(ctx,well,5,3,c("#000b"));stroke(ctx,well,c("#ffffff22"),1)
         ctx.restoreGState();return
+      }
+      if k.fill, k.image == nil {
+        // A dark rubber key. Its picture says the kind in colour; the whole key lights up while
+        // what it stands for is on, so colour always means something.
+        let lit = k.color.map(c) ?? c("#e9edf5"), cap = rr(r,min(16,min(r.width,r.height) * 0.17)), d = t.dpad
+        let ink = selected ? c(light(lit) ? "#1d1a24" : "#ffffff") : c(light(d) ? "#26232c" : "#f3efe6")
+        if selected { ctx.saveGState(); shadow(ctx,16,0,0,lit); fill(ctx,cap,lit); ctx.restoreGState() }
+        drop(ctx,cap,pressed ? 2 : 6,pressed ? 1 : 4,c("#000000a6")); ctx.translateBy(x:0,y:pressed ? 3 : 0)
+        if selected { linear(ctx,cap,[lit.shade(0.32),lit,lit.shade(-0.28)],r.minY,r.height) }
+        else { linear(ctx,cap,[d.shade(pressed ? 0.2 : 0.7),d.shade(0.15),d.shade(-0.05)],r.minY,r.height) }
+        inner(ctx,cap,2.5,2,c(pressed ? "#ffffff1f" : "#ffffff4d")); inner(ctx,cap,4,-3,c("#00000073"))
+        let words = !k.label.isEmpty, size = k.labelSize > 0 ? k.labelSize : 16
+        let mark = min(r.width*0.42,r.height*(words ? 0.42 : 0.52))
+        let paint = selected ? ink : legible(lit,on:d,ink)
+        if let icon = k.icon { glyph(ctx,icon,cx,words ? r.minY+r.height*0.37 : cy,mark,paint) }
+        if words {
+          let box = k.icon == nil ? r.insetBy(dx:8,dy:8) : CGRect(x:r.minX+6,y:r.minY+r.height*0.64,width:r.width-12,height:r.height*0.29)
+          wrapped(ctx,k.label.uppercased(),box,k.icon == nil ? min(24,r.height*0.3) : size,ink,maxLines:k.icon == nil ? 2 : 1)
+        }
+        if let badge = k.badge { badgePill(ctx,badge.uppercased(),k.badgeTone,cx,r.minY+2,r.width-14,r.height*0.8) }
+        ctx.restoreGState(); return
       }
       let bezel = rr(r,min(16,r.width * 0.16)), inset = max(5,r.width * 0.075), g = r.insetBy(dx:inset,dy:inset), glass = rr(g,min(10,r.width * 0.1))
       if selected { ctx.saveGState(); let color = k.color.map(c) ?? accent; shadow(ctx,14,0,0,color); stroke(ctx,rr(r.insetBy(dx:-3,dy:-3),min(18,r.width * 0.18)),color,3.5); ctx.restoreGState() }
@@ -238,15 +261,23 @@ enum SurfacePaint {
     } else {
       let radius = shape == "tile" ? 16 : min(12, min(r.width, r.height) * 0.22), p = rr(r, radius)
       if selected { ctx.saveGState(); shadow(ctx,10,0,0,accent); stroke(ctx, rr(r.insetBy(dx: -4, dy: -4), radius + 4), accent, 3); ctx.restoreGState() }
-      let base = (k.color.map(c) ?? t.bumper).shade(pressed ? -0.22 : 0)
+      let candy = k.disabled ? nil : k.color.map(c)
+      let base = (candy ?? t.bumper).shade(pressed ? -0.22 : 0)
       drop(ctx, p, pressed ? 2 : 6, pressed ? 1 : 4, c("#00000080")); ctx.translateBy(x: 0, y: pressed ? 3 : 0)
-      linear(ctx, p, [base.shade(0.16), base, base.shade(-0.14)], r.minY, r.height)
-      inner(ctx, p, 2, 2, c(pressed ? "#ffffff1f" : "#ffffff8c")); inner(ctx, p, 4, -3, c("#00000033"))
-      let ink = k.color == nil ? t.print : c(light(base) ? "#2a2410" : "#ffffff")
+      if candy != nil {
+        linear(ctx, p, [base.shade(0.3), base, base.shade(-0.26)], r.minY, r.height)
+        inner(ctx, p, 5, -3, c("#00000059")); stroke(ctx, p, base.shade(-0.45), 1.4)
+        let gloss = rr(CGRect(x: r.minX + 6, y: r.minY + 4, width: r.width - 12, height: r.height * 0.4), radius * 0.8)
+        linear(ctx, gloss, [c(pressed ? "#ffffff30" : "#ffffff73"), c("#ffffff00")], r.minY + 4, r.height * 0.4)
+      } else {
+        linear(ctx, p, [base.shade(0.16), base, base.shade(-0.14)], r.minY, r.height)
+        inner(ctx, p, 2, 2, c(pressed ? "#ffffff1f" : "#ffffff8c")); inner(ctx, p, 4, -3, c("#00000033"))
+      }
+      let ink = candy == nil ? t.print : c(light(base) ? "#2a2410" : "#ffffff")
       if let icon = k.icon { glyph(ctx, icon, cx, cy, min(r.width, r.height) * 0.5, ink) }
       else {
         let box = CGRect(x:r.minX+r.width*0.09,y:r.minY+r.height*0.12,width:r.width*0.82,height:r.height*0.76)
-        let size = min(r.height*0.46,shape == "tile" ? 28 : 26)
+        let size = min(r.height*0.46,shape == "tile" ? 36 : 32)
         // Keep short labels whole at a smaller proportional size. Split a name
         // only when it would still be too wide at the fitter's minimum size.
         let breakName = textWidth(k.label,size*0.6,false) > box.width
@@ -306,7 +337,7 @@ enum SurfacePaint {
     drop(ctx,p,down ? 2 : 5,down ? 1 : 3.5)
     linear(ctx,p,[base.shade(0.3),base,base.shade(-0.2)],g.menu.y - g.radius,g.radius * 2)
     inner(ctx,p,2,2,c(down ? "#ffffff1a" : "#ffffff59"))
-    Kit.gear(ctx, center: g.menu, radius: g.radius, color: g.radius <= 16 ? (light(t.rubber) ? c("#2a2410") : c("#f4f0ff")) : t.print.shade(0.25)); ctx.restoreGState()
+    Kit.gear(ctx, center: g.menu, radius: g.radius, color: g.radius <= 17 ? (light(t.rubber) ? c("#2a2410") : c("#f4f0ff")) : t.print.shade(0.25)); ctx.restoreGState()
   }
   static func quickKey(_ ctx: CGContext, _ g: LCDGeometry, _ t: PadTheme, _ key: SurfaceKey, _ down: Bool) {
     guard let center = g.quick else { return }
@@ -345,30 +376,40 @@ enum SurfacePaint {
     let title = (n.title.isEmpty ? live.turn.map { $0.you ? tr("YOUR TURN") : tr("{0}'S TURN", $0.name.isEmpty ? tr("PLAYER") : L10n.surfaceName($0.name)) } ?? "" : n.title).uppercased()
     let left = live.timerLeft ?? n.timer?.left ?? 0
     let large = gh > 170, stats = n.timer != nil || n.meter != nil
-    let side = g.strip && !large && stats ? min(gw*0.3,180) : 0
-    let textWidth = max(1,gw-pad*2-side-(side > 0 ? 12 : 0)), small = min(large ? 16 : 12,gh*0.15)
-    let pageRoom = n.pageCount.map { min(textWidth*0.3,CGFloat($0*10+10)) } ?? 0
-    let titleRoom = textWidth-(titleX-gx-pad)-(large && n.timer != nil ? 110 : 0)-pageRoom
+    let side = g.strip && !large && stats ? min(gw*0.26,190) : 0
+    let textWidth = max(1,gw-pad*2-side-(side > 0 ? 16 : 0)), small = min(large ? 20 : 14,gh*0.2)
+    let pageRoom = n.pageCount.map { min(textWidth*0.3,CGFloat($0*14+10)) } ?? 0
+    let titleRoom = textWidth-(titleX-gx-pad)-(large && n.timer != nil ? 130 : 0)-pageRoom
     wrapped(ctx,title,CGRect(x:titleX,y:gy+pad-2,width:max(1,titleRoom),height:small*1.2),small,ink,pixel:true,maxLines:1,align:"left")
+    // A strip is one row: the word as large as the glass allows, its note beside it, the pages at the end.
+    let row = g.strip && !large && !n.entry
     if let count = n.pageCount, count > 1 {
-      let space = min(textWidth*0.3,CGFloat(count*10)), step = space/CGFloat(count), size = min(6,step*0.6), right = gx+pad+textWidth
-      for i in 0..<count { ctx.setFillColor((i == n.pageIndex ? ink : ink.withAlphaComponent(0.25)).cgColor); ctx.fill(CGRect(x:right-CGFloat(count-i)*step,y:gy+pad+3,width:size,height:6)) }
+      let space = min(textWidth*0.3,CGFloat(count*14)), step = space/CGFloat(count), size = min(8,step*0.6), right = gx+pad+textWidth
+      for i in 0..<count { ctx.setFillColor((i == n.pageIndex ? ink : ink.withAlphaComponent(0.25)).cgColor); ctx.fill(CGRect(x:right-CGFloat(count-i)*step,y:row ? gy+gh/2-size/2 : gy+pad+3,width:size,height:size)) }
     }
     let sub = n.sub.isEmpty ? (live.tip.isEmpty ? "" : tr("TIP: {0}", live.tip)) : n.sub
-    let subHeight = sub.isEmpty ? 0 : min(small*2.4,gh*0.24), stacked = side == 0 && !large
-    let timerSize = min(26,gh*(stacked ? 0.14 : 0.25)), barHeight = max(3,min(6,gh*0.06))
+    let subHeight = sub.isEmpty || row ? 0 : min(small*2.4,gh*0.24), stacked = side == 0 && !large
+    let timerSize = side > 0 ? min(38,gh*0.44) : min(26,gh*(stacked ? 0.14 : 0.25)), barHeight = max(3,min(6,gh*0.06))
     let timerBlock = n.timer != nil ? timerSize*1.4+barHeight+6 : 0, meterBlock = n.meter != nil ? small*1.3+4 : 0
     let bottomStats = stacked ? timerBlock+meterBlock : large && stats ? 30 : 0, statsTop = gy+gh-pad-bottomStats
-    let mainTop = gy+pad+small*1.2+5, subTop = gy+gh-pad-bottomStats-subHeight
-    let mainHeight = max(1,subTop-mainTop-(sub.isEmpty ? 0 : 5)), mainSize = max(12,min(large ? 78 : 34,gh*(large ? 0.2 : 0.34)))
+    let mainTop = title.isEmpty && !large ? gy+pad*0.6 : gy+pad+small*1.2+3, subTop = gy+gh-(row ? pad*0.6 : pad)-bottomStats-subHeight
+    let mainHeight = max(1,subTop-mainTop-(sub.isEmpty || row ? 0 : 5)), mainSize = max(12,large ? min(100,gh*0.3) : min(48,mainHeight*0.98))
+    // A long name goes down to the size it always had before its letters are made narrower.
+    let least = (large ? min(78,gh*0.2) : min(34,gh*0.34))*0.6
     var fitted: ControllerGeometry.WrappedText?
     if n.entry, let chars = live.entry { entry(ctx,gx+pad,mainTop+mainHeight/2,textWidth,min(mainSize,mainHeight*0.8),chars,live.slots,ink,live.blink) }
-    else { fitted = wrapped(ctx,n.text.uppercased(),CGRect(x:gx+pad,y:mainTop,width:textWidth,height:mainHeight),mainSize,tone(n.tone,ink),pixel:true,align:large ? "center" : "left",breakLongWords:true) }
-    if !sub.isEmpty { wrapped(ctx,sub.uppercased(),CGRect(x:gx+pad,y:subTop,width:textWidth,height:subHeight),small,ink,pixel:true,maxLines:2,align:large ? "center" : "left") }
+    else if row {
+      let natural = SurfacePaint.textWidth(n.text.uppercased(),mainSize,true), whole = textWidth-pageRoom
+      let main = sub.isEmpty ? whole : n.text.isEmpty ? 0 : min(natural,whole*0.62), note = whole-main-(main > 0 ? 22 : 0)
+      if main > 0 { fitted = wrapped(ctx,n.text.uppercased(),CGRect(x:gx+pad,y:mainTop,width:main+1,height:mainHeight),mainSize,tone(n.tone,ink),pixel:true,align:"left",breakLongWords:true,least:least) }
+      if !sub.isEmpty, note > 90 { wrapped(ctx,sub.uppercased(),CGRect(x:gx+pad+whole-note,y:mainTop,width:note,height:mainHeight),main > 0 ? 13 : 20,ink,pixel:true,maxLines:3,align:"left") }
+    }
+    else { fitted = wrapped(ctx,n.text.uppercased(),CGRect(x:gx+pad,y:mainTop,width:textWidth,height:mainHeight),mainSize,tone(n.tone,ink),pixel:true,align:large ? "center" : "left",breakLongWords:true,least:least) }
+    if !sub.isEmpty, !row { wrapped(ctx,sub.uppercased(),CGRect(x:gx+pad,y:subTop,width:textWidth,height:subHeight),small,ink,pixel:true,maxLines:2,align:large ? "center" : "left") }
     if let timer = n.timer {
       let low = ceil(left) <= 10 && left > 0, sx = side > 0 ? gx+gw-pad-side : gx+pad, sw = side > 0 ? side : gw-pad*2
       let ty = large ? gy+pad+10 : side > 0 ? gy+pad+gh*0.16 : statsTop+timerSize*0.6
-      if !low || live.blink { label(ctx,timerText(left),large ? gx+gw-pad : side > 0 ? sx+sw : sx+sw/2,ty,large ? min(30,gh*0.25) : timerSize,low ? tone("bad",ink) : ink,align:large || side > 0 ? "right" : "center",pixel:true,maxWidth:large ? 100 : sw) }
+      if !low || live.blink { label(ctx,timerText(left),large ? gx+gw-pad : side > 0 ? sx+sw : sx+sw/2,ty,large ? min(40,gh*0.25) : timerSize,low ? tone("bad",ink) : ink,align:large || side > 0 ? "right" : "center",pixel:true,maxWidth:large ? 130 : sw) }
       segments(ctx,sx,large ? gy+gh-pad-6 : side > 0 ? gy+gh*0.5 : statsTop+timerSize*1.4,sw,barHeight,min(1,left/timer.total),ink,14)
     }
     if let m = n.meter {

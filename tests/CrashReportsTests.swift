@@ -207,11 +207,10 @@ private final class CrashReportsProtocol: URLProtocol {
     c.view.frame = CGRect(x: 0, y: 0, width: 667, height: 375)
     c.render(["kind": "gamepad", "modes": ["gamepad"]]); c.view.layoutIfNeeded()
     c.pad.onMenu?()
-    let menu = try XCTUnwrap(c.pad.screen.menu)
+    let menu = try c.pad.screen.openList("Help and more")
     let titles = menu.rows.map(\.title)
     let usageRow = try XCTUnwrap(titles.firstIndex(of: "Usage data")), row = try XCTUnwrap(titles.firstIndex(of: "Crash reports"))
     XCTAssertEqual(row, usageRow + 1)
-    XCTAssertEqual(menu.rows[row].section, "ABOUT")
     XCTAssertEqual(menu.rows[row].help, "Crashes, launch time, smoothness and connection speed. Needs Usage data.")
     XCTAssertTrue(menu.rows[row].adjustable)
     shared.enabled = false
@@ -269,19 +268,24 @@ private final class CrashReportsProtocol: URLProtocol {
         c.view.frame = CGRect(origin: .zero, size: size)
         c.render(["kind": "gamepad", "modes": [kind.rawValue]]); c.view.layoutIfNeeded()
         c.pad.onMenu?()
-        let screen = c.pad.screen, menu = try XCTUnwrap(screen.menu, tag)
+        let screen = c.pad.screen, first = try XCTUnwrap(screen.menu, tag)
         let w = screen.bounds.width, h = screen.bounds.height, l = min(50, h / 7.6), pad = max(6, w * 0.025)
         let base = min(l * 0.52, (w - pad * 2) / 17), footer = h - l * 2.1
         let helpArea = CGRect(x: pad, y: footer + l * 0.15, width: w - pad * 2, height: l * 1.12)
         // A long name is narrowed once it is at its smallest size, as the menu's other rows already
         // are in some languages on the smallest phones: the new row is never narrowed more than the
         // narrowest row the menu already shows in that language.
-        var narrowest: CGFloat = 1
-        for (index, other) in menu.rows.enumerated() where other.title != "Crash reports" {
-          menu.cursor = index
-          screen.setNeedsDisplay(); screen.layer.displayIfNeeded()
-          let name = "\(index + 1) \(other.shownTitle.shownUppercased(naming: other.names))"
-          if let line = screen.paintedLines.first(where: { $0.text == name }) { narrowest = min(narrowest, line.rect.width / natural(line)) }
+        var narrowest: CGFloat = 1, menu = first
+        for list in ["", "Controls", "Look", "Sound and vibration", "Help and more"] {
+          if !list.isEmpty {
+            screen.menu = first; menu = try screen.openList(list)
+          }
+          for (index, other) in menu.rows.enumerated() where other.title != "Crash reports" {
+            menu.cursor = index
+            screen.setNeedsDisplay(); screen.layer.displayIfNeeded()
+            let name = "\(index + 1) \(other.shownTitle.shownUppercased(naming: other.names))"
+            if let line = screen.paintedLines.first(where: { $0.text == name }) { narrowest = min(narrowest, line.rect.width / natural(line)) }
+          }
         }
         for title in ["Usage data", "Crash reports"] {
           let index = try XCTUnwrap(menu.rows.firstIndex { $0.title == title }, tag)

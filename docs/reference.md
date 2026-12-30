@@ -27,7 +27,7 @@ System delivery requires a signed app with the Associated Domains capability. Ou
 
 Open the desktop companion or a developer-integrated game's host screen. Scan its QR with the app, or press ENTER CODE and type the six-character code shown under the computer's QR: the app asks controller.plus for that computer's current join link and uses it exactly as a scanned QR. The controller displays its actual route and measured round-trip ping; Options contains connection details. Native local connections use the exact TLS certificate fingerprint from the QR. No global certificate trust is installed. A computer reads or changes this phone's settings only after the player allows it, and screens a game draws carry the app's origin strip; see [Player consent](player-consent.md).
 
-Camera, local-network and motion permissions are requested for their relevant features. Sound uses ambient audio and respects the silent switch. Core Haptics depends on hardware. Effects stop on backgrounding and disconnect. Clear downloaded sounds from Options.
+Camera, local-network and motion permissions are requested for their relevant features. Sound uses ambient audio and respects the silent switch. Core Haptics depends on hardware. Effects stop on backgrounding and disconnect.
 
 Remote adds a 3DoF motion controller beside Gamepad, Wheel and Flight. Its 3D phone follows rotation 1:1; VIEW cycles through PHONE 3D, TURN SPEED °/s and ACCELERATION g, with signed X/Y/Z values and four seconds of real traces. Choose Hand, Buttons and Stick in Settings. Tap or hold CENTER to recenter heading and aim, even before pairing. MOTION turns tracking on or off and retries stopped readings. Scan QR and Disconnect are in MENU, which preserves the selected page and orientation. Connection details keeps the last 100 steps with times and short support codes. Report a problem prepares an editable email to hello@controller.plus, with an optional controller screenshot and a Copy report fallback. See [Remote and connection help](remote-and-support.md) for units, detection rules and privacy details.
 
@@ -35,9 +35,9 @@ Remote adds a 3DoF motion controller beside Gamepad, Wheel and Flight. Its 3D ph
 
 | Two sticks | Flight |
 | --- | --- |
-| ![The dual-stick layout includes a D-pad and two analog sticks](images/dual-stick.webp) | ![The flight layout places a throttle beside the horizon instrument](images/flight.webp) |
+| ![The dual-stick layout includes a D-pad and two analog sticks](images/dual-stick.webp) | ![The flight layout has a throttle and a D-pad on the left and the horizon instrument in the middle](images/flight.webp) |
 
-Open **Menu** on your phone to choose a layout. The same screen changes for games with custom controls.
+Open **Menu > Controls > Layout** on your phone to choose a layout. The same screen changes for games with custom controls.
 
 ![A gamepad whose four round keys say DASH, FIRE, SWAP and JUMP](images/key-words.webp)
 
@@ -47,7 +47,7 @@ A game with several players can give you a name and a color. The name, such as `
 
 ![Two controllers with the same camo pattern: Pixel Camo in green and brown, and the same finish painted teal and orange with a matte body](images/own-colors.webp)
 
-**Menu > Colours** paints the body, buttons, D-pad and accent in your own colors, on any finish. Hold left or right to move along a bar. **Reset** brings the original color back. **Surface**, the next row, makes the body glossy or matte. The controller behind the menu changes as you go. Your own colors and Matte stay when you have Pro.
+**Menu > Look > Colours** paints the body, buttons, D-pad and accent in your own colors, on any finish. Hold left or right to move along a bar. **Reset** brings the original color back. **Surface**, the next row, makes the body glossy or matte. The controller behind the menu changes as you go. Your own colors and Matte stay when you have Pro.
 
 ## Purchases and validation
 
@@ -96,7 +96,7 @@ is read or sent, and no tracking prompt appears. Apple Ads campaign attribution
 uses AdServices; Apple also receives privacy-preserving conversion milestones
 through AdAttributionKit or SKAdNetwork. These do not use a device advertising ID.
 
-Turn off **Settings → Usage data** to stop new analytics and attribution, clear
+Turn off **Menu > Help and more > Usage data** to stop new analytics and attribution, clear
 queued events and cancel pending analytics requests. This does not recall data
 already received, stop Pro verification or stop store renewal/refund notifications.
 Upgrades clean old queued attribution before any event can be sent. The random
@@ -124,7 +124,7 @@ the front it saves its events at once and sends one last batch, for two seconds 
 
 ### App health in usage data
 
-With **Settings → Crash reports** on, the app also sends small health summaries in the usage
+With **Menu > Help and more > Crash reports** on, the app also sends small health summaries in the usage
 data feed. Crash reports is off until the player turns it on, on new installs and upgrades
 alike, and it needs Usage data: turning Usage data off turns it off too, and it stays off when
 Usage data comes back on. Each one

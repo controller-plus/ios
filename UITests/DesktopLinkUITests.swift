@@ -11,21 +11,27 @@ final class DesktopLinkUITests: XCTestCase {
     app.launchArguments = ["--capture", "--record-desktop-link", "-press.sound", "off", "-feedback.sound", "NO", "-analytics.enabled", "NO"] + extra
     app.launch(); return app
   }
+  /// WEBSITE / APP stays in the app: the page Play on your computer. Its keys send the link on or open
+  /// the site on this phone; SHARE sends the link at once.
   @MainActor private func check(_ app: XCUIApplication, website: XCUIElement, share key: XCUIElement) {
     let record = app.otherElements["desktop-link-record"]
     website.tap()
+    XCTAssertTrue(app.buttons["computer-send"].waitForExistence(timeout: 4), "the page with the two steps"); XCTAssertTrue(app.buttons["computer-scan"].exists)
+    XCTAssertFalse(record.exists, "nothing has left the app yet")
+    app.buttons["computer-open"].tap()
     XCTAssertTrue(record.waitForExistence(timeout: 3)); XCTAssertEqual(record.value as? String, open)
-    key.tap()
+    app.buttons["support-close"].tap()
+    XCTAssertTrue(key.waitForExistence(timeout: 4)); key.tap()
     XCTAssertEqual(record.value as? String, share)
   }
-  @MainActor func testTheLandscapeSettingsConsoleHasBothKeysUnderGetPro() {
+  @MainActor func testTheLandscapeSettingsConsoleHasBothKeysAcrossFromGetPro() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .landscapeLeft
     let app = launch(["-controller-mode", "gamepad", "--screen", "options"]); defer { app.terminate(); XCUIDevice.shared.orientation = .portrait }
     let website = app.buttons["website-app"], share = app.buttons["share-link"]
     XCTAssertTrue(website.waitForExistence(timeout: 8), "WEBSITE / APP is next to Get Pro in settings")
     XCTAssertTrue(share.exists && app.buttons["get-pro"].exists)
-    XCTAssertGreaterThan(website.frame.minY, app.buttons["get-pro"].frame.maxY, "under Get Pro")
+    XCTAssertLessThan(share.frame.maxX, app.buttons["get-pro"].frame.minX, "on the other side of the display")
     XCTAssertGreaterThan(share.frame.minX, website.frame.maxX, "SHARE right beside it")
     check(app, website: website, share: share)
   }
@@ -48,8 +54,6 @@ final class DesktopLinkUITests: XCTestCase {
       let website = app.buttons["scanner-website-app"], share = app.buttons["scanner-share-link"]
       if shown {
         XCTAssertTrue(website.waitForExistence(timeout: 3) && share.exists, "no computer yet: the scanner offers the website")
-        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "no computer yet? get the free app for mac, windows and linux")).firstMatch
-        XCTAssertTrue(line.exists, "the line beside the keys")
         check(app, website: website, share: share)
       } else {
         XCTAssertFalse(website.waitForExistence(timeout: 2), "with a saved computer the scanner keeps to scanning")

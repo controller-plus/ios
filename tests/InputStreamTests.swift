@@ -46,6 +46,153 @@ final class InputStreamTests: XCTestCase {
     pad.touchesEnded([f],with:nil); XCTAssertEqual(state.buttons[10],0)
   }
 
+  /// A control's place, found by the name VoiceOver has for it.
+  @MainActor private func place(_ id: String, _ view: UIView, line: UInt = #line) throws -> CGRect {
+    let all = (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+    return try XCTUnwrap(all.first { $0.accessibilityIdentifier == id }, id, line: line).accessibilityFrameInContainerSpace
+  }
+  /// The gas stays where the thumb leaves it, so the right thumb is free for the four buttons.
+  /// Sliding down, the brake while it is held, START and the menu take it away.
+  @MainActor func testTheWheelsGasStaysAndTheBrakeWins() throws {
+    let before = MotionSettings.gasStays
+    defer { MotionSettings.gasStays = before }
+    MotionSettings.gasStays = true
+    let wheel = WheelView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460))
+    wheel.layoutIfNeeded()
+    var out = Controls()
+    wheel.onInput = { out = $0 }
+    let right = Finger(), left = Finger()
+    let gas = try place("wheel.gas", wheel), brake = try place("wheel.brake", wheel)
+    func press(_ finger: Finger, _ at: CGPoint) { finger.position = at; wheel.touchesBegan([finger], with: nil) }
+    func lift(_ finger: Finger) { wheel.touchesEnded([finger], with: nil) }
+    press(right, CGPoint(x: gas.midX, y: gas.midY))
+    let kept = out.buttons[7]
+    XCTAssertEqual(kept, 0.5, accuracy: 0.12)
+    lift(right)
+    XCTAssertEqual(out.buttons[7], kept, "the thumb may go")
+
+    for id in [0, 1, 2, 3] {
+      let key = try place("wheel.button\(id)", wheel)
+      XCTAssertGreaterThan(key.midX, 500, "the four buttons are under the right thumb")
+      press(right, CGPoint(x: key.midX, y: key.midY)); XCTAssertEqual(out.buttons[id], 1); XCTAssertEqual(out.buttons[7], kept)
+      lift(right); XCTAssertEqual(out.buttons[id], 0)
+    }
+    let cross = try place("wheel.dpad", wheel)
+    XCTAssertLessThan(cross.midX, 500, "the D-pad is under the left thumb")
+    press(left, CGPoint(x: cross.midX, y: cross.minY + 8)); XCTAssertEqual(out.buttons[12], 1); XCTAssertEqual(out.buttons[7], kept)
+    lift(left); XCTAssertEqual(out.buttons[12], 0)
+    for (id, button) in [("wheel.l", 4), ("wheel.r", 5)] {
+      let end = try place(id, wheel)
+      press(left, CGPoint(x: end.midX, y: end.midY)); XCTAssertEqual(out.buttons[button], 1); lift(left); XCTAssertEqual(out.buttons[button], 0)
+    }
+
+    press(left, CGPoint(x: brake.midX, y: brake.minY + 2))
+    XCTAssertGreaterThan(out.buttons[6], 0.9); XCTAssertEqual(out.buttons[7], 0, "the brake wins while it is held")
+    lift(left)
+    XCTAssertEqual(out.buttons[6], 0); XCTAssertEqual(out.buttons[7], kept, "and gives the gas back")
+
+    press(right, CGPoint(x: gas.midX, y: gas.midY)); right.position.y = gas.maxY; wheel.touchesMoved([right], with: nil); lift(right)
+    XCTAssertEqual(out.buttons[7], 0, "slid down to nothing")
+
+    for stop in ["wheel.start", "menu", "link"] {
+      press(right, CGPoint(x: gas.midX, y: gas.minY + 6)); lift(right)
+      XCTAssertGreaterThan(out.buttons[7], 0.8)
+      if stop == "menu" { wheel.reset() } else if stop == "link" { wheel.dropGas() } else { let key = try place(stop, wheel); press(left, CGPoint(x: key.midX, y: key.midY)); lift(left) }
+      XCTAssertEqual(out.buttons[7], 0, "\(stop) leaves no gas behind")
+    }
+  }
+  /// The four buttons stand close together: a touch inside one is that one, also at its edge
+  /// towards a neighbour, where their rooms meet.
+  @MainActor func testATouchBetweenTwoButtonsGoesToTheNearestOne() throws {
+    let wheel = WheelView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460)), finger = Finger()
+    wheel.layoutIfNeeded()
+    var out = Controls()
+    wheel.onInput = { out = $0 }
+    let keys = try (0..<4).map { try place("wheel.button\($0)", wheel) }
+    for i in 0..<4 { for n in 0..<4 where n != i {
+      let dx = keys[n].midX - keys[i].midX, dy = keys[n].midY - keys[i].midY, share = (keys[i].width / 2 - 1) / hypot(dx, dy)
+      finger.position = CGPoint(x: keys[i].midX + dx * share, y: keys[i].midY + dy * share)
+      wheel.touchesBegan([finger], with: nil)
+      XCTAssertEqual(Array(out.buttons[0..<4]), (0..<4).map { $0 == i ? 1 : 0 }, "the edge of button \(i) towards \(n)")
+      wheel.touchesEnded([finger], with: nil)
+    } }
+  }
+  /// L and R get the room the dash has before MENU and CENTER, and never touch their wells: phones,
+  /// the closed Duo with its camera on either side, the opened one and an iPad.
+  @MainActor func testLAndRStayClearOfTheKeysBesideThem() throws {
+    for (size, side) in [(CGSize(width: 874, height: 402), 62.0), (CGSize(width: 667, height: 375), 0), (CGSize(width: 678, height: 466), 47), (CGSize(width: 678, height: 466), 84),
+                         (CGSize(width: 951, height: 669), 0), (CGSize(width: 1133, height: 744), 0)] {
+      for (view, id, last) in [(WheelView(frame: .zero) as DrawnSurface, "wheel", "wheel.centre"), (FlightView(frame: .zero), "flight", "flight.level")] {
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size)), holder = UIViewController(), name = "\(id) \(size) \(side)"
+        window.rootViewController = holder; window.isHidden = false
+        view.frame = holder.view.bounds; holder.view.addSubview(view)
+        // The simulator's own safe area counts too, so what the view really has is corrected to the
+        // screen under test.
+        let screen = UIEdgeInsets(top: 0, left: side, bottom: 21, right: 0)
+        for _ in 0..<4 where view.safeAreaInsets != screen {
+          let now = view.safeAreaInsets, more = holder.additionalSafeAreaInsets
+          holder.additionalSafeAreaInsets = UIEdgeInsets(top: more.top + screen.top - now.top, left: more.left + screen.left - now.left, bottom: more.bottom + screen.bottom - now.bottom, right: more.right + screen.right - now.right)
+          view.frame = holder.view.bounds; holder.view.layoutIfNeeded(); view.setNeedsLayout(); view.layoutIfNeeded()
+        }
+        XCTAssertEqual(view.safeAreaInsets, screen, name); XCTAssertEqual(view.bounds.size, size, name)
+        let l = try place("\(id).l", view), r = try place("\(id).r", view), menu = try place("Controller options", view), centre = try place(last, view), well = 24 * view.scale
+        XCTAssertLessThan(l.maxX, menu.midX - well, "\(name): L and MENU"); XCTAssertGreaterThan(r.minX, centre.midX + well, "\(name): \(last) and R")
+        XCTAssertGreaterThanOrEqual(l.width, 34, name); XCTAssertEqual(l.width, r.width, accuracy: 0.01, name); XCTAssertGreaterThanOrEqual(l.minX, side, name)
+        window.isHidden = true
+      }
+    }
+  }
+  /// "Returns": a pedal that springs back, with the four buttons under the left thumb.
+  @MainActor func testAGasThatReturnsIsAPedal() throws {
+    let before = MotionSettings.gasStays
+    defer { MotionSettings.gasStays = before }
+    MotionSettings.gasStays = false
+    let wheel = WheelView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460))
+    wheel.layoutIfNeeded()
+    var out = Controls()
+    wheel.onInput = { out = $0 }
+    let right = Finger(), left = Finger(), gas = try place("wheel.gas", wheel), a = try place("wheel.button0", wheel)
+    XCTAssertLessThan(a.midX, 500)
+    right.position = CGPoint(x: gas.midX, y: gas.minY + 2); wheel.touchesBegan([right], with: nil)
+    left.position = CGPoint(x: a.midX, y: a.midY); wheel.touchesBegan([left], with: nil)
+    XCTAssertGreaterThan(out.buttons[7], 0.9); XCTAssertEqual(out.buttons[0], 1)
+    wheel.touchesEnded([right], with: nil)
+    XCTAssertEqual(out.buttons[7], 0); XCTAssertEqual(out.buttons[0], 1)
+    wheel.touchesEnded([left], with: nil)
+  }
+  /// The throttle stays too. Pulled below zero it brakes, and let go it is back at zero.
+  @MainActor func testTheThrottleStaysAndBrakesBelowZero() throws {
+    let flight = FlightView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460))
+    flight.layoutIfNeeded()
+    var out = Controls()
+    flight.onInput = { out = $0 }
+    let left = Finger(), right = Finger(), well = try place("flight.throttle", flight)
+    left.position = CGPoint(x: well.midX, y: well.midY); flight.touchesBegan([left], with: nil)
+    left.position.y = well.minY + 40; flight.touchesMoved([left], with: nil)
+    let kept = out.buttons[7]
+    XCTAssertGreaterThan(kept, 0.6); XCTAssertEqual(out.buttons[6], 0)
+    flight.touchesEnded([left], with: nil)
+    XCTAssertEqual(out.buttons[7], kept)
+
+    let cross = try place("flight.dpad", flight), fire = try place("flight.fire", flight)
+    left.position = CGPoint(x: cross.maxX - 8, y: cross.midY); flight.touchesBegan([left], with: nil)
+    right.position = CGPoint(x: fire.midX, y: fire.midY); flight.touchesBegan([right], with: nil)
+    XCTAssertEqual(out.buttons[15], 1); XCTAssertEqual(out.buttons[7], kept, "both thumbs are free")
+    flight.touchesEnded([left, right], with: nil)
+    XCTAssertEqual(out.buttons[15], 0)
+    for (id, button) in [("flight.l", 4), ("flight.r", 5)] {
+      let end = try place(id, flight)
+      left.position = CGPoint(x: end.midX, y: end.midY); flight.touchesBegan([left], with: nil)
+      XCTAssertEqual(out.buttons[button], 1); flight.touchesEnded([left], with: nil); XCTAssertEqual(out.buttons[button], 0)
+    }
+
+    left.position = CGPoint(x: well.midX, y: well.midY); flight.touchesBegan([left], with: nil)
+    left.position.y = well.maxY; flight.touchesMoved([left], with: nil)
+    XCTAssertEqual(out.buttons[7], 0); XCTAssertGreaterThan(out.buttons[6], 0.9, "below zero it brakes")
+    flight.touchesEnded([left], with: nil)
+    XCTAssertEqual(out.buttons[6], 0); XCTAssertEqual(out.buttons[7], 0)
+  }
+
   @MainActor func testPartialReleaseAndFastReversalDoNotWait() {
     let pacer = InputPacer()
     defer { pacer.stop() }

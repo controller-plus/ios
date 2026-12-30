@@ -54,11 +54,11 @@ final class SettingsUITests: XCTestCase {
     _ = try fixture("set",value:["mode":"gamepad","layout":"classic","labels":"standard"])
     _ = try await waitFor { self.value("mode",$0) == "gamepad" && self.value("layout",$0) == "classic" }
     // Local LCD changes take the same path and are reported back to this host.
-    app.buttons["Controller options"].tap()
+    app.buttons["Controller options"].tap(); openMenuList(.controls,app)
     app.buttons["dpad.down"].tap()
     app.buttons["dpad.right"].tap()
     _ = try await waitFor { self.value("layout",$0) == "stick" }
-    app.buttons["Button B"].tap()
+    app.buttons["Button B"].tap(); app.buttons["Button B"].tap()
     _ = try fixture("reconnect?offer=1")
     state = try await waitFor { self.connections($0).count >= 2 && self.value("layout",$0) == "stick" }
     XCTAssertFalse((connections(state).last?["frames"] as? [[String:Any]] ?? []).isEmpty)
@@ -69,7 +69,7 @@ final class SettingsUITests: XCTestCase {
     try await Task.sleep(for:.milliseconds(200))
     XCTAssertEqual(app.buttons["face.south"].label,"Button B","The host's letters remain after reconnecting without settings negotiation.")
     XCTAssertTrue(app.buttons["face.north"].exists)
-    app.buttons["Controller options"].tap()
+    app.buttons["Controller options"].tap(); openMenuList(.controls,app)
     app.buttons["dpad.down"].tap(); app.buttons["dpad.right"].tap()
     try await Task.sleep(for:.milliseconds(200))
     state = try fixture("state")

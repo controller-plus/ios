@@ -1,11 +1,12 @@
 import CoreMotion
 import UIKit
 
-/// The phone as a racing wheel, drawn like the pad: a leather flat-bottom rim with paddle
-/// shifters, a dash with shift lights and the LCD, metal gas and brake pedals with meters, and
-/// side consoles holding A B X Y. Tilt the phone (or drag the rim) to steer; tap the hub to
-/// recentre. The game sees a standard controller: left stick X steers, RT is gas, LT is brake,
-/// LB / RB are the paddles, Start is Start.
+/// The phone as a racing wheel: a whole gamepad with a steering wheel in its middle. BRAKE and
+/// GAS stand at the edges, a D-pad and the four buttons lie where the thumbs rest, L and R are
+/// the metal keys at the ends of the dash under the index fingers. The gas stays where the thumb
+/// leaves it, so that thumb is free for the buttons; the brake takes over while it is pressed.
+/// Tilt the phone (or drag the rim) to steer; tap the hub to recentre. The game sees a standard
+/// controller: left stick X steers, RT is gas, LT is brake.
 final class WheelView: DrawnSurface, ControlSurface {
   var mode: ControllerMode { .wheel }
 
@@ -17,23 +18,36 @@ final class WheelView: DrawnSurface, ControlSurface {
   /// Taller screens (iPhone SE, iPad) centre the lower half.
   private var cx: CGFloat { canvas.width / 2 }
   private var dy: CGFloat { max(0, (canvas.height - 460) / 2) }
-  private let pedalW: CGFloat = 106, keyR: CGFloat = 32
+  private let pedalW: CGFloat = 76
+  /// The wheel is a picture to steer by; the thumbs get the room beside it.
+  private var podW: CGFloat { min(294, cx - hardware.minX - 130) }
+  private var dishR: CGFloat { (podW - 114) / 2 }
+  private var clusterY: CGFloat { (136 + hardware.maxY) / 2 }
+  private var leftC: CGPoint { CGPoint(x: hardware.minX + podW - 8 - dishR, y: clusterY) }
+  private var rightC: CGPoint { CGPoint(x: canvas.width - leftC.x, y: clusterY) }
+  /// The four buttons lie under the thumb that is free: the right one while the gas stays, the
+  /// left one while it springs back. The D-pad takes the other side.
+  private var gasStays: Bool { MotionSettings.gasStays }
+  private var buttonsC: CGPoint { gasStays ? rightC : leftC }
+  private var crossC: CGPoint { gasStays ? leftC : rightC }
+  private var arm: CGFloat { dishR * 0.83 }
+  private var keyR: CGFloat { dishR * 0.335 }
   /// The pedals end where their printed names still fit below them (a 12-unit lip, then 6).
   private var pedalBottom: CGFloat { min(432 + dy, hardware.maxY - 38) }
-  private var brakeRect: CGRect { CGRect(x: edge + 10, y: pedalBottom - 254, width: pedalW, height: 254) }
-  private var gasRect: CGRect { CGRect(x: canvas.width - edge - 10 - pedalW, y: pedalBottom - 266, width: pedalW, height: 266) }
-  /// Each pair of keys sits past its pedal's meter, clear of it.
-  private var leftKeysX: CGFloat { edge + 198 }
-  private var rightKeysX: CGFloat { canvas.width - edge - 198 }
-  /// Centre and standard button index (0 bottom, 1 right, 2 left, 3 top): the primary key sits
-  /// under the right thumb, beside the gas.
+  private var brakeRect: CGRect { CGRect(x: hardware.minX + 14, y: pedalBottom - 243, width: pedalW, height: 243) }
+  private var gasRect: CGRect { CGRect(x: hardware.maxX - 14 - pedalW, y: pedalBottom - 243, width: pedalW, height: 243) }
+  /// Centre and standard button index (0 bottom, 1 right, 2 left, 3 top), as on the gamepad.
   private var keys: [(c: CGPoint, index: Int)] {
-    [(CGPoint(x: rightKeysX, y: 340 + dy), 0), (CGPoint(x: rightKeysX, y: 246 + dy), 1),
-     (CGPoint(x: leftKeysX, y: 340 + dy), 2), (CGPoint(x: leftKeysX, y: 246 + dy), 3)]
+    let c = buttonsC, d = dishR * 0.55
+    return [(CGPoint(x: c.x, y: c.y + d), 0), (CGPoint(x: c.x + d, y: c.y), 1), (CGPoint(x: c.x - d, y: c.y), 2), (CGPoint(x: c.x, y: c.y - d), 3)]
   }
+  /// L and R, set into the ends of the dash. A narrow or notched screen (the closed Duo) leaves
+  /// less room before MENU: the keys get narrower there and never touch its well.
+  private var endW: CGFloat { min(122, menuC.x - menuR - 13 - (hardware.minX + 11)) }
+  private func endRect(_ i: Int) -> CGRect { CGRect(x: i == 0 ? hardware.minX + 11 : hardware.maxX - 11 - endW, y: 45, width: endW, height: 70) }
   /// Shrink only when the complete rim and paddle sweep cannot fit between bezel and floor.
   private var wheelFit: (radius: CGFloat, y: CGFloat, above: CGFloat, below: CGFloat) {
-    ControllerGeometry.wheel(min(182,max(118,cx - (leftKeysX + keyR + 14) - 10 - 24)), designY:306 + dy, bezelBottom:bezelRect.maxY, floor:hardware.maxY, lock:CGFloat(max(10,MotionSettings.wheelRange / 2)))
+    ControllerGeometry.wheel(min(182,max(112,cx - (hardware.minX + podW) - 12)), designY:298 + dy, bezelBottom:bezelRect.maxY, floor:hardware.maxY, lock:CGFloat(max(10,MotionSettings.wheelRange / 2)))
   }
   private var hub: CGPoint { CGPoint(x:cx,y:wheelFit.y) }
   private var outer: CGFloat { wheelFit.radius }
@@ -41,33 +55,31 @@ final class WheelView: DrawnSurface, ControlSurface {
   private let flat: CGFloat = 0.8
   private var innerR: CGFloat { outer - thick }
   private var hubR: CGFloat { max(36, outer * 0.25) }
-  private var hood: CGRect { CGRect(x: cx - 154, y: 8, width: 308, height: 140) }
-  /// The dash: one module across the top, its wings ending in rounded corners inside the screen.
-  private var wings: CGRect { CGRect(x: hardware.minX, y: 32, width: hardware.width, height: 76) }
-  private var bezelRect: CGRect { CGRect(x: cx - 128, y: 32, width: 256, height: 92) }
+  private var hood: CGRect { CGRect(x: cx - 154, y: 8, width: 308, height: 120) }
+  /// The dash: one straight module across the top, with a hump for the shift lights.
+  private var wings: CGRect { CGRect(x: hardware.minX, y: 32, width: hardware.width, height: 96) }
+  private var bezelRect: CGRect { CGRect(x: cx - 134, y: 33, width: 268, height: 86) }
   private var glass: CGRect { bezelRect.insetBy(dx: 10, dy: 8) }
   /// The dash row, as on any controller: MENU and SELECT on the left, START and CENTER on the right.
-  private var menuC: CGPoint { CGPoint(x: cx - 260, y: 62) }
-  private var selectC: CGPoint { CGPoint(x: cx - 192, y: 62) }
-  private var startC: CGPoint { CGPoint(x: cx + 192, y: 62) }
-  private var centreC: CGPoint { CGPoint(x: cx + 260, y: 62) }
+  private var menuC: CGPoint { CGPoint(x: cx - 260, y: 70) }
+  private var selectC: CGPoint { CGPoint(x: cx - 192, y: 70) }
+  private var startC: CGPoint { CGPoint(x: cx + 192, y: 70) }
+  private var centreC: CGPoint { CGPoint(x: cx + 260, y: 70) }
   private let menuR: CGFloat = 20
   /// The side consoles: separate modules below the dash, inside the screen.
   private var pods: [CGRect] {
-    let b = hardware, l = leftKeysX + 54, r = rightKeysX - 54
-    return [CGRect(x: b.minX, y: 114, width: l - b.minX, height: b.maxY - 114), CGRect(x: r, y: 114, width: b.maxX - r, height: b.maxY - 114)]
+    let b = hardware
+    return [CGRect(x: b.minX, y: 136, width: podW, height: b.maxY - 136), CGRect(x: b.maxX - podW, y: 136, width: podW, height: b.maxY - 136)]
   }
-  /// Paddle shifters behind the rim (degrees, y down): left is LB, right is RB.
-  private let paddleAngle: [CGFloat] = [196, -16]
 
   // MARK: State
 
   private var steer = 0.0, tiltSteer = 0.0, lastAngle: Double?
   private var gas = 0.0, brake = 0.0
-  private var keyDown = [false, false, false, false], paddleDown = [false, false], startDown = false, selectDown = false, menuDown = false, hubDown = false, centreDown = false
+  private var keyDown = [false, false, false, false], paddleDown = [false, false], startDown = false, selectDown = false, menuDown = false, hubDown = false, centreDown = false, dirs: Set<Int> = []
   private var rimDrag: (touch: ObjectIdentifier, angle: CGFloat, steer: Double)?
   private var targets: [ObjectIdentifier: Target] = [:]
-  private enum Target: Equatable { case brake, gas, key(Int), paddle(Int), hub, rim, start, select, menu, centre }
+  private enum Target: Equatable { case brake, gas, key(Int), paddle(Int), cross, hub, rim, start, select, menu, centre }
   private var inDetent = true, atLock = false, chase = 0, chaseTimer: Timer?, shiftTimer: Timer?
   private var shiftBlink = true
   private var filter = MotionSettings.filter(), filterLevel = MotionSettings.smoothing
@@ -77,7 +89,7 @@ final class WheelView: DrawnSurface, ControlSurface {
   private let wheelLayer = CALayer()
   private var deck: PartLayer!, lamps: PartLayer!, startPart: PartLayer!, selectPart: PartLayer!, menuPart: PartLayer!, centrePart: PartLayer!
   private var podsPart: PartLayer!, brakePart: PartLayer!, gasPart: PartLayer!
-  private var keyParts: [PartLayer] = [], paddleParts: [PartLayer] = []
+  private var keyParts: [PartLayer] = [], paddleParts: [PartLayer] = [], crossPart: PartLayer!
   private var rimPart: PartLayer!
   override var bodyPaths: [CGPath] { [podPath(0), podPath(1), deckPath] }
   /// The rim as a whole ring, without its flat: the wheel turns, and a ring is the one outline
@@ -90,10 +102,10 @@ final class WheelView: DrawnSurface, ControlSurface {
     return bodyPaths + [ring]
   }
   /// Inside the ring the hub, the spokes and the rim's flat bar stand on the glow; outside it the
-  /// paddles, and the rim's top mark a point proud of the circle.
+  /// rim's top mark, a point proud of the circle.
   override var standingOnGlow: [CGPath] {
     let flatBar = CGRect(x: hub.x - outer, y: outerFlatY - thick, width: outer * 2, height: hub.y + outer - outerFlatY + thick)
-    return [paddlePath(0), paddlePath(1), CGPath(ellipseIn: CGRect(x: hub.x - hubR, y: hub.y - hubR, width: hubR * 2, height: hubR * 2), transform: nil)]
+    return [CGPath(ellipseIn: CGRect(x: hub.x - hubR, y: hub.y - hubR, width: hubR * 2, height: hubR * 2), transform: nil)]
       + spokes + [CGPath(rect: flatBar, transform: nil), CGPath(rect: CGRect(x: hub.x - 8, y: hub.y - outer - 1, width: 16, height: thick + 2), transform: nil)]
   }
 
@@ -112,7 +124,8 @@ final class WheelView: DrawnSurface, ControlSurface {
     brakePart = part(2) { [weak self] ctx in self?.paintPedal(ctx, gas: false) }
     gasPart = part(2) { [weak self] ctx in self?.paintPedal(ctx, gas: true) }
     keyParts = (0..<4).map { i in part(3) { [weak self] ctx in self?.paintKey(ctx, i) } }
-    paddleParts = (0..<2).map { i in part(1, in: wheelLayer) { [weak self] ctx in self?.paintPaddle(ctx, i) } }
+    paddleParts = (0..<2).map { i in part(3) { [weak self] ctx in self?.paintPaddle(ctx, i) } }
+    crossPart = part(3) { [weak self] ctx in guard let self else { return }; Kit.cross(ctx, center: self.crossC, arm: self.arm, theme: self.theme, dirs: self.dirs) }
     rimPart = part(2, in: wheelLayer) { [weak self] ctx in self?.paintWheel(ctx) }
     buildAccessibility()
     update()
@@ -129,8 +142,9 @@ final class WheelView: DrawnSurface, ControlSurface {
     place(selectPart, CGRect(x: selectC.x - 40, y: selectC.y - 20, width: 80, height: 52), pad: 8)
     place(centrePart, CGRect(x: centreC.x - 34, y: centreC.y - 26, width: 68, height: 62), pad: 8)
     place(menuPart, CGRect(x: menuC.x - 34, y: menuC.y - 26, width: 68, height: 62), pad: 8)
-    place(brakePart, brakeRect.insetBy(dx: -30, dy: -16), pad: 10)
-    place(gasPart, gasRect.insetBy(dx: -30, dy: -16), pad: 10)
+    place(brakePart, brakeRect.insetBy(dx: -12, dy: -14), pad: 10)
+    place(gasPart, gasRect.insetBy(dx: -12, dy: -14), pad: 10)
+    place(crossPart, CGRect(x: crossC.x - arm, y: crossC.y - arm, width: arm * 2, height: arm * 2), pad: 16)
     for (i, k) in keys.enumerated() { place(keyParts[i], CGRect(x: k.c.x - keyR, y: k.c.y - keyR, width: keyR * 2, height: keyR * 2), pad: 16) }
     // The wheel turns about its hub: its layer spans the view with the anchor on the hub.
     let angle = wheelLayer.affineTransform()
@@ -143,7 +157,7 @@ final class WheelView: DrawnSurface, ControlSurface {
     wheelLayer.position = cv
     wheelLayer.setAffineTransform(angle)
     CATransaction.commit()
-    for (i, p) in paddleParts.enumerated() { place(p, paddlePath(i).boundingBoxOfPath, pad: 22) }
+    for (i, p) in paddleParts.enumerated() { place(p, endRect(i), pad: 14) }
     place(rimPart, CGRect(x: hub.x - outer, y: hub.y - outer, width: outer * 2, height: outer * 2), pad: 24)
     screen.frame = glass.applying(mapping).integral
     applyAngle()
@@ -179,19 +193,7 @@ final class WheelView: DrawnSurface, ControlSurface {
   private var spokes: [CGPath] {
     [spoke(166, to: innerR + 14, w0: 46, w1: 34), spoke(14, to: innerR + 14, w0: 46, w1: 34), spoke(90, to: outerFlatY - thick - hub.y + 14, w0: 44, w1: 30)]
   }
-  private func paddlePath(_ i: Int) -> CGPath {
-    let a = paddleAngle[i] * .pi / 180, d = CGPoint(x: cos(a), y: sin(a)), n = CGPoint(x: -d.y, y: d.x)
-    let r0 = innerR + 8, r1 = outer + 20, w0: CGFloat = 50, w1: CGFloat = 36
-    let quad = CGMutablePath()
-    quad.move(to: CGPoint(x: hub.x + d.x * r0 + n.x * w0 / 2, y: hub.y + d.y * r0 + n.y * w0 / 2))
-    quad.addLine(to: CGPoint(x: hub.x + d.x * r1 + n.x * w1 / 2, y: hub.y + d.y * r1 + n.y * w1 / 2))
-    quad.addLine(to: CGPoint(x: hub.x + d.x * r1 - n.x * w1 / 2, y: hub.y + d.y * r1 - n.y * w1 / 2))
-    quad.addLine(to: CGPoint(x: hub.x + d.x * r0 - n.x * w0 / 2, y: hub.y + d.y * r0 - n.y * w0 / 2))
-    quad.closeSubpath()
-    let tip = CGPath(ellipseIn: CGRect(x: hub.x + d.x * r1 - w1 / 2, y: hub.y + d.y * r1 - w1 / 2, width: w1, height: w1), transform: nil)
-    return quad.union(tip)
-  }
-  private var cockpitCut: CGPath { CGPath(ellipseIn: CGRect(x: hub.x - outer - 24, y: hub.y - outer - 24, width: (outer + 24) * 2, height: (outer + 24) * 2), transform: nil) }
+  private var cockpitCut: CGPath { CGPath(ellipseIn: CGRect(x: hub.x - outer - 10, y: hub.y - outer - 10, width: (outer + 10) * 2, height: (outer + 10) * 2), transform: nil) }
   private var deckPath: CGPath { Kit.dashPath(hood: hood, wings: wings) }
   private func podPath(_ i: Int) -> CGPath {
     // On the narrowest screens the rim's clearance circle can reach a console: cut it there.
@@ -210,25 +212,15 @@ final class WheelView: DrawnSurface, ControlSurface {
   private func paintPods(_ ctx: CGContext) {
     // Hardware on black: each console is its own moulded module; the wheel floats between.
     for i in 0..<2 {
-      // A recessed well for each pedal and a shallow dish under the keys.
-      let pedal = i == 0 ? brakeRect : gasRect
-      recess(ctx, CGPath(roundedRect: pedal.insetBy(dx: -12, dy: -12), cornerWidth: 30, cornerHeight: 30, transform: nil), theme.dpadRecess.shade(-0.08), depth: 1.3)
-      let pair = keys.filter { ($0.c.x < cx) == (i == 0) }
-      if let top = pair.map(\.c).min(by: { $0.y < $1.y }), let bottom = pair.map(\.c).max(by: { $0.y < $1.y }) {
-        let mid = CGPoint(x: top.x, y: (top.y + bottom.y) / 2)
-        let dish = CGPath(roundedRect: CGRect(x: mid.x - keyR - 14, y: top.y - keyR - 14, width: (keyR + 14) * 2, height: bottom.y - top.y + (keyR + 14) * 2), cornerWidth: keyR + 14, cornerHeight: keyR + 14, transform: nil)
-        recess(ctx, dish, theme.dish, depth: 0.9)
-      }
-      // Meters beside each pedal (inner side), printed scale marks.
-      let meter = meterRect(gas: i == 1)
-      recess(ctx, CGPath(roundedRect: meter.insetBy(dx: -5, dy: -6), cornerWidth: 7, cornerHeight: 7, transform: nil), UIColor.black.withAlphaComponent(0.85), depth: 0.6)
-      // Big, spaced and a shade darker than other print, below the pedal's lip, so it reads.
-      Kit.word(ctx, i == 0 ? tr("BRAKE") : tr("GAS"), center: CGPoint(x: pedal.midX, y: pedal.maxY + 25), size: 14, color: theme.print.shade(-0.3), light: lightPrint, tracking: 1.4, fit: pedal.width + 20)
+      let pedal = i == 0 ? brakeRect : gasRect, slides = i == 1 && gasStays
+      recess(ctx, CGPath(roundedRect: pedal.insetBy(dx: -8, dy: -8), cornerWidth: 26, cornerHeight: 26, transform: nil), slides ? .hex("#1b1b20") : theme.dpadRecess.shade(-0.08), depth: 1.3)
+      Kit.word(ctx, i == 0 ? tr("BRAKE") : tr("GAS"), center: CGPoint(x: pedal.midX, y: pedal.maxY + 22), size: 14, color: theme.print.shade(-0.3), light: lightPrint, tracking: 1.4, fit: pedal.width + 18)
     }
-  }
-  private func meterRect(gas: Bool) -> CGRect {
-    gas ? CGRect(x: gasRect.minX - 26, y: gasRect.minY + 12, width: 10, height: gasRect.height - 24)
-      : CGRect(x: brakeRect.maxX + 16, y: brakeRect.minY + 12, width: 10, height: brakeRect.height - 24)
+    func round(_ c: CGPoint) -> CGPath { CGPath(ellipseIn: CGRect(x: c.x - dishR, y: c.y - dishR, width: dishR * 2, height: dishR * 2), transform: nil) }
+    recess(ctx, round(crossC), theme.dpadRecess, depth: 1)
+    recess(ctx, round(buttonsC), theme.dish, depth: 1)
+    let at = { (i: Int) in self.keys.first { $0.index == i }!.c }
+    for groove in Kit.grooves(at(3), at(1), at(0), at(2), radius: keyR) { recess(ctx, groove, theme.dish.shade(-0.12), depth: 0.8) }
   }
   private func paintDeck(_ ctx: CGContext) {
     // The bezel and glass for the LCD.
@@ -245,7 +237,7 @@ final class WheelView: DrawnSurface, ControlSurface {
     recess(ctx, CGPath(roundedRect: strip, cornerWidth: 10, cornerHeight: 10, transform: nil), UIColor.black.withAlphaComponent(0.9), depth: 0.5)
     let names = [(disconnects ? "DISCONNECT" : selectCloses ? "CLOSE" : scansOnSelect ? "SCAN QR" : "SELECT", selectC, CGFloat(30)), (scansOnSelect ? "ENTER CODE" : "START", startC, 30), ("MENU", menuC, 32), ("CENTER", centreC, 32)]
     Kit.dashKeys(self, ctx, pills: [selectC, startC], rounds: [menuC, centreC], radius: menuR, names: names.map { ($0.0, CGPoint(x: $0.1.x, y: $0.1.y + $0.2)) })
-    Kit.brand(ctx, center: CGPoint(x: cx, y: bezelRect.maxY + 4), size: 0.01, theme: theme)
+    for i in 0..<2 { recess(ctx, CGPath(roundedRect: endRect(i).insetBy(dx: -4, dy: -4), cornerWidth: 19, cornerHeight: 19, transform: nil), theme.dpadRecess.shade(-0.1), depth: 0.8) }
   }
   /// Shift lights show game RPM, or the gas pedal without telemetry. Only the game requests a
   /// shift flash. The chase on the start screen is decoration.
@@ -307,7 +299,29 @@ final class WheelView: DrawnSurface, ControlSurface {
     Kit.rubber(ctx, circle, base: theme.rubber, down: menuDown)
     Kit.gear(ctx, center: menuC, radius: menuR, color: theme.print.shade(0.25))
   }
+  /// The gas while it stays: the plate rides in its well and stands at the level it was left at,
+  /// lit from below up to there. A slider says by itself that it stays; a pedal says it comes back.
+  private let plateH: CGFloat = 84
+  private var gasTravel: CGFloat { gasRect.height - plateH }
+  private func paintGasSlider(_ ctx: CGContext) {
+    let well = gasRect, value = CGFloat(gas), held = targets.values.contains(.gas)
+    Kit.chevrons(ctx, well.insetBy(dx: 0, dy: 8), level: value * (well.height - plateH) / well.height + (value > 0 ? plateH / 2 / well.height : 0), off: braking)
+    let plate = CGRect(x: well.minX, y: well.maxY - plateH - value * gasTravel, width: well.width, height: plateH)
+    let path = CGPath(roundedRect: plate, cornerWidth: 18, cornerHeight: 18, transform: nil)
+    Paint.drop(ctx, path, offset: CGSize(width: 0, height: 7), blur: 10, color: UIColor.black.withAlphaComponent(0.7))
+    Kit.metal(ctx, path, base: metalBase, angle: 90)
+    for row in 0..<3 {
+      for x in [plate.midX - 18, plate.midX + 18] {
+        let slot = CGPath(roundedRect: CGRect(x: x - 13, y: plate.minY + 17 + CGFloat(row) * 20, width: 26, height: 10), cornerWidth: 5, cornerHeight: 5, transform: nil)
+        ctx.addPath(slot); ctx.setFillColor(UIColor.black.withAlphaComponent(0.85).cgColor); ctx.fillPath()
+        Paint.inner(ctx, slot, offset: CGSize(width: 0, height: 2), blur: 2, color: UIColor.white.withAlphaComponent(0.25))
+      }
+    }
+    if held { Kit.heldLight(ctx, path, metalBase) }
+  }
+  private var braking: Bool { gasStays && brake > 0.04 && !targets.values.contains(.gas) }
   private func paintPedal(_ ctx: CGContext, gas isGas: Bool) {
+    if isGas && gasStays { return paintGasSlider(ctx) }
     let rect = isGas ? gasRect : brakeRect, value = CGFloat(isGas ? gas : brake)
     // Pressing tips the plate away: its top edge comes down and falls into shade.
     var plate = rect
@@ -321,8 +335,8 @@ final class WheelView: DrawnSurface, ControlSurface {
       let rows = 8, slotH: CGFloat = 10, top = plate.minY + 22, span = plate.height - 70
       for r in 0..<rows {
         let y = top + CGFloat(r) * span / CGFloat(rows - 1)
-        for cx in [plate.midX - 24, plate.midX + 24] {
-          let slot = CGPath(roundedRect: CGRect(x: cx - 17, y: y - slotH / 2, width: 34, height: slotH), cornerWidth: slotH / 2, cornerHeight: slotH / 2, transform: nil)
+        for cx in [plate.midX - 18, plate.midX + 18] {
+          let slot = CGPath(roundedRect: CGRect(x: cx - 13, y: y - slotH / 2, width: 26, height: slotH), cornerWidth: slotH / 2, cornerHeight: slotH / 2, transform: nil)
           ctx.addPath(slot)
           ctx.setFillColor(UIColor.black.withAlphaComponent(0.85).cgColor)
           ctx.fillPath()
@@ -331,7 +345,7 @@ final class WheelView: DrawnSurface, ControlSurface {
       }
     } else {
       // A brake pedal: a rubber pad with ridges.
-      let pad = plate.insetBy(dx: 14, dy: 16)
+      let pad = plate.insetBy(dx: 11, dy: 14)
       let padPath = CGPath(roundedRect: CGRect(x: pad.minX, y: pad.minY, width: pad.width, height: pad.height - 34), cornerWidth: 14, cornerHeight: 14, transform: nil)
       Paint.linear(ctx, padPath, [UIColor.hex("#2b2a30"), UIColor.hex("#17161b")], from: CGPoint(x: 0, y: pad.minY), to: CGPoint(x: 0, y: pad.maxY))
       ctx.saveGState()
@@ -357,14 +371,6 @@ final class WheelView: DrawnSurface, ControlSurface {
     if value > 0 {
       Paint.inner(ctx, path, offset: .zero, blur: 6 + 10 * value, color: (effectsOn ? (theme.controlAccent.first ?? tone) : tone).withAlphaComponent(0.35 + 0.5 * value))
     }
-    // The meter: twelve segments.
-    let meter = meterRect(gas: isGas), count = 12, gap: CGFloat = 3
-    let seg = (meter.height - gap * CGFloat(count - 1)) / CGFloat(count)
-    let lit = Int((Double(value) * Double(count)).rounded())
-    for i in 0..<count {
-      let r = CGRect(x: meter.minX, y: meter.maxY - CGFloat(i + 1) * seg - CGFloat(i) * gap, width: meter.width, height: seg)
-      Kit.lamp(ctx, r, color: i >= count - 2 ? (isGas ? .hex("#ffc23d") : .hex("#ff9a3d")) : tone, on: i < lit, glow: true)
-    }
   }
   private func paintKey(_ ctx: CGContext, _ i: Int) {
     let k = keys[i]
@@ -372,21 +378,13 @@ final class WheelView: DrawnSurface, ControlSurface {
     Kit.faceKey(ctx, center: k.c, radius: keyR, color: theme.buttons[pos], legend: legend(k.index), labelColor: theme.labels[pos], down: keyDown[i], neon: theme.controlFX == .neon && !theme.mixed, mixed: theme.mixed, rim: theme.buttonRims[pos], legendHidden: hidesLegends)
   }
   private func paintPaddle(_ ctx: CGContext, _ i: Int) {
-    let a = paddleAngle[i] * .pi / 180, d = CGPoint(x: cos(a), y: sin(a))
-    if paddleDown[i] { ctx.translateBy(x: -d.x * 6, y: -d.y * 6) }
-    let path = paddlePath(i)
-    if theme.controlFX == .none {
-      Kit.metal(ctx, path, base: .hex("#2c2c33"), angle: paddleAngle[i])
-    } else {
-      Kit.metal(ctx, path, base: theme.bumper.mix(.black, 0.35), angle: paddleAngle[i])
+    Kit.endKey(ctx, endRect(i), letter: i == 0 ? "L" : "R", left: i == 0, down: paddleDown[i], theme: theme) { ctx, c in
+      // A gear down and a gear up, as on a wheel's shift paddles.
+      let sign = CGMutablePath()
+      sign.move(to: CGPoint(x: c.x - 9, y: c.y)); sign.addLine(to: CGPoint(x: c.x + 9, y: c.y))
+      if i == 1 { sign.move(to: CGPoint(x: c.x, y: c.y - 9)); sign.addLine(to: CGPoint(x: c.x, y: c.y + 9)) }
+      ctx.setLineWidth(5); ctx.setLineCap(.round); ctx.addPath(sign); ctx.strokePath()
     }
-    if paddleDown[i] { Paint.inner(ctx, path, offset: .zero, blur: 10, color: (effectsOn ? (theme.controlAccent.first ?? stitch) : stitch).withAlphaComponent(0.85)) }
-    if paddleDown[i] { Kit.heldLight(ctx, path, theme.bumper) }
-    let tip = CGPoint(x: hub.x + d.x * (outer + 12), y: hub.y + d.y * (outer + 12))
-    let sign = Paint.glyphs(i == 0 ? "−" : "+", font: Paint.rounded(26, .black), center: tip)
-    ctx.addPath(sign)
-    ctx.setFillColor(UIColor.white.withAlphaComponent(0.85).cgColor)
-    ctx.fillPath()
   }
   private func paintWheel(_ ctx: CGContext) {
     // Spokes and bolts under the rim.
@@ -394,10 +392,10 @@ final class WheelView: DrawnSurface, ControlSurface {
     // metal under the rim and the hub, and behind them is the screen with its glow.
     for s in spokes { Kit.metal(ctx, s, base: metalBase, angle: 0) }
     let metalwork = spokes.dropFirst().reduce(spokes[0]) { $0.union($1) }
-    let under = metalwork.union(paddlePath(0)).union(paddlePath(1))
-    for (deg, reach) in [(CGFloat(166), innerR - 30), (14, innerR - 30), (90, outerFlatY - thick - hub.y - 26)] {
+    let flatIn = outerFlatY - thick - hub.y
+    for (deg, bolts) in [(CGFloat(166), [hubR + 13, innerR - 13]), (14, [hubR + 13, innerR - 13]), (90, [(hubR + flatIn) / 2])] {
       let a = deg * .pi / 180
-      for r in [hubR + 18, reach] {
+      for r in bolts {
         let c = CGPoint(x: hub.x + cos(a) * r, y: hub.y + sin(a) * r)
         let bolt = CGPath(ellipseIn: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10), transform: nil)
         Paint.radial(ctx, bolt, [.hex("#f2f2f5"), .hex("#7b7d86"), .hex("#3a3b42")], center: CGPoint(x: c.x - 1.5, y: c.y - 1.5), radius: 7)
@@ -406,7 +404,7 @@ final class WheelView: DrawnSurface, ControlSurface {
     }
     // The rim: leather, grip zones, stitching and the centre band.
     let rim = rimPath
-    Paint.drop(ctx, dPath(outer, flatY: outerFlatY), offset: CGSize(width: 0, height: 10), blur: 16, color: UIColor.black.withAlphaComponent(0.75), on: under)
+    Paint.drop(ctx, dPath(outer, flatY: outerFlatY), offset: CGSize(width: 0, height: 10), blur: 16, color: UIColor.black.withAlphaComponent(0.75), on: metalwork)
     ctx.saveGState()
     ctx.addPath(rim)
     ctx.clip(using: .evenOdd)
@@ -549,6 +547,7 @@ final class WheelView: DrawnSurface, ControlSurface {
     if index == 9 { startDown = down; startPart.setNeedsDisplay() }
     if index == 10 { centreDown = down; centrePart.setNeedsDisplay() }
     if index == 16 { menuDown = down; menuPart.setNeedsDisplay() }
+    if (12...15).contains(index) { if down { dirs.insert(index) } else { dirs.remove(index) }; crossPart.setNeedsDisplay() }
     if down { Haptics.shared.play(.button) }
     update()
   }
@@ -591,10 +590,16 @@ final class WheelView: DrawnSurface, ControlSurface {
     screen.say(MotionSettings.tiltSteering ? (MotionSettings.wheelCentre == 0 ? tr("Centred: level") : tr("Centred")) : tr("Straight"), seconds: 1)
     update()
   }
+  /// A game or its connection came or went: a gas that stays goes to zero, so no car drives off by
+  /// itself and the screen never shows a level the game does not get.
+  func dropGas() {
+    guard gasStays, gas > 0 else { return }
+    setPedal(gas: true, 0); update()
+  }
   func reset() {
     gas = 0; brake = 0; pedalLocked = [false,false]
     keyDown = [false, false, false, false]; paddleDown = [false, false]
-    startDown = false; selectDown = false; menuDown = false; hubDown = false; centreDown = false
+    startDown = false; selectDown = false; menuDown = false; hubDown = false; centreDown = false; dirs = []
     targets = [:]
     rimDrag = nil
     steer = 0; tiltSteer = 0; lastAngle = nil; filter = MotionSettings.filter()
@@ -618,15 +623,18 @@ final class WheelView: DrawnSurface, ControlSurface {
       if !atLock { atLock = true; Haptics.shared.play(.edge) }
     } else if a < 0.94 { atLock = false }
     let q = { (v: Double) in (v * 20).rounded() / 20 }
-    screen.gauges = [LCDScreen.Gauge(label: tr("STR"), value: q(steer), signed: true), LCDScreen.Gauge(label: tr("BRK"), value: q(brake)), LCDScreen.Gauge(label: tr("GAS"), value: q(gas))]
-    screen.gaugeTag = MotionSettings.tiltSteering && lastAngle != nil ? (rimDrag == nil ? tr("TILT") : tr("DRAG")) : tr("DRAG")
+    screen.gauges = [LCDScreen.Gauge(label: "", value: q(steer), signed: true)]
+    // Turning the phone steers and needs no word; only a phone that cannot says what to do.
+    screen.gaugeTag = MotionSettings.tiltSteering && (lastAngle != nil || posed) && rimDrag == nil ? "" : tr("DRAG")
     emit()
   }
   private func emit() {
     var c = Controls()
     c.axes[0] = steer
     c.buttons[6] = brake
-    c.buttons[7] = gas
+    // The brake takes over from a gas that was left on, until it is let go.
+    c.buttons[7] = braking ? 0 : gas
+    for i in dirs { c.buttons[i] = 1 }
     for (i, k) in keys.enumerated() { c.buttons[k.index] = keyDown[i] ? 1 : 0 }
     c.buttons[4] = paddleDown[0] ? 1 : 0
     c.buttons[5] = paddleDown[1] ? 1 : 0
@@ -645,13 +653,17 @@ final class WheelView: DrawnSurface, ControlSurface {
   }
   private var dashHits: [CGRect] { Kit.dashHits([menuC,selectC,startC,centreC],scale:scale,canvas:canvas) }
   private func target(at p: CGPoint) -> Target? {
-    for (i, k) in keys.enumerated() where hypot(p.x - k.c.x, p.y - k.c.y) < keyR + 14 { return .key(i) }
+    // The rooms round close keys overlap: a touch belongs to the nearest one.
+    func away(_ c: CGPoint) -> CGFloat { hypot(p.x - c.x, p.y - c.y) }
+    if let i = keys.indices.min(by: { away(keys[$0].c) < away(keys[$1].c) }), away(keys[i].c) < keyR + 14 { return .key(i) }
     if dashHits[2].contains(p) { return .start }
     if dashHits[1].contains(p) { return .select }
     if dashHits[0].contains(p) { return .menu }
     if dashHits[3].contains(p) { return .centre }
+    // L and R reach to the corner of the screen, where the index finger comes over the edge.
+    for i in 0..<2 where p.y < 126 && (i == 0 ? p.x < endRect(0).maxX + 6 : p.x > endRect(1).minX - 6) { return .paddle(i) }
+    if hypot(p.x - crossC.x, p.y - crossC.y) < dishR + 8 { return .cross }
     let w = onWheel(p)
-    for i in 0..<2 where paddlePath(i).contains(w) || paddlePath(i).boundingBoxOfPath.insetBy(dx: -8, dy: -8).contains(w) && hypot(w.x - hub.x, w.y - hub.y) > outer - 4 { return .paddle(i) }
     let d = hypot(w.x - hub.x, w.y - hub.y)
     // Steering by tilt, the wheel ignores touches: a thumb resting on the rim must never freeze
     // the steering, and a brush of the hub must never move straight ahead.
@@ -659,9 +671,21 @@ final class WheelView: DrawnSurface, ControlSurface {
       if d < hubR + 10 { return .hub }
       if d > innerR - 30 && d < outer + 22 && w.y < outerFlatY + 18 { return .rim }
     }
-    if brakeRect.insetBy(dx: -28, dy: -26).contains(p) { return .brake }
-    if gasRect.insetBy(dx: -28, dy: -26).contains(p) { return .gas }
+    if brakeRect.insetBy(dx: -24, dy: -26).contains(p) { return .brake }
+    if gasRect.insetBy(dx: -24, dy: -26).contains(p) { return .gas }
     return nil
+  }
+  private func gasValue(_ p: CGPoint) -> Double {
+    guard gasStays else { return pedalValue(p, gasRect) }
+    return Double(min(1, max(0, (gasRect.maxY - plateH / 2 - p.y) / gasTravel)))
+  }
+  private func steerCross(_ p: CGPoint) {
+    let dx = p.x - crossC.x, dy = p.y - crossC.y
+    let next = hypot(dx, dy) < dishR * 0.16 ? [] : ControllerPad.dpadDirections(angle: atan2(dy, dx) * 180 / .pi, console: false)
+    guard next != dirs else { return }
+    if !next.subtracting(dirs).isEmpty { PressFeedback.press(.button) }
+    dirs = next
+    crossPart.setNeedsDisplay()
   }
   private func pedalValue(_ p: CGPoint, _ rect: CGRect) -> Double {
     let f = Double(min(1, max(0, (p.y - rect.minY) / rect.height)))
@@ -677,7 +701,11 @@ final class WheelView: DrawnSurface, ControlSurface {
       switch target {
       case .key(let i): keyDown[i] = true; keyParts[i].setNeedsDisplay(); PressFeedback.press(.button); pixelBurst(keyParts[i], color: theme.buttons[colourPosition(keys[i].index)])
       case .paddle(let i): paddleDown[i] = true; paddleParts[i].setNeedsDisplay(); PressFeedback.press(.shoulder); pixelBurst(paddleParts[i], color: theme.controlAccent.first ?? .white)
-      case .start: startDown = true; startPart.setNeedsDisplay(); PressFeedback.press(.small)
+      case .cross: steerCross(p)
+      case .start:
+        startDown = true; startPart.setNeedsDisplay(); PressFeedback.press(.small)
+        // A pause menu: the gas goes to zero, never on by itself when the game goes on.
+        if gasStays { setPedal(gas: true, 0) }
       case .select: selectDown = true; selectPart.setNeedsDisplay(); PressFeedback.press(.small)
       case .centre: centreDown = true; centrePart.setNeedsDisplay(); PressFeedback.press(.small)
       case .menu: menuDown = true; menuPart.setNeedsDisplay(); PressFeedback.press(.small)
@@ -686,7 +714,7 @@ final class WheelView: DrawnSurface, ControlSurface {
         let w = p, a = atan2(w.y - hub.y, w.x - hub.x)
         rimDrag = (ObjectIdentifier(t), a, steer)
       case .brake: setPedal(gas: false, pedalValue(p, brakeRect))
-      case .gas: setPedal(gas: true, pedalValue(p, gasRect))
+      case .gas: setPedal(gas: true, gasValue(p))
       }
     }
     update()
@@ -700,7 +728,8 @@ final class WheelView: DrawnSurface, ControlSurface {
       let p = design(t.location(in: self))
       switch target {
       case .brake: setPedal(gas: false, pedalValue(p, brakeRect)); changed = true
-      case .gas: setPedal(gas: true, pedalValue(p, gasRect)); changed = true
+      case .gas: setPedal(gas: true, gasValue(p)); changed = true
+      case .cross: steerCross(p); changed = true
       case .rim:
         guard let drag = rimDrag, drag.touch == ObjectIdentifier(t) else { continue }
         let a = atan2(p.y - hub.y, p.x - hub.x)
@@ -748,7 +777,8 @@ final class WheelView: DrawnSurface, ControlSurface {
           }
         }
       case .brake: setPedal(gas: false, 0)
-      case .gas: setPedal(gas: true, 0)
+      case .gas: if gasStays { gasPart.setNeedsDisplay() } else { setPedal(gas: true, 0) }
+      case .cross: dirs = []; crossPart.setNeedsDisplay()
       }
     }
     update()
@@ -765,6 +795,7 @@ final class WheelView: DrawnSurface, ControlSurface {
       pedalLocked[index] = true
     }
     (isGas ? gasPart : brakePart)?.setNeedsDisplay()
+    if !isGas && gasStays { gasPart?.setNeedsDisplay() }
     if isGas { lamps.setNeedsDisplay() }
   }
 
@@ -787,6 +818,9 @@ final class WheelView: DrawnSurface, ControlSurface {
         items.append(e)
       }
       for k in keys { element(legend(k.index).spokenName, "wheel.button\(k.index)", CGRect(x: k.c.x - keyR, y: k.c.y - keyR, width: keyR * 2, height: keyR * 2)) }
+      element(tr("D-pad"), "wheel.dpad", CGRect(x: crossC.x - arm, y: crossC.y - arm, width: arm * 2, height: arm * 2))
+      element("L", "wheel.l", endRect(0))
+      element("R", "wheel.r", endRect(1))
       element(tr("Brake"), "wheel.brake", brakeRect)
       element(tr("Gas"), "wheel.gas", gasRect)
       element(tr("Centre the wheel"), "wheel.center", CGRect(x: hub.x - hubR, y: hub.y - hubR, width: hubR * 2, height: hubR * 2))

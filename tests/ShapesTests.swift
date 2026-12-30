@@ -704,7 +704,7 @@ final class ShapesTests: XCTestCase {
     // The real settings menu on the real console.
     let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
     c.pad.onMenu?()
-    let screen = c.pad.screen, menu = try XCTUnwrap(screen.menu)
+    let screen = c.pad.screen, menu = try screen.openList("Controls")
     // The LCD records the line as words with single spaces, each key as its mark.
     func words(_ hint: String) -> String { hint.split(separator: " ").joined(separator: " ") }
     XCTAssertTrue(painted(screen).contains(words(menu.navigationHint)), "\(painted(screen))")
@@ -781,14 +781,14 @@ final class ShapesTests: XCTestCase {
     c.applyControllerSettings(["labels": "playstation"])
     c.pad.onMenu?()
     let menu = try XCTUnwrap(c.pad.screen.menu)
-    menu.cursor = try XCTUnwrap(menu.rows.firstIndex { $0.title == "My computers" })
+    menu.cursor = try XCTUnwrap(menu.rows.firstIndex { $0.title == "Help and more" })
     func press(_ button: Int) { var down = Controls(); down.buttons[button] = 1; c.pad.onInput?(down); c.pad.onInput?(Controls()) }
     press(0)
     XCTAssertNotEqual(c.pad.screen.menu?.title, "Menu", "Cross, the bottom button, opens the row")
     press(1)
-    // One step back from the list of computers is the menu, on the row it was opened from.
+    // One step back from a list is the menu, on the row it was opened from.
     XCTAssertEqual(c.pad.screen.menu?.title, "Menu", "Circle, the right button, goes back one step")
-    XCTAssertEqual(c.pad.screen.menu.map { $0.rows[$0.cursor].title }, "My computers")
+    XCTAssertEqual(c.pad.screen.menu.map { $0.rows[$0.cursor].title }, "Help and more")
     XCTAssertTrue(c.pad.console)
     press(1)
     XCTAssertFalse(c.pad.console, "Circle again closes the menu")

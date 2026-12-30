@@ -82,6 +82,8 @@ final class GameSurfaceView: UIView {
       return held.contains { $0.id == now.id || $0.renamed(now) } ? now.id : nil
     })
   }
+  /// The glow round the body, as the gamepad has it.
+  private let glow = BodyGlowLayer()
   private var accent: (source: Target, pointer: AnyHashable?, selected: String?)?
   /// The touch targets of the round MENU and quick keys beside each LCD: the accent chooser stays clear of them.
   private var roundKeys: [CGRect] {
@@ -97,6 +99,11 @@ final class GameSurfaceView: UIView {
   private var alternateKeys: [(key: BoardKey,rect:CGRect)] {
     guard let accent else { return [] }
     return SurfaceKeyboard.alternates(accent.source.board!,rect:accent.source.rect,bounds:CGRect(origin:.zero,size:fit.size),minimum:44/max(fit.scale,0.001),avoid:roundKeys)
+  }
+  /// Whether a glass of this screen says something of its own.
+  var hasWords: Bool {
+    func says(_ n: SurfaceNode) -> Bool { n.type == "lcd" && !(n.title.isEmpty && n.text.isEmpty && n.sub.isEmpty) || n.children.contains(where: says) }
+    return desc.map { says($0.root) } == true
   }
   func openAlternates(_ source: Target, pointer: AnyHashable? = nil) { accent = (source,pointer,nil); rebuildAccessibility();redraw() }
   private let keyboard = SurfaceKeyboard.shared
@@ -119,7 +126,7 @@ final class GameSurfaceView: UIView {
     isMultipleTouchEnabled = true; backgroundColor = .black
     shell.painter = { [weak self] ctx in guard let self, let layout = self.layout else { return }; SurfacePaint.shell(ctx, layout, self.fit, self.theme) }
     live.painter = { [weak self] ctx in self?.paint(ctx) }
-    layer.addSublayer(shell); layer.addSublayer(live)
+    layer.addSublayer(glow); layer.addSublayer(shell); layer.addSublayer(live)
     noticeGlass.isUserInteractionEnabled = false; noticeGlass.layer.cornerRadius = 7
     noticeGlass.accessibilityIdentifier = "surface-notice-glass"
     noticeScreen.layer.cornerRadius = 7; noticeScreen.clipsToBounds = true
@@ -272,6 +279,8 @@ final class GameSurfaceView: UIView {
     fit = next; mapping = nextMapping; layout = nextLayout
     if changed {
       signature = sig; keyImages.removeAll()
+      var m = mapping
+      glow.show([SurfacePaint.plate(nextLayout)].compactMap { $0.copy(using:&m) },size:bounds.size,unit:next.scale,theme:theme)
       for layer in [shell,live] { layer.mapping = mapping; layer.frame = bounds; layer.contentsScale = window?.screen.scale ?? UIScreen.main.scale; layer.setNeedsDisplay() }
     }
     rebuildAccessibility(); redraw()
@@ -321,7 +330,7 @@ final class GameSurfaceView: UIView {
   private func paintKey(_ ctx: CGContext, _ key: SurfaceKey, _ r: CGRect, _ shape: String, _ down: Bool, _ selected: Bool = false) {
     guard r.width > 0, r.height > 0 else { return }
     // Everything the painter draws: a live badge (a timer, a count) or a new fill repaints.
-    let look = "\(key.label)|\(key.icon ?? "")|\(key.color ?? "")|\(key.tool ?? "")|\(key.size ?? 0)|\(key.disabled)|\(key.fill)|\(key.badge ?? "")|\(key.badgeTone ?? "")"
+    let look = "\(key.label)|\(key.icon ?? "")|\(key.color ?? "")|\(key.tool ?? "")|\(key.size ?? 0)|\(key.disabled)|\(key.fill)|\(key.badge ?? "")|\(key.badgeTone ?? "")|\(key.labelSize)"
     let slot = "\(key.id)|\(r)|\(shape)|\(down)|\(selected)"
     let pad: CGFloat = 22
     let image: UIImage
@@ -346,7 +355,7 @@ final class GameSurfaceView: UIView {
     #if DEBUG
     if let captureTime { glowTime = captureTime }
     #endif
-    if desc.turn?.you == true { SurfacePaint.turnGlow(ctx,fit,desc.turn!.color,glowTime / 0.38) }
+    if desc.turn?.you == true { SurfacePaint.turnGlow(ctx,layout,desc.turn!.color,glowTime / 0.38) }
     let board = layout.parts.first { $0.node.type == "keyboard" }?.node
     if flash != nil && time - flashAt > 1.4 { flash = nil }
     for part in layout.parts {
@@ -364,7 +373,8 @@ final class GameSurfaceView: UIView {
         else { SurfacePaint.lcd(ctx,r,theme,n,SurfacePaint.Live(turn:desc.turn,menu:part.menu,blink:blink,entry:entry,slots:board?.slots,tip:tip,timerLeft:n.timer.map { SurfaceModel.timerLeft($0,receivedAt:receivedAt,now:time) },flash:flash,flashAge:time - flashAt)) }
         if part.menu { let g = SurfacePaint.lcdGeometry(r,quick:n.quick,minimum:n.keyMinimum); SurfacePaint.menu(ctx,g,theme,pointers.values.contains { $0.kind == .menu });if let quick = n.quick { SurfacePaint.quickKey(ctx,g,theme,quick,isKeyDown(quick.id)) } }
       case "keys":
-        for (key,rect) in SurfaceModel.keyGrid(n,r) { var look = key; look.disabled = connectionSuspended || key.disabled || key.send.map { toggles[$0] == nil } == true; paintKey(ctx,look,rect,n.shape,isKeyDown(part.path + "/" + key.id),key.toggle.map { toggles[$0] == key.id } ?? key.selected) }
+        let grid = SurfaceModel.keyGrid(n,r), label = n.shape == "screen" ? SurfacePaint.gridLabel(grid) : 0
+        for (key,rect) in grid { var look = key; look.labelSize = label; look.disabled = connectionSuspended || key.disabled || key.send.map { toggles[$0] == nil } == true; paintKey(ctx,look,rect,n.shape,isKeyDown(part.path + "/" + key.id),key.toggle.map { toggles[$0] == key.id } ?? key.selected) }
       case "keyboard":
         let down = boardKeysDown(part)
         for (key,rect) in boardKeys(part) where key.kind != "gap" { var look = boardLook(key,n); look.disabled = look.disabled || connectionSuspended; look.label = Self.printedLetters(key,look.label,language:language); paintKey(ctx,look,rect,"square",down.contains(part.path + "/" + key.id) || isKeyDown(part.path + "/" + key.id)) }

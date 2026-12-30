@@ -25,7 +25,9 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
   /// While no computer is saved: the website and its link, beside the camera window.
   var showsDesktopApp = false
   private let desktopLine = InsetLCD()
-  private lazy var websiteKey = KeyButton(DesktopLink.key, style: .teal) { DesktopLink.open(surface: "scanner") }
+  /// WEBSITE / APP: the way to a computer, drawn, over the camera. Its SCAN QR and CLOSE lead back here.
+  var onWebsite: (() -> Void)?
+  private lazy var websiteKey = KeyButton(DesktopLink.key, style: .teal) { [weak self] in self?.onWebsite?() }
   private lazy var shareKey: KeyButton = KeyButton(DesktopLink.shareKey, style: .dark) { [weak self] in
     guard let self else { return }; DesktopLink.share(surface: "scanner", from: self.shareKey)
   }

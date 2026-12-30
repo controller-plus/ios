@@ -46,7 +46,11 @@ struct ScreenFit: Equatable {
     let island = Island.rect(in: view)
     // Controls clear the island itself (plus a little air) rather than the whole safe area, so
     // they sit closer to the edges where the thumbs are; on other phones the safe area decides.
-    let sidePoints = island.map { $0.minX < b.width / 2 ? $0.maxX + 10 : b.width - $0.minX + 10 } ?? max(insets.left, insets.right)
+    // The closed iPhone Duo has a round camera in one corner instead, up to 66 pt from the edge. What
+    // reaches into the corners (the wheel, the flight stick, a menu) starts beside it; the gamepad's
+    // round grips leave the corner empty, so it keeps its size.
+    let cornerCamera = island != nil && minAspect == 0 && b.height < 500 && b.width / b.height < 1.6
+    let sidePoints = cornerCamera ? 70 : island.map { $0.minX < b.width / 2 ? $0.maxX + 10 : b.width - $0.minX + 10 } ?? max(insets.left, insets.right)
     fit.side = max(12, sidePoints * k)
     // A centred canvas leaves the home bar (and the status bar) in the empty glass around it.
     fit.bottom = max(8, max(0, insets.bottom - fit.offset) * k)

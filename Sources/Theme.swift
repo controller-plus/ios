@@ -145,7 +145,8 @@ final class KeyButton: UIControl {
       switch style {
       case .red: return (.hex("#ea5a50"), .hex("#b72b2b"), .hex("#7d1a1d"), .white)
       case .green: return (.hex("#bce999"), .hex("#87bf66"), .hex("#467142"), .hex("#192c1b"))
-      case .magenta: return (.hex("#c36f8b"), .hex("#7b2143"), .hex("#5e1d36"), Theme.cream)
+      // The one key that goes on: the green of the accept key.
+      case .magenta: return (.hex("#4fc07c"), .hex("#1f8f4d"), .hex("#125c30"), .white)
       // WEBSITE / APP's own colour; no other key uses it.
       case .teal: return (.hex("#5fd6e4"), .hex("#18b4c8"), .hex("#0d7d8b"), .white)
       case .yellow: return (.hex("#ffd35a"), .hex("#e4a514"), .hex("#9a6b05"), .hex("#3a2a05"))

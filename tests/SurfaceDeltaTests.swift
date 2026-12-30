@@ -100,7 +100,7 @@ final class SurfaceDeltaTests: XCTestCase {
     XCTAssertEqual(parts.filter(\.menu).count,1)
     for part in parts where part.node.shape == "screen" && part.node.type == "keys" {
       for key in SurfaceModel.keyGrid(part.node,part.rect) {
-        XCTAssertEqual(key.rect.width,key.rect.height); XCTAssertLessThanOrEqual(key.rect.width,132)
+        XCTAssertLessThanOrEqual(key.rect.width,key.rect.height*1.751); XCTAssertLessThanOrEqual(key.rect.height,key.rect.width*1.101)
       }
     }
     let paddles = parts.filter { $0.node.type == "keys" && $0.node.shape == "paddle" }

@@ -8,11 +8,8 @@ enum MenuBar {
   /// the bundle again.
   static let version = AppVersion.current
   static let versionTag = "v" + version
-  /// The main menu, never a computer that happens to be called "Menu": only the main menu has a
-  /// Version row.
-  @MainActor static func showsVersion(_ menu: LCDMenu) -> Bool {
-    menu.title == "Menu" && menu.label == nil && menu.rows.contains { $0.title == "Version" }
-  }
+  /// The main menu's first page, never one of its lists or a computer that happens to be called "Menu".
+  @MainActor static func showsVersion(_ menu: LCDMenu) -> Bool { menu.isMain }
   /// What VoiceOver adds after the main menu's row, in the existing "Version" words.
   static func spoken(_ versionWord: String) -> String { versionWord + " " + version }
   /// The title slot and the version slot across a bar from `left` to `right`. The version takes
@@ -27,6 +24,10 @@ enum MenuBar {
 /// A menu shown on the controller's LCD. Up and down pick a row; left and right change a choice;
 /// A (or START) accepts a choice and moves on, or opens a row that is not a choice. Touch picks.
 @MainActor final class LCDMenu {
+  /// A question with its answers: no count beside it, and no OPEN beside an answer.
+  var asks = false
+  /// The main menu's first page: its bar also shows the version.
+  var isMain = false
   enum Tone { case normal, primary, danger, pro }
   struct Row {
     var title: String
@@ -508,7 +509,9 @@ final class LCDScreen: UIView {
     if !noticeView.isHidden {
       accessibilityElements = [noticeView]
     } else if let menu {
-      accessibilityElements = rowRects.sorted { $0.key < $1.key }.map { index, rect in
+      // A list that has just opened is drawn a moment later: until then these are the places of the
+      // list before it, which may have been longer.
+      accessibilityElements = rowRects.filter { menu.rows.indices.contains($0.key) }.sorted { $0.key < $1.key }.map { index, rect in
         let e = RowElement(accessibilityContainer: self), row = menu.rows[index]
         e.accessibilityLabel = "\(index + 1). " + row.shownTitle + (row.value.map { ", " + $0() } ?? "")
         if index == menu.cursor { e.accessibilityValue = linkStatus.accessibleStatus }
@@ -672,13 +675,13 @@ final class LCDScreen: UIView {
     let signed = gauges.filter(\.signed), plain = gauges.filter { !$0.signed }
     let headerRows = connection.isEmpty ? 1 : 2
     let rows = headerRows + signed.count + (plain.isEmpty ? 0 : 1)
-    let rowH = h / CGFloat(rows), label = max(7,rowH * 0.42)
+    let rowH = h / CGFloat(rows), label = max(7,rowH * (rows <= 3 ? 0.5 : 0.42))
     text(ctx, shownPlayer, CGRect(x: pad, y: 0, width: w * 0.49, height: rowH), size: label * 1.1,maxLines:2)
     if !gaugeTag.isEmpty {
       text(ctx, gaugeTag.shownUppercased, CGRect(x: w * 0.55, y: 0, width: w * 0.45 - pad, height: rowH), size: label, align: .right, color: style.ink.withAlphaComponent(0.75), bold: false)
     }
     func bar(_ g: Gauge, _ frame: CGRect) {
-      let labelW = max(frame.width * (g.signed ? 0.2 : 0.3),(g.label.shownUppercased as NSString).size(withAttributes:[.font:font(label)]).width + 4)
+      let labelW = g.label.isEmpty ? 0 : max(frame.width * (g.signed ? 0.2 : 0.3),(g.label.shownUppercased as NSString).size(withAttributes:[.font:font(label)]).width + 4)
       text(ctx, g.label.shownUppercased, CGRect(x: frame.minX, y: frame.minY, width: labelW, height: frame.height), size: label)
       let track = CGRect(x: frame.minX + labelW, y: frame.midY - frame.height * 0.24, width: frame.width - labelW, height: frame.height * 0.48)
       let count = g.signed ? 21 : 12, gap = max(1.5, track.width * 0.012)
@@ -736,6 +739,11 @@ final class LCDScreen: UIView {
     if let gauges, !gauges.isEmpty { return drawGauges(ctx, gauges) }
     let w = bounds.width, h = bounds.height, pad = w * 0.06
     let name = shownPlayer, route = connection.shownUppercased
+    if w > h * 3 {
+      text(ctx, name, CGRect(x: pad, y: h * 0.08, width: w - pad * 2, height: h * 0.46), size: fitted(name, h * 0.36, w - pad * 2), align: .center)
+      text(ctx, route, CGRect(x: pad, y: h * 0.56, width: w - pad * 2, height: h * 0.32), size: fitted(route, h * 0.2, w - pad * 2), align: .center)
+      return
+    }
     text(ctx, name, CGRect(x: pad, y: h * 0.08, width: w - pad * 2, height: h * 0.34), size: fitted(name, h * 0.2, w - pad * 2), align: .center)
     text(ctx, route, CGRect(x: pad, y: h * 0.44, width: w - pad * 2, height: h * 0.22), size: fitted(route, h * 0.115, w - pad * 2), align: .center)
     if !hint.isEmpty {
@@ -895,7 +903,7 @@ final class LCDScreen: UIView {
     let size = min(l*0.52,(w-pad*2)/17), footer = h-l*2.1
     ctx.setFillColor(style.ink.cgColor)
     ctx.fill(CGRect(x:0,y:0,width:w,height:l))
-    let heading = "\(menu.shownTitle.shownUppercased(naming: menu.names)) \(menu.cursor+1)/\(menu.rows.count)", rtl = L10n.isRightToLeft
+    let heading = menu.shownTitle.shownUppercased(naming: menu.names) + (menu.asks ? "" : " \(menu.cursor+1)/\(menu.rows.count)"), rtl = L10n.isRightToLeft
     if MenuBar.showsVersion(menu) {
       let small = size*0.82
       let tagWidth = ceil((MenuBar.versionTag as NSString).size(withAttributes:[.font:font(small,bold:false)]).width)+2
@@ -951,7 +959,7 @@ final class LCDScreen: UIView {
         drawBar(ctx,CGRect(x:area.minX+arrow,y:y+l*0.3,width:bw-arrow*2,height:l*0.4),stops:bar.stops,at:bar.at,ink:ink,glass:selected ? style.ink : style.back)
         continue
       }
-      let value = (row.value?()).map { row.valueIsPlayerName ? L10n.playerCapitals($0) : $0.shownUppercased } ?? tr("OPEN")
+      let value = (row.value?()).map { row.valueIsPlayerName ? L10n.playerCapitals($0) : $0.shownUppercased } ?? (menu.asks ? "" : tr("OPEN"))
       let shown = selected && row.adjustable ? "‹ "+value+" ›" : value
       let vw = min(ceil((shown as NSString).size(withAttributes:[.font:font(size*0.92,bold:false)]).width)+2,(room-gap)*0.44)
       let swatches=row.swatches?() ?? []

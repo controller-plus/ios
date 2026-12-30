@@ -222,7 +222,7 @@ final class AppGuide: UIView, UIScrollViewDelegate {
         tr("WHEEL"), tr("Turn to steer. Gas and brake under your thumbs."), "",
         tr("FLIGHT"), tr("Tilt or drag to fly. Use the throttle and FIRE."), "",
         tr("REMOTE"), tr("Your phone's rotation follows your hand 1:1. VIEW cycles through PHONE 3D, TURN SPEED °/s and ACCELERATION g. Tap CENTER or hold it for half a second to set forward. MOTION turns tracking on or off. Drag on the glass when motion is off. Scan QR is in MENU. Choose one or two buttons and an optional stick."), "",
-        tr("Change modes in MENU > Mode. Games can pick a mode for you.")].joined(separator: "\n"))
+        tr("Change modes in MENU > Shape. Games can pick a mode for you.")].joined(separator: "\n"))
     let phone = PhoneFrame(), gamepad = pad("classic", player: tr("GAMEPAD"), connection: tr("ANY GAME"))
     let wheel = WheelView(), flight = FlightView(), remote = RemoteView()
     for (view, name, connection) in [(wheel as any ControlSurface, tr("WHEEL"), tr("TILT TO STEER")), (flight as any ControlSurface, tr("FLIGHT"), tr("TILT TO FLY"))] {
@@ -284,7 +284,7 @@ final class AppGuide: UIView, UIScrollViewDelegate {
     let all = PadTheme.all, packs = PressFeedback.Sound.allCases.filter { $0 != .off }
     let page = Page(eyebrow: tr("FINISH + FEEDBACK"), title: tr("Make it yours."),
       body: tr("{0} finishes and {1} sound packs. Classic colours, see-through plastics, gold, wood, camo and finishes that move.", all.count, packs.count) + "\n\n"
-        + tr("FINISH changes the preview. PIXEL FX changes the press effect. SOUND tries the next sound pack.") + "\n\n" + tr("Find your own look in MENU > Finish."))
+        + tr("FINISH changes the preview. PIXEL FX changes the press effect. SOUND tries the next sound pack.") + "\n\n" + tr("Find your own look in MENU > Look."))
     let phone = PhoneFrame(), showcase = pad("classic", player: tr("MY LOOK"), connection: "")
     phone.content = showcase
     page.visual.addSubview(phone)

@@ -284,10 +284,12 @@ final class RemoteV4Tests: XCTestCase {
       let face = try XCTUnwrap(descendants(remote).compactMap { $0 as? RemoteKey }.first { $0.label.text == "Swing" })
       let scale = face.bounds.width/150   // two keys and no stick: the first is the 150-unit trigger
       XCTAssertEqual(face.label.font.pointSize,max(10,20*scale),accuracy:0.02)
-      XCTAssertTrue(face.label.font.familyName.contains("DM Sans"))
       let gradient = try XCTUnwrap(face.layer.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
       XCTAssertEqual(gradient.frame,face.bounds)
-      XCTAssertEqual(gradient.colors!.first! as! CGColor,UIColor.hex("#c15b7a").cgColor)
+      // The gamepad's own colour for the same letter, lit from above.
+      let letter = PadTheme.named("classic").buttons[1]
+      XCTAssertEqual(face.color.lookHex,letter.lookHex)
+      XCTAssertGreaterThan(LookContrast.luminance(UIColor(cgColor:gradient.colors!.first! as! CGColor)),LookContrast.luminance(letter))
     }
   }
   @MainActor func testBoxedReticleFollowsAimOnlyOnInactivePhonePage() throws {

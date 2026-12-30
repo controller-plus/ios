@@ -5,10 +5,12 @@ import XCTest
 final class MenuBarTests: XCTestCase {
   @MainActor func testOnlyTheMainMenuShowsTheBundlesOwnVersion() {
     XCTAssertEqual(MenuBar.versionTag, "v" + AppVersion.current)
-    let close = LCDMenu.Row(title:"Close") { _ in }, version = LCDMenu.Row(title:"Version",value:{ AppVersion.current },adjustable:false) { _ in }
-    XCTAssertTrue(MenuBar.showsVersion(LCDMenu(title:"Menu",rows:[close,version])))
-    XCTAssertFalse(MenuBar.showsVersion(LCDMenu(title:"Settings",rows:[close,version])))
-    XCTAssertFalse(MenuBar.showsVersion(LCDMenu(title:"Menu",rows:[close])), "a computer called Menu")
+    let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
+    c.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+    c.pad.onMenu?()
+    XCTAssertTrue(try MenuBar.showsVersion(XCTUnwrap(c.pad.screen.menu)))
+    XCTAssertFalse(try MenuBar.showsVersion(c.pad.screen.openList("Help and more")))
+    XCTAssertFalse(MenuBar.showsVersion(LCDMenu(title:"Menu",rows:[LCDMenu.Row(title:"Shape") { _ in }])), "a computer called Menu")
     XCTAssertEqual(MenuBar.spoken("Sürüm"), "Sürüm " + AppVersion.current)
   }
 
@@ -29,7 +31,7 @@ final class MenuBarTests: XCTestCase {
     for width in [220, 460] as [CGFloat] {
       let screen = LCDScreen(frame:CGRect(x:0,y:0,width:width,height:width*0.63))
       let rows = ["Mode","Version"].map { LCDMenu.Row(title:$0,value:{ "On" },adjustable:false) { _ in } }
-      screen.menu = LCDMenu(title:"Menu",rows:rows)
+      let menu = LCDMenu(title:"Menu",rows:rows); menu.isMain = true; screen.menu = menu
       _ = UIGraphicsImageRenderer(size:screen.bounds.size).image { screen.layer.render(in:$0.cgContext) }
       let title = screen.paintedLines.first { $0.text == "MENU 1/2" }, tag = screen.paintedLines.first { $0.text == MenuBar.versionTag }
       XCTAssertNotNil(title); XCTAssertNotNil(tag)

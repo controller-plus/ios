@@ -221,7 +221,7 @@ final class IntegratedConnectionSurfaceUITests: XCTestCase {
     XCTAssertTrue(app.buttons["surface.board.char:a"].waitForExistence(timeout:4))
     XCUIDevice.shared.orientation = .landscapeLeft
     capture("ios-keyboard-held-landscape")
-    app.buttons["surface.menu"].tap()
+    app.buttons["surface.menu"].tap(); openMenuList(.help,app)
     // Connection details uses the controller's orientation policy.
     let details=app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES '^[0-9]+[.] Connection details.*'")).firstMatch
     for _ in 0..<40 where !details.exists { app.buttons["dpad.down"].tap() }

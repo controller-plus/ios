@@ -33,8 +33,9 @@ final class SDKFeaturesUITests: XCTestCase {
     app.buttons["Controller options"].tap()
     XCTAssertTrue(app.descendants(matching:.any).matching(identifier:"lcd-row").firstMatch.waitForExistence(timeout:3))
   }
+  /// From one of the lists: Back to the first page, then out of the menu.
   @MainActor private func closeMenu(_ app: XCUIApplication) async throws {
-    app.buttons["Controller options"].tap()
+    app.buttons["Controller options"].tap(); app.buttons["Controller options"].tap()
     let rows = app.descendants(matching:.any).matching(identifier:"lcd-row").firstMatch
     let closed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:rows)
     XCTAssertEqual(XCTWaiter.wait(for:[closed],timeout:3),.completed)
@@ -51,7 +52,7 @@ final class SDKFeaturesUITests: XCTestCase {
     return rows.firstMatch
   }
   @MainActor private func useGameLayout(_ app: XCUIApplication) async throws {
-    menu(app)
+    menu(app); openMenuList(.controls,app)
     let layout=row("Layout",app)
     layout.tap()
     for _ in 0..<5 where !layout.label.hasSuffix(", Follow the game") { app.buttons["dpad.right"].tap() }
@@ -116,13 +117,13 @@ final class SDKFeaturesUITests: XCTestCase {
       } }
       try await stage("captions")
       capture("full-captions-"+suffix)
-      menu(app)
+      menu(app); openMenuList(.controls,app)
       row("Layout",app).tap()
       app.buttons["dpad.right"].tap(); app.buttons["dpad.right"].tap()
       try await closeMenu(app)
       XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"stick.right").firstMatch.exists)
       capture("classic-captions-"+suffix)
-      menu(app); row("Layout",app).tap()
+      menu(app); openMenuList(.controls,app); row("Layout",app).tap()
       app.buttons["dpad.left"].tap(); app.buttons["dpad.left"].tap(); try await closeMenu(app)
       try await stage("quiz")
       XCTAssertEqual(app.buttons["surface.key.a"].label,"Four slices for each friend")
@@ -169,10 +170,10 @@ final class SDKFeaturesUITests: XCTestCase {
       capture("legacy-fallback")
       try await stage("unsupported",result:"unsupported")
       try await stage("captions")
-      menu(app); row("Tilt steering",app).tap(); app.buttons["dpad.right"].tap()
-      app.buttons["Controller options"].tap()
+      menu(app); openMenuList(.controls,app); row("Tilt steering",app).tap(); app.buttons["dpad.right"].tap()
+      app.buttons["Controller options"].tap(); app.buttons["Controller options"].tap()
       _ = try await waitFor { ($0["motion"] as? [[String: Any]] ?? []).contains { ($0["motion"] as? [String: Any])?["tilt"] as? String == "unavailable" } }
-      menu(app)
+      menu(app); openMenuList(.help,app)
       let nameAction=app.descendants(matching:.any).matching(identifier:"lcd-row").matching(NSPredicate(format:"label MATCHES '^[0-9]+[.] Name.*' AND selected == true")).firstMatch
       for _ in 0..<64 where !nameAction.exists { app.buttons["dpad.down"].tap() }
       XCTAssertTrue(nameAction.waitForExistence(timeout:3),"The controller selects Name before confirming it.")
@@ -232,11 +233,11 @@ final class SDKFeaturesUITests: XCTestCase {
     defer { app.terminate() }
     try await stage("captions")
     try await useGameLayout(app)
-    menu(app); row("Layout",app).tap()
+    menu(app); openMenuList(.controls,app); row("Layout",app).tap()
     app.buttons["dpad.right"].tap(); app.buttons["dpad.right"].tap()
     try await closeMenu(app)
     capture("classic-captions-landscape")
-    menu(app); row("Layout",app).tap()
+    menu(app); openMenuList(.controls,app); row("Layout",app).tap()
     app.buttons["dpad.left"].tap(); app.buttons["dpad.left"].tap(); try await closeMenu(app)
   }
 }

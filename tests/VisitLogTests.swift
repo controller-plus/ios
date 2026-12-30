@@ -55,6 +55,22 @@ import XCTest
     XCTAssertEqual(fields("visit_end")["joins"] as? Int, 1)
     XCTAssertTrue(sent.allSatisfy { $0.name != "join_fail" })
   }
+  /// "Did it work?" is about the game that has just ended, and only that one.
+  func testAnAnswerNamesTheGameThatHasJustEnded() {
+    let log = make()
+    log.opened(newInstall: true); log.worked(true)
+    XCTAssertTrue(sent.isEmpty, "there was no game to answer for")
+    log.trying(.qr, desktop: true); log.ready(mode: "gamepad"); _ = log.joined(route: "direct"); log.see("flight"); now += 30
+    log.left(); log.worked(false)
+    check(fields("worked"), ["mode": "flight", "kind": "desktop", "yes": false])
+  }
+  /// The page that shows how to play on a computer is a step of a visit.
+  func testTheComputerPageIsAStep() {
+    let log = make()
+    log.opened(newInstall: true); log.see("scanner"); log.see("computer"); now += 5
+    log.closed(on: "computer")
+    check(fields("visit_end"), ["s": 5, "last": "computer", "first": true, "joins": 0, "path": "scanner>computer"])
+  }
   func testATryThatNeverGetsInSaysWhatThePhoneShowed() {
     let log = make()
     log.opened(); log.trying(.code, desktop: true); now += 4; log.status("N6"); now += 8; log.status("N1"); log.status(nil); now += 3

@@ -6,10 +6,23 @@ import Foundation
 enum Newcomer {
   static let key = "played-once"
   static var here: Bool { !UserDefaults.standard.bool(forKey: key) && DesktopLink.showsOnScanner }
-  /// A game or a computer was ready to play: from now on the short words are enough.
-  static func played() {
-    if !UserDefaults.standard.bool(forKey: key) { UserDefaults.standard.set(true, forKey: key) }
+  /// A game or a computer was ready to play: from now on the short words are enough. True the first
+  /// time on this phone.
+  @discardableResult static func played() -> Bool {
+    guard !UserDefaults.standard.bool(forKey: key) else { return false }
+    UserDefaults.standard.set(true, forKey: key)
+    return true
   }
+  /// A phone that remembers a computer has played, whatever an older version kept about it.
+  /// `newInstall`: this app is new on the phone, so nothing was played before it began to keep that.
+  static func remember(newInstall: Bool = false) {
+    if newInstall { UserDefaults.standard.set(true, forKey: fromTheStart) }
+    if !ComputerStore.all().isEmpty { played() }
+  }
+  static let fromTheStart = "played-kept-from-the-start"
+  /// "Did it work?" is asked after somebody's first game. An older install may have played without a
+  /// trace, so nobody knows there which game was the first.
+  static var asks: Bool { UserDefaults.standard.bool(forKey: fromTheStart) }
 
   /// Under SCAN QR CODE on the controller's own screen.
   static var home: String { tr("Open controller.plus on your computer") }

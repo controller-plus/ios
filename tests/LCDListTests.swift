@@ -2,6 +2,16 @@ import UIKit
 import XCTest
 @testable import ControllerPlus
 
+extension LCDScreen {
+  /// Opens one of the main menu's lists, as a press on its row does.
+  @discardableResult func openList(_ title: String, file: StaticString = #filePath, line: UInt = #line) throws -> LCDMenu {
+    try XCTUnwrap(menu?.rows.first { $0.title == title }, title, file: file, line: line).action(1)
+    let list = try XCTUnwrap(menu, title, file: file, line: line)
+    XCTAssertEqual(list.title, title, file: file, line: line)
+    return list
+  }
+}
+
 final class LCDListTests: XCTestCase {
   @MainActor func testListWrapsAndPaintsPositionAndNumbers() {
     let screen = LCDScreen(frame:CGRect(x:0,y:0,width:460,height:290))
@@ -70,10 +80,12 @@ extension LCDListTests {
           // All physical MENU keys use this same callback.
           c.pad.onMenu?();layout(c.view)
           let menu=try XCTUnwrap(c.pad.screen.menu)
-          let sections=menu.rows.map(\.section).reduce(into:[String]()) { if $0.last != $1 { $0.append($1) } }
-          // The ways in and out come first under no heading, then the sections.
-          XCTAssertEqual(sections,["","PLAY","LOOK","FEEL","CONNECTION","ABOUT"].filter { sections.contains($0) })
-          XCTAssertEqual(menu.rows.filter { $0.title=="Get Pro" || $0.title=="Pro is active" }.count,1)
+          // The first page: the ways in and out, Shape, and the four lists that hold the rest.
+          let lists=["Controls","Look","Sound and vibration","Help and more"]
+          XCTAssertTrue(menu.isMain); XCTAssertLessThanOrEqual(menu.rows.count,10)
+          XCTAssertEqual(menu.rows.suffix(5).map(\.title),["Shape"]+lists)
+          XCTAssertTrue(menu.rows.allSatisfy { $0.section.isEmpty })
+          XCTAssertEqual(Set(menu.rows.map(\.title)).count,menu.rows.count)
           XCTAssertGreaterThanOrEqual(c.pad.screen.accessibilityElements?.count ?? 0,4,"\(shape) \(entry) \(portrait)")
           // The list opens on its Shape row (WEBSITE / APP sits above it), and its header says where.
           XCTAssertEqual(menu.rows[menu.cursor].title,"Shape")
@@ -83,6 +95,16 @@ extension LCDListTests {
           let elements=(c.pad.screen.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
           XCTAssertTrue(elements.allSatisfy { $0.accessibilityLabel?.first?.isNumber==true })
           if elements.count>1 { let other=menu.cursor==0 ? 1:0;_=elements[other].accessibilityActivate();XCTAssertEqual(menu.cursor,other) }
+          var held=[String]()
+          for title in lists {
+            let list=try c.pad.screen.openList(title)
+            XCTAssertFalse(list.isMain); XCTAssertTrue((1...13).contains(list.rows.count),"\(shape) \(entry) \(title) \(list.rows.map(\.title))")
+            held += list.rows.map(\.title)
+            c.pad.screen.goBack()
+            XCTAssertTrue(c.pad.screen.menu?.isMain ?? false); XCTAssertEqual(c.pad.screen.menu.map { $0.rows[$0.cursor].title },title,"BACK returns to the list's own row")
+          }
+          XCTAssertEqual(held.filter { $0=="Get Pro" || $0=="Pro is active" }.count,1)
+          XCTAssertEqual(held.filter { $0=="Version" }.count,1)
           c.pad.screen.goBack();layout(c.view)
           XCTAssertTrue(c.pad.mirror === active,"Menu must keep \(entry)'s active view")
           c.session.close()
@@ -160,6 +182,7 @@ extension LCDListTests {
     c.render(["kind": "gamepad"])
     func forget(_ name: String) throws {
       c.pad.onMenu?()
+      try c.pad.screen.openList("Help and more")
       try XCTUnwrap(c.pad.screen.menu?.rows.first { $0.title == "My computers" }).action(1)
       try XCTUnwrap(c.pad.screen.menu?.rows.first { $0.title == name }).action(1)
       try XCTUnwrap(c.pad.screen.menu?.rows.first { $0.title == "Forget" }).action(1)
@@ -167,7 +190,7 @@ extension LCDListTests {
     try forget("Desk 1")
     XCTAssertFalse(c.session.closed); XCTAssertFalse(c.pad.attract, "still on the computer")
     XCTAssertEqual(c.pad.screen.menu?.title, "My computers")
-    c.pad.screen.goBack(); c.pad.screen.goBack()
+    while c.pad.screen.menu != nil { c.pad.screen.goBack() }
     try forget("Desk 0")
     XCTAssertTrue(c.session.closed)
     XCTAssertNotNil(c.pad.screen.menu, "with the list of computers still open")

@@ -873,7 +873,7 @@ final class ControllerPad: UIView {
   }
   /// Sparks where a part button was pressed, in its own colour.
   private func partBurst(_ c: PlacedPartControl) {
-    let color = theme.buttons[(c.control.color ?? 0) % 4]
+    let at = c.control.color ?? 0, color = at > 3 ? theme.dpad : theme.buttons[at]
     burst(at: c.center.applying(mapping), color: color, radius: c.cap * scale)
     if pixelFX != .off { PixelBurst.emit(in: pressLight, at: c.center.applying(mapping), color: color, style: pixelFX, unit: scale) }
   }
@@ -1182,7 +1182,9 @@ final class ControllerPad: UIView {
   /// bottom, left). Names are sized as in the browser: 1.02 r tall, a game's word 0.5 r, and never
   /// wider than 1.65 r.
   private func paintCap(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, colour position: Int, legend: FaceLegend, down: Bool, compactLabel: Bool, icon: MenuKeyIcon? = nil) {
-    let color = icon?.cap ?? theme.buttons[position], ink = icon == nil ? theme.labels[position] : .white, circle = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil)
+    // 4: dark rubber, for a button that has no colour on a gamepad.
+    let rubber = position > 3, own = rubber ? theme.dpad.shade(0.12) : theme.buttons[position], print: UIColor = rubber ? .hex(SurfacePaint.light(own) ? "#26232c" : "#f3efe6") : theme.labels[position]
+    let color = icon?.cap ?? own, ink = icon == nil ? print : .white, circle = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil)
     Paint.drop(ctx, circle, offset: CGSize(width: 0, height: down ? 1 : 6), blur: down ? 2 : 8, color: UIColor.black.withAlphaComponent(0.55))
     ctx.translateBy(x: 0, y: down ? 4 : 0)
     let neon = theme.controlFX == .neon && !theme.mixed
@@ -1207,14 +1209,14 @@ final class ControllerPad: UIView {
       Paint.linear(ctx, gloss, [UIColor.white.withAlphaComponent(down ? 0.25 : 0.55), UIColor.white.withAlphaComponent(0)], from: CGPoint(x: c.x, y: c.y - r * 0.86), to: CGPoint(x: c.x, y: c.y - r * 0.14))
     }
     if icon == nil, !neon { LookPattern.keyGlint(ctx, circle, center: c, radius: r, colour: theme.keyMetal, light: light) }
-    Kit.lookRim(ctx,circle,theme.buttonRims[position])
+    Kit.lookRim(ctx,circle,rubber ? nil : theme.buttonRims[position])
     // The held light is part of the cap, so a test that hides the legend still sees it.
     if down { Kit.heldLight(ctx, circle, color) }
     #if DEBUG
     if legendsHidden { return }
     #endif
     if compactLabel {
-      let ink = neon ? UIColor.white : theme.labels[position], base = min(30,r*0.5)
+      let ink = neon ? UIColor.white : print, base = min(30,r*0.5)
       switch legend {
       case .text(let word):
         let size = SurfacePaint.fitSize(word,r*1.65,base,min:base*0.6,pixel:false)
@@ -1372,18 +1374,19 @@ final class ControllerPad: UIView {
     let well = box.insetBy(dx: -7, dy: -6)
     recess(ctx, CGPath(roundedRect: well, cornerWidth: well.height/2, cornerHeight: well.height/2, transform: nil), theme.dpadRecess, depth: 0.9)
     let face = box.offsetBy(dx: 0, dy: languageDown ? 2 : 0)
-    paintRubber(ctx, CGPath(roundedRect: face, cornerWidth: 18, cornerHeight: 18, transform: nil), pressed: languageDown, tint: UIColor.hex("#3456aa"))
+    paintRubber(ctx, CGPath(roundedRect: face, cornerWidth: 18, cornerHeight: 18, transform: nil), pressed: languageDown)
     // A globe remains recognisable even if the current language is unfamiliar.
     ctx.saveGState()
     let point = CGPoint(x: face.minX + 21, y: face.midY + 1)
     let globe = CGRect(x: point.x-8, y: point.y-8, width: 16, height: 16)
-    ctx.setStrokeColor(UIColor.white.cgColor); ctx.setLineWidth(1.4)
+    let ink: UIColor = SurfacePaint.light(theme.rubber) ? .hex("#26232c") : .white
+    ctx.setStrokeColor(ink.cgColor); ctx.setLineWidth(1.4)
     ctx.strokeEllipse(in: globe); ctx.strokeEllipse(in: globe.insetBy(dx: 4.5, dy: 0))
     ctx.move(to: CGPoint(x: globe.minX, y: point.y)); ctx.addLine(to: CGPoint(x: globe.maxX, y: point.y)); ctx.strokePath()
     let label = face.width < 110 ? L10n.Parts(L10n.tag).language.uppercased() : tr("Language").shownUppercased
     let word = Paint.glyphs(label, font: Paint.rounded(13, .black),
       center: CGPoint(x: face.midX+10, y: point.y), inside: CGSize(width: face.width-44, height: face.height*0.42))
-    ctx.addPath(word); ctx.setFillColor(UIColor.white.cgColor); ctx.fillPath()
+    ctx.addPath(word); ctx.setFillColor(ink.cgColor); ctx.fillPath()
     ctx.restoreGState()
   }
 

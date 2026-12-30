@@ -9,13 +9,13 @@ final class LooksUITests: XCTestCase {
     app.launchArguments = ["--capture","--screen","pad","-controller-mode","gamepad","-controller-labels","standard"]
     app.launch(); defer { app.terminate() }
     let menu = app.descendants(matching:.any)["Controller options"]
-    XCTAssertTrue(menu.waitForExistence(timeout:10)); menu.tap()
+    XCTAssertTrue(menu.waitForExistence(timeout:10)); menu.tap(); openMenuList(.look,app)
     let rows = app.descendants(matching:.any).matching(identifier:"lcd-row")
     func row(_ title: String) -> XCUIElement {
       rows.matching(NSPredicate(format:"label MATCHES %@","^[0-9]+[.] "+NSRegularExpression.escapedPattern(for:title)+".*")).firstMatch
     }
-    func select(_ title: String) {
-      for _ in 0..<48 where !row(title).exists { app.buttons["dpad.down"].tap() }
+    func select(_ title: String, by key: String = "dpad.down") {
+      for _ in 0..<48 where !row(title).exists { app.buttons[key].tap() }
       XCTAssertTrue(row(title).exists,title); row(title).tap(); app.buttons["face.south"].tap()
     }
     select("Finish")
@@ -24,10 +24,10 @@ final class LooksUITests: XCTestCase {
     let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot()); shot.name = "Finish chooser — Sand selected"; shot.lifetime = .keepAlways; add(shot)
     app.buttons["face.east"].tap()
     XCTAssertTrue(row("Finish").label.contains("Sand"))
-    app.terminate(); app.launch(); XCTAssertTrue(menu.waitForExistence(timeout:10)); menu.tap()
+    app.terminate(); app.launch(); XCTAssertTrue(menu.waitForExistence(timeout:10)); menu.tap(); openMenuList(.look,app)
     for _ in 0..<48 where !row("Finish").exists { app.buttons["dpad.down"].tap() }
     XCTAssertTrue(row("Finish").label.contains("Sand"),"The free finish survived relaunch")
-    select("Finish"); select("Classic")
+    select("Finish"); select("Classic", by: "dpad.up")
   }
   @MainActor func testLiveCompositorKeepsHeldControlsUntinted() throws {
     continueAfterFailure = false

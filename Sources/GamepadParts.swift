@@ -305,8 +305,8 @@ struct PartsGeometry {
   static let buttonParts: [String: ButtonPart] = [
     "buttons-2": ButtonPart(natural: ["face.south", "face.east"]),
     "buttons-4": ButtonPart(natural: diamond),
-    "buttons-6": ButtonPart(natural: ["face.south", "face.east", nil, "face.west", "face.north", nil], names: ["A", "B", "C", "X", "Y", "Z"], colors: [2, 1, 3, 3, 0, 1]),
-    "buttons-9": ButtonPart(natural: diamond + [nil, nil, nil, nil, nil], names: (1...9).map(String.init), colors: [0, 1, 2, 1, 2, 3, 2, 3, 0]),
+    "buttons-6": ButtonPart(natural: ["face.south", "face.east", nil, "face.west", "face.north", nil], names: ["A", "B", "C", "X", "Y", "Z"], colors: [1, 2, 4, 0, 3, 4]),
+    "buttons-9": ButtonPart(natural: diamond + [nil, nil, nil, nil, nil], names: (1...9).map(String.init), colors: Array(repeating: 4, count: 9)),
   ]
   /// The buttons of a side's part (a side has at most one buttons part), or nil.
   static func buttonsSpec(_ part: String) -> ButtonPart? { PartsChoice.sideParts(part).lazy.compactMap { buttonParts[$0] }.first }
