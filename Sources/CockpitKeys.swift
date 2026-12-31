@@ -1,417 +1,529 @@
 import UIKit
 import CoreText
 
-/// The big buttons of a game's own Wheel and Flight, and its engine START key. The looks are drawn in a
-/// 200-unit square with the button's middle at zero, with the browser controller's numbers.
+/// One mounting radius is 100 units, with positive y down. DRIFT and plain keys use the same black cap.
 enum CockpitPaint {
-  static let lights = 24
+  enum Kind {
+    case plain, fire, boost, start
+
+    init(_ look: CockpitButton.Look) {
+      switch look {
+      case .tire, .plain: self = .plain
+      case .fire: self = .fire
+      case .boost: self = .boost
+      }
+    }
+    var size: CGFloat { self == .boost ? 54 : self == .start ? 65 : 73 }
+    func faceRadius(down: Bool) -> CGFloat { size - (down ? 1.7 : 0) }
+    var typeSize: CGFloat { self == .start ? 36 : self == .boost ? 19 : self == .fire ? 20.5 : 20 }
+  }
+
+  static func faceY(down: Bool) -> CGFloat { -1.5 + (down ? 2.2 : -4.3) }
+  static let divisions = 50
   private static func rad(_ degrees: CGFloat) -> CGFloat { degrees * .pi / 180 }
   private static func at(_ r: CGFloat, _ degrees: CGFloat) -> CGPoint { CGPoint(x: cos(rad(degrees)) * r, y: sin(rad(degrees)) * r) }
-  private static func circle(_ r: CGFloat, at c: CGPoint = .zero) -> CGPath { CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil) }
+  private static func disc(_ r: CGFloat) -> CGPath { CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil) }
   private static func arc(_ r: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGPath {
-    let p = CGMutablePath()
-    p.addRelativeArc(center: .zero, radius: r, startAngle: rad(from), delta: rad(to - from))
-    return p
+    let path = CGMutablePath()
+    path.addRelativeArc(center: .zero, radius: r, startAngle: rad(from), delta: rad(to - from))
+    return path
   }
-  /// A flat ring from radius `a` to `b`, its hole wound the other way so that a plain clip leaves it open.
-  private static func ring(_ a: CGFloat, _ b: CGFloat) -> CGPath {
-    let p = CGMutablePath()
-    p.addRelativeArc(center: .zero, radius: b, startAngle: 0, delta: 2 * .pi); p.closeSubpath()
-    p.move(to: CGPoint(x: a, y: 0))
-    p.addRelativeArc(center: .zero, radius: a, startAngle: 0, delta: -2 * .pi); p.closeSubpath()
-    return p
+  private static func fill(_ ctx: CGContext, _ path: CGPath, _ color: String) {
+    ctx.addPath(path); ctx.setFillColor(UIColor.hex(color).cgColor); ctx.fillPath()
   }
-  private static func line(_ a: CGPoint, _ b: CGPoint) -> CGPath {
-    let p = CGMutablePath()
-    p.move(to: a); p.addLine(to: b)
-    return p
+  private static func stroke(_ ctx: CGContext, _ path: CGPath, _ color: String, _ width: CGFloat) {
+    ctx.addPath(path); ctx.setStrokeColor(UIColor.hex(color).cgColor); ctx.setLineWidth(width); ctx.strokePath()
   }
-  private static func fill(_ ctx: CGContext, _ path: CGPath, _ color: UIColor) { ctx.addPath(path); ctx.setFillColor(color.cgColor); ctx.fillPath() }
-  private static func stroke(_ ctx: CGContext, _ path: CGPath, _ color: UIColor, _ width: CGFloat) {
-    ctx.addPath(path); ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(width); ctx.strokePath()
+  private static func vertical(_ ctx: CGContext, _ path: CGPath, _ r: CGFloat, _ colors: [String], _ stops: [CGFloat]? = nil) {
+    Paint.linear(ctx, path, colors.map(UIColor.hex), from: CGPoint(x: 0, y: -r), to: CGPoint(x: 0, y: r), locations: stops)
   }
-  /// How many points one unit of the drawing takes: a shadow is measured in points whatever the scale.
-  private static func unit(_ ctx: CGContext) -> CGFloat { hypot(ctx.ctm.a, ctx.ctm.b) / Paint.base }
-  /// What `draw` paints casts a shadow, or glows.
-  private static func shadowed(_ ctx: CGContext, blur: CGFloat, dy: CGFloat = 0, _ color: UIColor, _ draw: () -> Void) {
-    let u = unit(ctx)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: dy * u), blur: blur * u, color: color.cgColor)
-    draw()
-    ctx.restoreGState()
+  private static func bevel(_ ctx: CGContext, _ r: CGFloat, _ width: CGFloat, _ span: CGFloat, _ colors: [String], _ stops: [CGFloat]? = nil) {
+    let edge = disc(r).copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .round, miterLimit: 1)
+    vertical(ctx, edge, span, colors, stops)
+  }
+  private static func shadow(_ ctx: CGContext, _ blur: CGFloat, _ color: String) {
+    ctx.setShadow(offset: .zero, blur: blur * hypot(ctx.ctm.a, ctx.ctm.b) / Paint.base, color: UIColor.hex(color).cgColor)
   }
 
-  // MARK: Both looks
+  // MARK: Machining
 
-  /// The word on a racing button is a sticker: heavy, slanted, white with a dark edge. A long one is shrunk as
-  /// a whole: in a smaller font its pictures would stand further apart.
-  static func sticker(_ ctx: CGContext, _ word: String, room: CGFloat, color: UIColor = .white, edge: UIColor = .hex("#0b0b0e"), glow: UIColor? = nil) {
-    let size: CGFloat = 54, font = Paint.rounded(size, .black), ink = Paint.ink(word, font: font), printed = pictures(word)
-    let k = min(1, room / max(1, ink.advance))
-    // With a picture in it the whole line is centred, not only what has an outline.
-    let letters = Paint.glyphs(word, font: font, center: CGPoint(x: printed ? ink.box.midX - ink.advance / 2 : 0, y: 0))
-    ctx.saveGState()
-    ctx.concatenate(CGAffineTransform(a: k, b: 0, c: -0.16 * k, d: k, tx: 0, ty: 0))
-    ctx.setLineJoin(.round)
-    if let glow { shadowed(ctx, blur: 16 / k, glow) { stroke(ctx, letters, edge, size * 0.24) } }
-    stroke(ctx, letters, edge, size * 0.24)
-    if printed {
-      // Its letters stand exactly on their edge.
-      let edges = letters.boundingBoxOfPath
-      let start = letters.isEmpty ? CGPoint(x: -ink.advance / 2, y: font.capHeight / 2) : CGPoint(x: edges.minX - ink.box.minX, y: edges.minY - ink.box.minY)
-      print(ctx, word, font: font, color: color, from: start)
-    } else {
-      fill(ctx, letters, color)
+  /// The two paths stay registered to the cap through a press.
+  private static let grit: (light: CGPath, dark: CGPath) = {
+    let light = CGMutablePath(), dark = CGMutablePath()
+    var seed: UInt32 = 37
+    func next() -> CGFloat {
+      seed = seed &* 1664525 &+ 1013904223
+      return CGFloat(seed) / 4294967296
     }
-    ctx.restoreGState()
-  }
-  /// A word with a picture character in it (a rocket, a flag) has no outline to fill.
-  static func pictures(_ word: String) -> Bool { word.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value == 0xfe0f } }
-  /// Such a word, printed by the text system: its line starts at `start`, on its baseline.
-  static func print(_ ctx: CGContext, _ word: String, font: UIFont, color: UIColor, from start: CGPoint) {
-    let line = CTLineCreateWithAttributedString(NSAttributedString(string: word, attributes: [.font: font, .foregroundColor: color]))
-    ctx.saveGState()
-    ctx.translateBy(x: start.x, y: start.y)
-    ctx.scaleBy(x: 1, y: -1)
-    ctx.textMatrix = .identity
-    ctx.textPosition = .zero
-    CTLineDraw(line, ctx)
-    ctx.restoreGState()
-  }
-  /// The light from above on the whole upper half: no edge of its own across what is under it.
-  private static func gloss(_ ctx: CGContext, _ r: CGFloat) {
-    Paint.linear(ctx, circle(r), [.hex("#ffffff47"), .hex("#ffffff12"), .hex("#ffffff00"), .hex("#00000038")], from: CGPoint(x: 0, y: -r), to: CGPoint(x: 0, y: r), locations: [0, 0.3, 0.52, 1])
-  }
-
-  // MARK: The tyre
-
-  static func tireUnder(_ ctx: CGContext, down: Bool) {
-    shadowed(ctx, blur: down ? 5 : 11, dy: down ? 2 : 7, .hex("#000000a6")) { fill(ctx, circle(90), .hex("#141418")) }
-  }
-  /// The part that turns: tread, red band, rim and spokes.
-  static func tireWheel(_ ctx: CGContext) {
-    let blocks = 40, step = CGFloat(360) / CGFloat(blocks), tread = CGMutablePath()
-    for i in 0..<blocks {
-      let a = CGFloat(i) * step
-      tread.addRelativeArc(center: .zero, radius: 94, startAngle: rad(a), delta: rad(step * 0.66))
-      tread.addRelativeArc(center: .zero, radius: 88.5, startAngle: rad(a + step * 0.72), delta: rad(step * 0.22))
+    for i in 0..<9245 {
+      let x = (2 * next() - 1) * 86, y = (2 * next() - 1) * 86, size = 0.28 + next() * 0.51
+      (i.isMultiple(of: 2) ? light : dark).addRect(CGRect(x: x, y: y, width: size, height: size))
     }
-    tread.closeSubpath()
-    fill(ctx, tread, .hex("#1d1d22"))
-    for i in 0..<blocks {
-      let a = (CGFloat(i) + 0.33) * step
-      stroke(ctx, line(at(93, a), at(83, a + 4)), .hex("#0000008c"), 1.6)
-    }
-    Paint.radial(ctx, ring(56, 87), [.hex("#0d0d10"), .hex("#26262c"), .hex("#303037"), .hex("#1c1c21"), .hex("#0f0f12")], center: .zero, radius: 87, locations: [0.64, 0.72, 0.84, 0.95, 1])
-    stroke(ctx, circle(83), .hex("#ffffff14"), 1.2)
-    stroke(ctx, circle(60), .hex("#ffffff1f"), 1.4)
-    for from in [CGFloat(24), 204] { stroke(ctx, arc(71.5, from, from + 132), .hex("#e23b41"), 7) }
-    // Behind the spokes: the dark drum, a steel disc and its red caliper.
-    fill(ctx, circle(56), .hex("#0e0e11"))
-    fill(ctx, ring(20, 43), .hex("#4a4c54"))
-    stroke(ctx, circle(36), .hex("#2c2d33"), 2)
-    stroke(ctx, arc(37, -62, -10), .hex("#b3262d"), 13)
-    for k in 0..<5 {
-      let a = CGFloat(k) * 72 - 90, tip = at(53, a), side = at(6.5, a - 90), spoke = CGMutablePath()
-      spoke.addLines(between: [at(8, a - 90), CGPoint(x: tip.x + side.x, y: tip.y + side.y), CGPoint(x: tip.x - side.x, y: tip.y - side.y), at(8, a + 90)])
-      spoke.closeSubpath()
-      fill(ctx, spoke, .hex("#c3c5cc"))
-      stroke(ctx, spoke, .hex("#00000059"), 1.2)
-      ctx.setLineCap(.round)
-      stroke(ctx, line(at(20, a), at(47, a)), .hex("#6d6f78"), 3.4)
-      ctx.setLineCap(.butt)
-    }
-    stroke(ctx, circle(53.5), .hex("#d5d7dc"), 5)
-    stroke(ctx, circle(50.6), .hex("#7b7d86"), 1.4)
-    stroke(ctx, circle(56.4), .hex("#0000008c"), 1.6)
-    fill(ctx, circle(13), .hex("#d93a3f"))
-    stroke(ctx, circle(13), .hex("#7c1a1e"), 2)
-  }
-  /// What lies over the tyre: its band glowing while it is held, the light and the word.
-  static func tireOver(_ ctx: CGContext, _ word: String, down: Bool) {
-    if down { shadowed(ctx, blur: 16, .hex("#ff4238")) { stroke(ctx, circle(71.5), .hex("#ff6a5cd9"), 6) } }
-    gloss(ctx, 90)
-    sticker(ctx, word, room: 168, glow: down ? .hex("#ff4238") : nil)
-  }
-  static let puffs = 7
-  /// Smoke off the tread while it slides: where puff `i` is `now` (in seconds), how large and how thick.
-  static func puff(_ i: Int, _ now: Double) -> (center: CGPoint, radius: CGFloat, alpha: CGFloat) {
-    let k = CGFloat((now * 1000 / 620 + Double(i) / Double(puffs)).truncatingRemainder(dividingBy: 1))
-    return (CGPoint(x: (i % 2 == 1 ? 1 : -1) * (26 + k * 74), y: 84 - k * 26 + CGFloat(i % 3) * 5), 9 + k * 25, (1 - k) * 0.42)
-  }
-  /// One puff, white and soft to its edge.
-  @MainActor static let puffPicture: CGImage? = {
-    let format = UIGraphicsImageRendererFormat(); format.scale = 1
-    return UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128), format: format).image { c in
-      c.cgContext.drawRadialGradient(Paint.gradient([.white, .white.withAlphaComponent(0)]), startCenter: CGPoint(x: 64, y: 64), startRadius: 0, endCenter: CGPoint(x: 64, y: 64), endRadius: 64, options: [])
-    }.cgImage
+    return (light, dark)
   }()
 
-  // MARK: The turbine
-
-  static func boostUnder(_ ctx: CGContext, down: Bool, burning: Bool) {
-    shadowed(ctx, blur: down ? 5 : 11, dy: down ? 2 : 7, .hex("#000000a6")) { fill(ctx, circle(97), .hex("#0b0c10")) }
-    if burning { shadowed(ctx, blur: 26, .hex("#38b6ff")) { stroke(ctx, circle(90), .hex("#38b6ff80"), 10) } }
+  /// A gradient across a diameter casts two opposing reflections on the rim.
+  private static func reflection(_ ctx: CGContext, _ path: CGPath, _ r: CGFloat, _ axis: CGFloat, _ spread: CGFloat, _ colors: [String], _ stops: [CGFloat]? = nil) {
+    let end = at(r * sin(rad(spread)), axis + 90)
+    Paint.linear(ctx, path, colors.map(UIColor.hex), from: CGPoint(x: -end.x, y: -end.y), to: end, locations: stops)
   }
-  /// The charge: lights in a dark track, clockwise from the bottom, and a mark where the button starts to
-  /// work. Up to there the lights only show how far it is, in grey; from there on they shine.
-  static func chargeRing(_ ctx: CGContext, lit: Int, needs: Double, ready: Bool) {
-    let track = ring(83, 97), u = unit(ctx)
-    fill(ctx, track, .hex("#0b0c10"))
-    Kit.innerRing(ctx, track, offset: CGSize(width: 0, height: 2 * u), blur: 4 * u, color: .hex("#000000d9"))
-    for i in 0..<lights {
-      let a = 90 + (CGFloat(i) + 0.5) * 360 / CGFloat(lights), light = arc(90, a - 5.4, a + 5.4)
-      guard i < lit, ready else { stroke(ctx, light, .hex(i < lit ? "#8792a1" : "#ffffff17"), 7.5); continue }
-      let c = UIColor.hex("#1f8dff").mix(.hex("#7deaff"), CGFloat(i) / CGFloat(lights - 1))
-      shadowed(ctx, blur: 6, c) { stroke(ctx, light, c, 7.5) }
+  private static func steel(_ ctx: CGContext, _ r: CGFloat, width: CGFloat) {
+    let face = disc(r)
+    vertical(ctx, face, r, ["#c7cbd3", "#727783", "#9398a2", "#444750", "#777a82"], [0, 0.24, 0.5, 0.79, 1])
+    reflection(ctx, face, r, 113, 42, ["#ffffff00", "#f3f4f7a6", "#ffffffef", "#ffffff8c", "#ffffff00"], [0, 0.35, 0.46, 0.64, 1])
+    reflection(ctx, face, r, 152, 22, ["#06081000", "#06081099", "#06081000"])
+    reflection(ctx, face, r, 59, 32, ["#ffffff00", "#ffffffd9", "#ffffff5c", "#ffffff00"], [0, 0.47, 0.6, 1])
+    reflection(ctx, face, r, 12, 19, ["#ffffff00", "#ffffff72", "#ffffff00"])
+    var i: CGFloat = 1
+    while i < width {
+      stroke(ctx, disc(r - i), i.truncatingRemainder(dividingBy: 2) < 1 ? "#13151b4d" : "#ffffff63", 0.3)
+      i += 0.74
     }
-    if needs > 0, needs < 1 { stroke(ctx, line(at(82, 90 + CGFloat(needs) * 360), at(98, 90 + CGFloat(needs) * 360)), .hex("#ffffffd9"), 2.6) }
+    bevel(ctx, r - 0.52, 1.05, r, ["#ffffffef", "#ffffff66", "#141520ad"])
+    stroke(ctx, disc(r - width + 0.9), "#0a0c1638", 0.5)
   }
-  /// The metal ring that holds the turbine, then the dark duct with the light behind the blades.
-  static func turbineDuct(_ ctx: CGContext, ready: Bool) {
-    Paint.linear(ctx, ring(71, 82), [.hex("#f1f2f5"), .hex("#a4a7b0"), .hex("#5d6069"), .hex("#b4b7bf")], from: CGPoint(x: 0, y: -82), to: CGPoint(x: 0, y: 82), locations: [0, 0.38, 0.68, 1])
-    stroke(ctx, circle(82), .hex("#000000a6"), 1.6)
-    stroke(ctx, circle(71), .hex("#000000bf"), 2)
-    Paint.radial(ctx, circle(71), ready ? [.hex("#0b2b52"), .hex("#0a1c38"), .hex("#050b16")] : [.hex("#11151c"), .hex("#0c0f15"), .hex("#07090d")], center: .zero, radius: 71, locations: [0, 0.6, 1])
-  }
-  /// The blades, which turn. `ready`: there is enough charge.
-  static func blades(_ ctx: CGContext, ready: Bool) {
-    let blue = UIColor.hex("#2f95ff")
-    let colors: [UIColor] = ready ? [blue.mix(.white, 0.1), blue.mix(.white, 0.55), blue.mix(.hex("#0a1626"), 0.25)] : [.hex("#262b33"), .hex("#5a6370"), .hex("#333a44")]
-    for k in 0..<12 {
-      let a = CGFloat(k) * 30, blade = CGMutablePath(), edge = CGMutablePath()
-      blade.move(to: at(15, a))
-      blade.addQuadCurve(to: at(69, a + 24), control: at(44, a - 6))
-      blade.addRelativeArc(center: .zero, radius: 69, startAngle: rad(a + 24), delta: rad(17))
-      blade.addQuadCurve(to: at(15, a + 17), control: at(44, a + 14))
-      blade.closeSubpath()
-      Paint.radial(ctx, blade, colors, center: .zero, radius: 69, locations: [0.15, 0.62, 1])
-      edge.move(to: at(15, a))
-      edge.addQuadCurve(to: at(69, a + 24), control: at(44, a - 6))
-      stroke(ctx, edge, .hex(ready ? "#ffffff8c" : "#ffffff2b"), 1.3)
-    }
-  }
-  /// The fire behind the word at its largest; while it burns it beats a little smaller.
-  static func flame(_ ctx: CGContext) {
+  private static func screw(_ ctx: CGContext, x: CGFloat, angle: CGFloat) {
     ctx.saveGState()
-    ctx.setAlpha(0.92)
-    Paint.radial(ctx, circle(71), [.white, .hex("#c9f7ff"), .hex("#38b6ff"), .hex("#1f6dff66"), .hex("#1f6dff00")], center: .zero, radius: 71, locations: [0, 0.2, 0.52, 0.8, 1])
+    ctx.translateBy(x: x, y: 63)
+    ctx.scaleBy(x: 0.75, y: 0.75)
+    vertical(ctx, disc(6.7), 7, ["#020205", "#111217", "#8c9096"])
+    fill(ctx, disc(5.85), "#090a0d")
+    vertical(ctx, disc(5.25), 5, ["#eceff5", "#83868f", "#44474e", "#8e9096"], [0, 0.34, 0.8, 1])
+    Paint.radial(ctx, disc(4.25), [.hex("#494c54"), .hex("#83858b"), .hex("#5b5e66")], center: CGPoint(x: 0, y: -2), radius: 7)
+    let socket = CGMutablePath()
+    socket.addLines(between: (0..<6).map { at(2.9, angle + CGFloat($0) * 60) })
+    socket.closeSubpath()
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: 0.55)
+    fill(ctx, socket, "#ffffff88")
     ctx.restoreGState()
-  }
-  static func flameSize(_ now: Double) -> CGFloat { 0.92 + 0.08 * CGFloat(sin(now * 1000 / 38)) }
-  static func boostOver(_ ctx: CGContext, _ word: String, ready: Bool, burning: Bool) {
-    if !burning {
-      // A cone over the blades' roots.
-      Paint.radial(ctx, circle(17), [.hex("#e8eaee"), .hex("#8b8f99"), .hex("#3a3d45")], center: CGPoint(x: -5, y: -6), radius: 24)
-      stroke(ctx, circle(17), .hex("#0000008c"), 1.4)
-    }
-    gloss(ctx, 71)
-    if burning { sticker(ctx, word, room: 158, edge: .hex("#04245c"), glow: .white) }
-    else if ready { sticker(ctx, word, room: 158, edge: .hex("#06142b")) }
-    else { sticker(ctx, word, room: 158, color: .hex("#a9b6c6"), edge: .hex("#0b0e14")) }
-  }
-
-  // MARK: The other keys
-
-  /// The yellow and black ring round a fire key, in design units: `cap` is the key's own radius, `r` the
-  /// ring's outer edge.
-  static func stripes(_ ctx: CGContext, at c: CGPoint, cap: CGFloat, radius r: CGFloat) {
-    ctx.saveGState()
-    ctx.addPath(circle(r, at: c)); ctx.addPath(circle(cap + (r - cap) * 0.38, at: c))
-    ctx.clip(using: .evenOdd)
-    for k in 0..<24 {
-      let wedge = CGMutablePath()
-      wedge.move(to: c)
-      wedge.addRelativeArc(center: c, radius: r + 4, startAngle: CGFloat(k) * .pi / 12, delta: .pi / 12)
-      wedge.closeSubpath()
-      fill(ctx, wedge, .hex(k % 2 == 0 ? "#f2c230d9" : "#141418d9"))
-    }
-    ctx.restoreGState()
-  }
-  /// A key in the player's finish, or the red fire key, with the game's word on it.
-  static func faceKey(_ ctx: CGContext, _ key: BigKey, theme t: PadTheme, down: Bool, wordHidden: Bool) {
-    let label = key.button.label, fire = key.button.look == .fire, r = key.capRadius, count = CGFloat(label.count)
-    // The finish colours the four buttons by their places: north, east, south, west.
-    let position = !fire && key.button.button < 4 ? [2, 1, 3, 0][key.button.button] : nil
-    let color = fire ? UIColor.hex("#d93a3f") : position.map { t.buttons[$0] } ?? t.bumper
-    // L, R and SELECT have no letter in the finish to take the ink from.
-    let plain = LookContrast.ink(on: color) == .white ? UIColor.white : .hex("#26222e")
-    let ink = fire ? .white : position.map { t.labels[$0] } ?? plain, neon = !fire && t.controlFX == .neon && !t.mixed
-    let size = r * (count > 2 ? min(0.62, 2.5 / count) : count > 1 ? 0.62 : 1.02), printed = pictures(label)
-    Kit.faceKey(ctx, center: .zero, radius: r, color: color, legend: .text(label), labelColor: ink, down: down, neon: neon, mixed: !fire && t.mixed, rim: position.flatMap { t.buttonRims[$0] }, legendHidden: wordHidden || printed, wordSize: size)
-    guard printed, !wordHidden else { return }
-    let font = Paint.rounded(size, .heavy), wide = Paint.ink(label, font: font).advance, k = min(1, r * 1.7 / max(1, wide))
-    ctx.saveGState()
-    ctx.translateBy(x: 0, y: down ? 4 : 0); ctx.scaleBy(x: k, y: k)
-    print(ctx, label, font: font, color: neon ? .white : ink, from: CGPoint(x: -wide / 2, y: font.capHeight / 2))
-    ctx.restoreGState()
-  }
-  /// START as a car's engine key: a red cap in a metal ring, with the word on it.
-  static func engineKey(_ ctx: CGContext, at c: CGPoint, word: String, down: Bool) {
-    let r = CockpitDash.startRadius, base = UIColor.hex("#d8242c").shade(down ? -0.24 : 0), u = unit(ctx)
-    ctx.saveGState()
-    ctx.translateBy(x: c.x, y: c.y + (down ? 1.5 : 0))
-    Paint.drop(ctx, circle(r), offset: CGSize(width: 0, height: (down ? 1 : 4) * u), blur: (down ? 2 : 6) * u, color: .hex("#00000099"))
-    Paint.linear(ctx, circle(r), [.hex("#f3f4f6"), .hex("#9b9ea7"), .hex("#565962"), .hex("#b9bcc4")], from: CGPoint(x: 0, y: -r), to: CGPoint(x: 0, y: r), locations: [0, 0.4, 0.7, 1])
-    let cap = circle(r - 5.5)
-    Paint.radial(ctx, cap, [base.shade(0.38), base, base.shade(-0.42)], center: CGPoint(x: -r * 0.25, y: -r * 0.35), radius: r * 1.5, locations: [0, 0.45, 1])
-    Paint.inner(ctx, cap, offset: CGSize(width: 0, height: -3 * u), blur: 5 * u, color: .hex("#0000005e"))
-    stroke(ctx, cap, .hex("#4a0b0f"), 1.6)
-    let shine = CGPath(ellipseIn: CGRect(x: -r * 0.56, y: -r * 0.72, width: r * 1.12, height: r * 0.6), transform: nil)
-    Paint.linear(ctx, shine, [.hex(down ? "#ffffff30" : "#ffffff80"), .hex("#ffffff00")], from: CGPoint(x: 0, y: -r * 0.74), to: CGPoint(x: 0, y: -r * 0.1))
-    // A long word (DISCONNECT) gets narrower, never past half its width: after that it gets smaller.
-    let letters = Paint.glyphs(word, font: Paint.rounded(15, .heavy), center: .zero), room = r * 1.5
-    let k = min(1, room / max(1, letters.isEmpty ? 1 : letters.boundingBoxOfPath.width))
-    ctx.translateBy(x: 0, y: 0.5); ctx.scaleBy(x: k, y: min(1, k * 2))
-    fill(ctx, letters, .white)
+    vertical(ctx, socket, 2.5, ["#000104", "#101115", "#2e3137"])
     ctx.restoreGState()
   }
 
-  /// How fast a button's wheel turns now, in degrees a second: at once while it is `turning`, then it runs out.
-  static func spin(_ look: CockpitButton.Look, _ speed: Double, turning: Bool, dt: Double) -> Double {
-    guard look == .tire || look == .boost else { return 0 }
-    let top = look == .tire ? 900.0 : 1080
-    return turning ? min(top, speed + top * 6 * dt) : speed < 8 ? 0 : speed * exp(-3.2 * dt)
+  /// Two flanks per cut. On the near half they continue down the wall of the collar.
+  private static func knurl(_ ctx: CGContext, inner: CGFloat, count: Int) {
+    let outer: CGFloat = 94.8, step = 360 / CGFloat(count), pitch = outer * .pi * 2 / CGFloat(count)
+    let shade = CGMutablePath(), cut = CGMutablePath()
+    func flank(_ path: CGMutablePath, _ angle: CGFloat) {
+      let tip = at(outer, angle + step * 0.24)
+      path.move(to: at(inner, angle))
+      path.addLine(to: tip)
+      if tip.y > 0 { path.addLine(to: CGPoint(x: tip.x, y: tip.y + 3.6 * tip.y / outer)) }
+    }
+    for i in 0..<count {
+      flank(shade, CGFloat(i) * step)
+      flank(cut, (CGFloat(i) + 0.36) * step)
+    }
+    ctx.saveGState()
+    ctx.setLineJoin(.round)
+    stroke(ctx, shade, "#080b14a6", pitch * 0.43)
+    stroke(ctx, cut, "#ffffff61", pitch * 0.21)
+    ctx.restoreGState()
+  }
+
+  private static func flange(_ ctx: CGContext, small: Bool, start: Bool) {
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: 2.6)
+    vertical(ctx, disc(95), 95, ["#26272c", "#18191d", "#08090c"])
+    ctx.restoreGState()
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: -1.5)
+    let rim: CGFloat = start ? 88 : 90.5, seat: CGFloat = start ? 76 : 82.5
+    let face = disc(95)
+    vertical(ctx, face, 95, ["#b3b6bb", "#656871", "#181b20", "#34363b"], [0, 0.31, 0.78, 1])
+    reflection(ctx, face, 95, 120, 30, ["#ffffff00", "#ffffff57", "#ffffff00"])
+    knurl(ctx, inner: rim - 1, count: start ? 96 : small ? 124 : 192)
+    fill(ctx, disc(rim + 0.55), "#15171c")
+    steel(ctx, rim, width: rim - seat)
+    vertical(ctx, disc(seat + 1.1), seat, ["#45464b", "#15161b", "#f4f6fa"])
+    ctx.restoreGState()
+  }
+
+  // MARK: Lamps and BOOST gauge
+
+  private static func light(_ ctx: CGContext, _ path: CGPath, width: CGFloat, on: Bool, blur: CGFloat, idle: Bool = false) {
+    ctx.saveGState()
+    ctx.setLineCap(.round)
+    stroke(ctx, path, "#010204", width + 2.4)
+    if on {
+      shadow(ctx, blur, idle ? "#fc243170" : "#f91924db")
+      stroke(ctx, path, idle ? "#bc222b" : "#ff3039", width)
+      stroke(ctx, path, idle ? "#ff6a65" : "#ffd1b6", width * 0.42)
+    } else {
+      stroke(ctx, path, "#393236", width)
+    }
+    ctx.restoreGState()
+  }
+  private static func slit(_ ctx: CGContext, on: Bool) {
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: -8, y: 72)); path.addLine(to: CGPoint(x: 8, y: 72))
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: 1)
+    ctx.setLineCap(.round)
+    stroke(ctx, path, "#ffffff46", 6.1)
+    ctx.restoreGState()
+    light(ctx, path, width: 3.5, on: on, blur: 6)
+  }
+
+  private static func dial(_ value: Double) -> CGFloat { 130 + 280 * CGFloat(value) }
+  private static func scalePlate(_ ctx: CGContext, needs: Double) {
+    vertical(ctx, disc(82.5), 82, ["#37393e", "#191b20", "#111216", "#2b2c31"], [0, 0.35, 0.9, 1])
+    stroke(ctx, disc(81.6), "#101115", 1.1)
+    let track = arc(76.5, dial(0), dial(1))
+    stroke(ctx, track, "#050608", 6.8)
+    stroke(ctx, track, "#33363c", 4.6)
+    let fine = CGMutablePath(), major = CGMutablePath(), index = dial(needs)
+    for i in 0...divisions {
+      let a = dial(Double(i) / Double(divisions)), mark = i.isMultiple(of: 5)
+      if needs > 0 && abs(a - index) < (mark ? 6 : 4) { continue }
+      let path = mark ? major : fine
+      path.move(to: at(72.2, a)); path.addLine(to: at(mark ? 64.3 : 68, a))
+    }
+    stroke(ctx, fine, "#a3a6ab", 0.95)
+    stroke(ctx, major, "#e1e3e6", 1.55)
+    screw(ctx, x: -34, angle: 25)
+    screw(ctx, x: 34, angle: 5)
+    stroke(ctx, disc(61.7), "#ffffff4d", 0.85)
+    fill(ctx, disc(61), "#08090c")
+    if needs > 0 {
+      let marker = CGMutablePath()
+      marker.addLines(between: [at(74.2, index), at(63.4, index - 4.5), at(63.4, index + 4.5)])
+      marker.closeSubpath()
+      ctx.saveGState()
+      ctx.setLineJoin(.round)
+      stroke(ctx, marker, "#08090c", 2.1)
+      ctx.restoreGState()
+      Paint.linear(ctx, marker, [.white, .hex("#e8ebf1"), .hex("#9da0ab")], from: at(74, index), to: at(63, index), locations: [0, 0.72, 1])
+    }
+  }
+
+  /// Only this stroke changes as a charge runs down.
+  static func chargeArc(_ ctx: CGContext, charge: Double, on: Bool, burning: Bool) {
+    guard charge > 0 else { return }
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: -1.5)
+    ctx.setLineCap(.butt)
+    let path = arc(76.5, dial(0), dial(charge))
+    if on { shadow(ctx, burning ? 7 : 4, burning ? "#ff1b23" : "#ff1b239a") }
+    stroke(ctx, path, on ? (burning ? "#ff3039" : "#f6383e") : "#aeb3bb", 4.3)
+    if on { stroke(ctx, path, burning ? "#fff3df" : "#ff8171", burning ? 2.5 : 1.55) }
+    ctx.restoreGState()
+  }
+
+  /// The stationary collar includes the underside exposed below the moving face.
+  static func collar(_ ctx: CGContext, kind: Kind, radius: CGFloat, needs: Double) {
+    let start = kind == .start, size = kind.size
+    flange(ctx, small: radius < 62, start: start)
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: -1.5)
+    if kind == .boost {
+      scalePlate(ctx, needs: needs)
+    } else {
+      let bore: CGFloat = start ? 76 : 82.5
+      vertical(ctx, disc(bore), bore, ["#17171c", "#08090b", "#313339"])
+      stroke(ctx, disc(bore - 2.5), "#000000a0", 2)
+      if start { light(ctx, disc(72.5), width: 4.4, on: true, blur: 5, idle: true) }
+    }
+    ctx.translateBy(x: 0, y: 3.7)
+    let wall = disc(size)
+    let colors = kind == .fire ?
+      ["#41060a", "#931321", "#4e080f", "#680a13", "#8c111a", "#400408"] :
+      ["#08090d", "#34363b", "#0c0d10", "#141519", "#2d3035", "#08090a"]
+    Paint.linear(ctx, wall, colors.map(UIColor.hex), from: CGPoint(x: -size, y: 0), to: CGPoint(x: size, y: 0), locations: [0, 0.11, 0.38, 0.68, 0.9, 1])
+    stroke(ctx, wall, "#00000099", 0.95)
+    ctx.restoreGState()
+  }
+
+  static func lamps(_ ctx: CGContext, kind: Kind, down: Bool, lit: Bool) {
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: -1.5)
+    if kind == .boost { slit(ctx, on: lit) }
+    if down {
+      let start = kind == .start, lens = disc(start ? 72.5 : kind.size + 3.8)
+      if lit {
+        light(ctx, lens, width: start ? 6.6 : 3.5, on: true, blur: start ? 12 : 8)
+      } else {
+        // A press below the ignition mark exposes only the unlit diffuser.
+        stroke(ctx, lens, "#0b0c0f", 5)
+        stroke(ctx, lens, "#858993", 2.5)
+      }
+    }
+    ctx.restoreGState()
+  }
+
+  // MARK: Face and legend
+
+  private static func cap(_ ctx: CGContext, _ r: CGFloat, red: Bool, down: Bool, active: Bool) {
+    let face = disc(r)
+    vertical(ctx, face, r, red ?
+      ["#ffc7ba", "#e64a49", "#941622", "#510910", "#a81d28"] :
+      ["#bac0c7", "#727780", "#2a2d31", "#111216", "#3f4147"], [0, 0.15, 0.57, 0.89, 1])
+    reflection(ctx, face, r, 112, 29, ["#ffffff00", red ? "#ffc7b359" : "#ffffff6b", "#ffffff00"])
+    reflection(ctx, face, r, 47, 26, ["#ffffff00", red ? "#ffafa64a" : "#ffffff4f", "#ffffff00"])
+    let crown = disc(r * 0.952)
+    vertical(ctx, crown, r, red ?
+      ["#df4443", "#ba1f29", "#91131b", "#670913"] :
+      ["#4c4f55", "#27292f", "#232429", "#111216"])
+    Paint.radial(ctx, crown, [.hex("#ffffff19"), .hex("#00000026"), .hex("#00000000"), .hex("#ffffff1c")],
+      center: .zero, radius: r * 0.952, locations: [0.9, 0.93, 0.982, 1])
+    stroke(ctx, disc(r * 0.931), red ? "#68081166" : "#03030655", 0.45)
+    let b = r * 0.844, bowl = disc(b)
+    vertical(ctx, bowl, b, red ?
+      ["#650813", "#8f0f18", "#b91d27", "#d32f36", "#ed605a"] :
+      ["#090a0d", "#17181d", "#212227", "#32353a", "#53565c"], [0, 0.14, 0.52, 0.9, 1])
+    Paint.radial(ctx, bowl, [.hex("#00000000"), .hex("#00000000"), .hex("#00000012"), .hex("#00000036")],
+      center: CGPoint(x: 0, y: b * 0.22), radius: b * 1.23, locations: [0, 0.52, 0.85, 1])
+    Paint.radial(ctx, bowl, [.hex("#ffffff00"), .hex("#ffffff00"), .hex("#ffffff0c"), .hex("#00000017")],
+      center: .zero, radius: b, locations: [0, 0.84, 0.97, 1])
+    bevel(ctx, b, 0.82, b, ["#00000078", "#ffffff00", red ? "#ffb49b94" : "#ffffff60"], [0, 0.55, 1])
+    ctx.saveGState()
+    ctx.addPath(face); ctx.clip()
+    fill(ctx, grit.light, "#ffffff0a")
+    fill(ctx, grit.dark, "#0000001c")
+    ctx.restoreGState()
+    if down { vertical(ctx, face, r, ["#0000008a", "#00000030", "#00000033"]) }
+    if active {
+      Paint.radial(ctx, face, [.hex("#ff182400"), .hex("#ff352937"), .hex("#ff564f8c")], center: .zero, radius: r, locations: [0.89, 0.97, 1])
+    }
+  }
+
+  /// Measure and print the same shaped line, including fallback fonts and colour glyphs. Tighten the
+  /// tracking first, then reduce the type to 14 console units, then narrow it to the chord at its corners.
+  static func legend(_ ctx: CGContext, _ mark: FaceLegend, size: CGFloat, radius: CGFloat, face: CGFloat, ink: UIColor, lit: Bool) {
+    let room = face * 1.55, minimum = 14 * 100 / radius
+    var px = max(minimum, size)
+    ctx.saveGState()
+    defer { ctx.restoreGState() }
+    let shade = UIColor.hex("#000000b0")
+    let draw: (Bool) -> Void
+    switch mark {
+    case .shape(let shape):
+      let path = FaceShapePath.outline(shape, center: .zero, letterFont: Paint.rounded(px, .bold))
+      draw = { edge in
+        ctx.setFillColor((edge ? shade : ink).cgColor)
+        ctx.addPath(path); ctx.fillPath()
+      }
+    case .text(let word):
+      guard !word.isEmpty else { return }
+      var tracking: CGFloat = 0.092
+      func measure(_ color: UIColor) -> (line: CTLine, advance: CGFloat) {
+        let font = UIFont(name: "ArialRoundedMTBold", size: px) ?? Paint.rounded(px, .bold)
+        // Match the browser's 700 weight on the single-weight Arial Rounded face.
+        let text = NSAttributedString(string: word, attributes: [.font: font, .kern: px * tracking,
+          .strokeWidth: -100.0 / 24, .strokeColor: color, .foregroundColor: color])
+        let line = CTLineCreateWithAttributedString(text)
+        return (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+      }
+      var measured = measure(ink)
+      if measured.advance > room {
+        tracking = max(0.025, 0.092 * room / measured.advance)
+        measured = measure(ink)
+        px = max(minimum, min(px, px * room / measured.advance))
+        measured = measure(ink)
+      }
+      let line = measured.line, edgeLine = measure(shade).line
+      var box = CTLineGetImageBounds(line, nil)
+      if box.isEmpty { box = CTLineGetBoundsWithOptions(line, []) }
+      guard !box.isEmpty else { return }
+      let limit = 0.805 * face
+      let heightScale = min(1, 1.6 * limit / box.height)
+      let half = box.height * heightScale / 2
+      let chord = 2 * sqrt(max(1, limit * limit - half * half))
+      let widthScale = min(heightScale, min(room, chord) / max(box.width, measured.advance))
+      draw = { edge in
+        ctx.saveGState()
+        ctx.setLineJoin(.round)
+        ctx.scaleBy(x: widthScale, y: -heightScale)
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: -box.midX, y: -box.midY)
+        CTLineDraw(edge ? edgeLine : line, ctx)
+        ctx.restoreGState()
+      }
+    }
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: -0.85)
+    draw(true)
+    ctx.restoreGState()
+    if lit { shadow(ctx, 3.8, "#fafcff66") }
+    draw(false)
+  }
+
+  static func face(_ ctx: CGContext, kind: Kind, radius: CGFloat, mark: FaceLegend, down: Bool, lit: Bool) {
+    let red = kind == .fire, r = kind.faceRadius(down: down)
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: faceY(down: down))
+    cap(ctx, r, red: red, down: down, active: down && lit)
+    let ink: UIColor = lit ? .white : .hex(kind == .boost ? "#878a90" : red ? "#f5e6e2" : "#cdd0d4")
+    legend(ctx, mark, size: kind.typeSize, radius: radius, face: r, ink: ink, lit: lit)
+    ctx.restoreGState()
   }
 }
 
-/// A layer that moves at once, never by an animation of its own.
+/// Only the cap's explicit travel animates.
 final class StillLayer: CALayer {
   override func action(forKey event: String) -> CAAction? { nil }
 }
 
-/// One big button in layers round its middle: what stands still, the wheel that turns, its flame or
-/// smoke, and the word over all of it. Only what a change shows is painted again; a wheel that turns, a
-/// flame and smoke only move.
-@MainActor final class BigKeyArt {
-  let key: BigKey
-  let root = StillLayer()
-  private unowned let surface: DrawnSurface
-  private var painted: [PartLayer] = [], wheel: PartLayer?, flame: PartLayer?, smoke: [StillLayer] = []
-  private var under: PartLayer?, ring: PartLayer?, duct: PartLayer?, over: PartLayer?
-  private var down = false, charge: Double?, speed = 0.0, angle = 0.0, unit: CGFloat = 1
+/// The browser eases the remaining gap with a 90 ms time constant. Finish the last
+/// thousandth exactly so a stationary gauge never keeps its display link alive.
+struct ChargeLine {
+  private(set) var value: Double
+  private(set) var target: Double
+  var moves: Bool { value != target }
 
-  init(_ key: BigKey, on surface: DrawnSurface) {
-    self.key = key; self.surface = surface
-    let word = key.button.label
-    switch key.button.look {
-    case .tire:
-      under = add(110) { [weak self] ctx in CockpitPaint.tireUnder(ctx, down: self?.down ?? false) }
-      wheel = add(96) { ctx in CockpitPaint.tireWheel(ctx) }
-      over = add(114) { [weak self] ctx in CockpitPaint.tireOver(ctx, word, down: self?.down ?? false) }
-      smoke = (0..<CockpitPaint.puffs).map { _ in
-        let puff = StillLayer()
-        puff.contents = CockpitPaint.puffPicture; puff.isHidden = true
-        root.addSublayer(puff)
-        return puff
-      }
-    case .boost:
-      under = add(140) { [weak self] ctx in guard let self else { return }; CockpitPaint.boostUnder(ctx, down: self.down, burning: self.burning) }
-      ring = add(106) { [weak self] ctx in guard let self else { return }; CockpitPaint.chargeRing(ctx, lit: self.lit, needs: self.charge == nil ? 0 : key.button.needs, ready: self.ready) }
-      duct = add(84) { [weak self] ctx in CockpitPaint.turbineDuct(ctx, ready: self?.ready ?? true) }
-      wheel = add(72) { [weak self] ctx in CockpitPaint.blades(ctx, ready: self?.ready ?? true) }
-      flame = add(72) { ctx in CockpitPaint.flame(ctx) }
-      flame?.isHidden = true
-      over = add(110) { [weak self] ctx in guard let self else { return }; CockpitPaint.boostOver(ctx, word, ready: self.ready, burning: self.burning) }
-    case .fire, .plain:
-      over = add(nil) { [weak self] ctx in guard let self else { return }; CockpitPaint.faceKey(ctx, key, theme: self.surface.theme, down: self.down, wordHidden: self.surface.hidesLegends) }
-    }
+  init(_ charge: Double) { value = charge; target = charge }
+  mutating func follow(_ charge: Double, reduceMotion: Bool) {
+    target = charge
+    if reduceMotion { value = charge }
   }
-  private var reach: [ObjectIdentifier: CGFloat] = [:]
-  /// A painted part that reaches `reach` hundredths of the key's radius from its middle; without one it is
-  /// painted in design units and reaches a little past the key.
-  private func add(_ reach: CGFloat?, _ painter: @escaping (CGContext) -> Void) -> PartLayer {
-    let part = PartLayer()
-    part.painter = painter
-    self.reach[ObjectIdentifier(part)] = reach
-    root.addSublayer(part)
-    painted.append(part)
-    return part
-  }
-
-  /// Puts the button where the layout has it: `unit` points for each design unit.
-  func place(at center: CGPoint, unit: CGFloat) {
-    self.unit = unit
-    let grid = 1 / UIScreen.main.scale
-    root.position = CGPoint(x: (center.x / grid).rounded() * grid, y: (center.y / grid).rounded() * grid)
-    for part in painted {
-      let reach = self.reach[ObjectIdentifier(part)], u = reach == nil ? unit : unit * key.radius / 100
-      let half = ((reach ?? key.radius + 14) * u).rounded(.up)
-      part.mapping = CGAffineTransform(scaleX: u, y: u)
-      part.bounds = CGRect(x: 0, y: 0, width: half * 2, height: half * 2)
-      part.position = .zero
-      part.setNeedsDisplay()
-    }
-    press()
-    move(CACurrentMediaTime())
-  }
-  func restyle() { over?.setNeedsDisplay() }
-
-  /// A button without a charge of its own is always full.
-  private var full: Double { charge ?? 1 }
-  private(set) var lit = CockpitPaint.lights
-  var ready: Bool { full > 0 && full >= key.button.needs - 1e-6 }
-  /// Whether the turbine burns, as in the game: from the press on once it is ready, and then until it is let
-  /// go or empty.
-  private(set) var burning = false
-  private var turning: Bool { burning || down && key.button.look == .tire }
-  /// Whether anything still moves on it.
-  var moves: Bool { turning || speed > 0 }
-
-  func set(down: Bool, charge: Double?) {
-    guard self.down != down || self.charge != charge else { return }
-    let was = (down: self.down, charged: self.charge != nil, lit: lit, ready: ready, burning: burning)
-    self.down = down; self.charge = charge
-    burning = key.button.look == .boost && down && full > 0 && (burning || ready)
-    lit = Int((full * Double(CockpitPaint.lights)).rounded())
-    let changed = was.down != down
-    if key.button.look == .boost {
-      if changed || was.burning != burning { under?.setNeedsDisplay() }
-      if was.lit != lit || was.charged != (charge != nil) || was.ready != ready { ring?.setNeedsDisplay() }
-      if was.ready != ready { duct?.setNeedsDisplay(); wheel?.setNeedsDisplay() }
-      if was.ready != ready || was.burning != burning { over?.setNeedsDisplay() }
-    } else if changed { under?.setNeedsDisplay(); over?.setNeedsDisplay() }
-    if changed { press() }
-    move(CACurrentMediaTime())
-  }
-  /// A held racing button sinks a little; the other keys paint their own press.
-  private func press() {
-    guard key.button.look == .tire || key.button.look == .boost else { return }
-    root.setAffineTransform(down ? CGAffineTransform(translationX: 0, y: 2 * unit).scaledBy(x: 0.975, y: 0.975) : .identity)
-  }
-  /// The next frame of the wheel, `dt` seconds after the last one.
-  func step(_ dt: Double, now: CFTimeInterval) {
-    speed = CockpitPaint.spin(key.button.look, speed, turning: turning, dt: dt)
-    angle = (angle + speed * dt).truncatingRemainder(dividingBy: 360)
-    move(now)
-  }
-  /// Where everything that moves is at `now`.
-  private func move(_ now: CFTimeInterval) {
-    wheel?.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(angle) * .pi / 180))
-    if let flame {
-      flame.isHidden = !burning
-      let size = CockpitPaint.flameSize(now)
-      flame.setAffineTransform(CGAffineTransform(scaleX: size, y: size))
-    }
-    let u = unit * key.radius / 100
-    for (i, layer) in smoke.enumerated() {
-      layer.isHidden = !down
-      guard down else { continue }
-      let puff = CockpitPaint.puff(i, now)
-      layer.bounds = CGRect(x: 0, y: 0, width: puff.radius * 2 * u, height: puff.radius * 2 * u)
-      layer.position = CGPoint(x: puff.center.x * u, y: puff.center.y * u)
-      layer.opacity = Float(puff.alpha)
-    }
+  mutating func step(_ dt: Double) {
+    guard moves, dt > 0 else { return }
+    let gap = (target - value) * exp(-dt / 0.09)
+    value = abs(gap) < 0.001 ? target : target - gap
   }
 }
 
-/// A game's own big buttons on the wheel or the flight stick: where they are, which of them are held and
-/// the wheels inside them, which turn while they are held and then run out. A phone that asks for less
-/// motion keeps them still.
+/// The collar and gauge are separate from the lamp and cap pictures. Each distinct cap, including
+/// its lettering, is rasterised once at the scale of the display. Only the gauge draws during travel.
+@MainActor final class BigKeyArt {
+  let root = StillLayer()
+  let finishCutout: CGPath
+  private let collar = PartLayer(), lamps = StillLayer(), cap = StillLayer()
+  private var arc: PartLayer?
+  private let kind: CockpitPaint.Kind, radius: CGFloat, unit: CGFloat, needs: Double
+  private var mark: FaceLegend
+  private var down: Bool, charge: Double?
+  private(set) var line: ChargeLine
+  private(set) var burning = false
+  private var full: Double { charge ?? 1 }
+  private var index: Double { charge == nil ? 0 : needs }
+  var ready: Bool { full > 0 && full >= needs - 1e-6 }
+  private struct State: Hashable {
+    let down: Bool, lit: Bool
+  }
+  private var state: State { State(down: down, lit: kind == .boost ? ready || burning : down) }
+  private var faces: [State: CGImage] = [:], lights: [State: CGImage] = [:]
+
+  init(_ kind: CockpitPaint.Kind, on surface: DrawnSurface, at center: CGPoint, radius: CGFloat, mark: FaceLegend,
+       down: Bool, needs: Double = 0, charge: Double? = nil, previous: BigKeyArt? = nil) {
+    self.kind = kind; self.radius = radius; self.mark = mark; self.down = down
+    let cut = radius + 2
+    finishCutout = CGPath(ellipseIn: CGRect(x: center.x - cut, y: center.y - cut, width: cut * 2, height: cut * 2), transform: nil)
+    self.needs = needs; self.charge = charge; line = previous?.line ?? ChargeLine(charge ?? 1)
+    unit = surface.scale * radius / 100
+    burning = kind == .boost && down && full > 0 && (previous?.burning == true || ready)
+
+    let scale = max(surface.contentScaleFactor, surface.traitCollection.displayScale), c = surface.view(center)
+    root.position = CGPoint(x: (c.x * scale).rounded() / scale, y: (c.y * scale).rounded() / scale)
+    root.zPosition = 3
+    surface.layer.addSublayer(root)
+    func add(_ layer: CALayer, reach: CGFloat) {
+      let half = ceil(reach * unit * scale) / scale
+      layer.contentsScale = scale
+      layer.bounds = CGRect(x: 0, y: 0, width: half * 2, height: half * 2)
+      root.addSublayer(layer)
+    }
+    add(collar, reach: 104)
+    collar.mapping = CGAffineTransform(scaleX: unit, y: unit)
+    collar.painter = { [weak self] ctx in
+      CockpitPaint.collar(ctx, kind: kind, radius: radius, needs: self?.index ?? 0)
+    }
+    if kind == .boost {
+      let arc = PartLayer()
+      add(arc, reach: 94)
+      arc.mapping = collar.mapping
+      arc.painter = { [weak self] ctx in
+        guard let self else { return }
+        CockpitPaint.chargeArc(ctx, charge: self.line.value, on: self.state.lit, burning: self.burning)
+      }
+      self.arc = arc
+    }
+    add(lamps, reach: 104)
+    add(cap, reach: kind.size + 8)
+    showState()
+  }
+
+  private func picture(_ layer: CALayer, _ paint: (CGContext) -> Void) -> CGImage? {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = layer.contentsScale
+    format.preferredRange = .standard
+    return UIGraphicsImageRenderer(size: layer.bounds.size, format: format).image { renderer in
+      let ctx = renderer.cgContext, base = Paint.base
+      Paint.begin(ctx)
+      ctx.translateBy(x: layer.bounds.midX, y: layer.bounds.midY)
+      ctx.scaleBy(x: unit, y: unit)
+      paint(ctx)
+      Paint.base = base
+    }.cgImage
+  }
+
+  private func showState() {
+    let s = state
+    if lights[s] == nil && (s.down || kind == .boost) {
+      lights[s] = picture(lamps) { CockpitPaint.lamps($0, kind: kind, down: s.down, lit: s.lit) }
+    }
+    lamps.contents = lights[s]
+    if faces[s] == nil {
+      faces[s] = picture(cap) { CockpitPaint.face($0, kind: kind, radius: radius, mark: mark, down: s.down, lit: s.lit) }
+    }
+    cap.contents = faces[s]
+  }
+
+  func relabel(_ next: FaceLegend) {
+    guard mark != next else { return }
+    mark = next
+    faces.removeAll()
+    showState()
+  }
+
+  /// Start a reversal at the cap's currently visible position. At rest the image is exactly on the
+  /// pixel grid. The inset, light and ink switch with the input, including with Reduce Motion.
+  private func travel(reduceMotion: Bool) {
+    let current = cap.presentation()?.affineTransform() ?? .identity
+    cap.removeAnimation(forKey: "press")
+    guard !reduceMotion else { return }
+    let ratio = kind.faceRadius(down: !down) / kind.faceRadius(down: down)
+    let oldY = CockpitPaint.faceY(down: !down), newY = CockpitPaint.faceY(down: down)
+    let from = CGAffineTransform(a: ratio, b: 0, c: 0, d: ratio, tx: 0, ty: (oldY - newY * ratio) * unit).concatenating(current)
+    let animation = CABasicAnimation(keyPath: "transform")
+    animation.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(from))
+    animation.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+    animation.timingFunction = CAMediaTimingFunction(name: .linear)
+    animation.duration = down ? 0.06 : 0.12
+    cap.add(animation, forKey: "press")
+  }
+
+  /// Ignition follows the game's actual level. Once lit it survives a fall below the mark, until
+  /// release or empty. A button with no meter is always full and has no threshold marker.
+  func set(down: Bool, charge: Double? = nil) {
+    set(down: down, charge: charge, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+  }
+
+  func set(down: Bool, charge: Double?, reduceMotion: Bool) {
+    let was = state, previousIndex = index, wasBurning = burning, shown = line.value
+    self.down = down; self.charge = charge
+    if kind == .boost {
+      burning = down && full > 0 && (burning || ready)
+      line.follow(full, reduceMotion: reduceMotion)
+      if previousIndex != index { collar.setNeedsDisplay() }
+      if was.lit != state.lit || wasBurning != burning || shown != line.value { arc?.setNeedsDisplay() }
+    }
+    if was != state { showState() }
+    if was.down != down { travel(reduceMotion: reduceMotion) }
+  }
+
+  func step(_ dt: Double) {
+    guard line.moves else { return }
+    line.step(dt)
+    arc?.setNeedsDisplay()
+  }
+}
+
+/// Input and the single display link shared by the moving charge lines on this surface.
 @MainActor final class BigKeys {
   private unowned let surface: DrawnSurface
   private(set) var keys: [BigKey] = []
-  /// The held ones, by the standard button's number.
   private(set) var down: Set<Int> = []
   private(set) var art: [BigKeyArt] = []
   private var frames: FrameLink?, last: CFTimeInterval = 0
@@ -421,18 +533,23 @@ final class StillLayer: CALayer {
 
   func show(_ next: [BigKey]) {
     guard !(next.isEmpty && keys.isEmpty) else { return }
+    // A resize can happen partway through a burn, even after the charge falls below the mark.
+    let previous = zip(keys, art)
     art.forEach { $0.root.removeFromSuperlayer() }
     keys = next
     art = next.map { key in
-      let art = BigKeyArt(key, on: surface)
-      art.root.zPosition = 3
-      surface.layer.addSublayer(art.root)
-      art.place(at: surface.view(key.center), unit: surface.scale)
-      return art
+      let button = key.button
+      return BigKeyArt(.init(button.look), on: surface, at: key.center, radius: key.radius,
+        mark: .text(surface.hidesLegends ? "" : button.label), down: down.contains(button.button),
+        needs: button.needs, charge: charge?[button.button], previous: previous.first { $0.0.button == button }?.1)
     }
-    refresh()
+    if !art.contains(where: { $0.line.moves }) { frames?.stop(); frames = nil }
   }
-  func restyle() { art.forEach { $0.restyle() } }
+  #if DEBUG
+  func showLegends() {
+    for (key, part) in zip(keys, art) { part.relabel(.text(surface.hidesLegends ? "" : key.button.label)) }
+  }
+  #endif
 
   /// The button of the key whose edge is nearest to `p`, if one is within reach: the small one of two never
   /// loses its rim to the large one. Its console is all a thumb needs to find: `anywhere` drops the reach.
@@ -442,10 +559,8 @@ final class StillLayer: CALayer {
     return nearest.button.button
   }
   func press(_ button: Int) {
-    guard let i = keys.firstIndex(where: { $0.button.button == button }), down.insert(button).inserted else { return }
+    guard keys.contains(where: { $0.button.button == button }), down.insert(button).inserted else { return }
     refresh()
-    let look = keys[i].button.look, own = button < 4 ? surface.theme.buttons[surface.colourPosition(button)] : surface.theme.bumper
-    surface.pixelBurst(art[i].root, color: look == .boost ? .hex("#38b6ff") : look == .plain ? own : .hex("#ff4238"))
   }
   func release(_ button: Int) { if down.remove(button) != nil { refresh() } }
   func letGo() { if !down.isEmpty { down = []; refresh() } }
@@ -453,14 +568,15 @@ final class StillLayer: CALayer {
 
   private func refresh() {
     for (key, art) in zip(keys, art) { art.set(down: down.contains(key.button.button), charge: charge?[key.button.button]) }
-    guard frames == nil, !UIAccessibility.isReduceMotionEnabled, art.contains(where: { $0.moves }) else { return }
+    guard frames == nil, art.contains(where: { $0.line.moves }) else { return }
     last = CACurrentMediaTime()
     frames = FrameLink(fps: 60) { [weak self] now in self?.frame(now) }
   }
   private func frame(_ now: CFTimeInterval) {
-    let dt = min(0.05, max(0, now - last))
+    let settle = surface.window == nil || UIAccessibility.isReduceMotionEnabled
+    let dt = settle ? Double.infinity : min(1.0 / 30, max(0, now - last))
     last = now
-    art.forEach { $0.step(dt, now: now) }
-    if surface.window == nil || !art.contains(where: { $0.moves }) { frames?.stop(); frames = nil }
+    art.forEach { $0.step(dt) }
+    if !art.contains(where: { $0.line.moves }) { frames?.stop(); frames = nil }
   }
 }

@@ -182,6 +182,7 @@ protocol ControlSurface: UIView {
   /// The MENU key on the surface (settings live on the controller's LCD).
   var onMenu: (() -> Void)? { get set }
   var screen: LCDScreen { get }
+  var practiceKey: PracticeKey { get }
   var theme: PadTheme { get set }
   var glow: BodyGlowLayer { get }
   var effects: Bool { get set }
@@ -193,7 +194,7 @@ protocol ControlSurface: UIView {
   var instruments: GamepadInstruments { get set }
   /// A game's own big buttons. Nil for the regular controls.
   var cockpit: Cockpit? { get set }
-  /// While practising SELECT reads CLOSE and is red: the way out.
+  /// While practising SELECT reads BACK and is red: the way out.
   var selectCloses: Bool { get set }
   var disconnects: Bool { get set }
   var scansOnSelect: Bool { get set }

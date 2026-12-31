@@ -41,7 +41,7 @@ Open **Menu > Controls > Layout** on your phone to choose a layout. The same scr
 
 ![A gamepad whose four round keys say DASH, FIRE, SWAP and JUMP](images/key-words.webp)
 
-A game can put big buttons of its own on the wheel and the flight stick, one or two on each side, such as **DRIFT** beside the brake and **BOOST** beside the gas. The D-pad, the four buttons, L, R and SELECT are away then, the display is wider and START is a round red key. You don't have to aim: anywhere beside the pedal presses the big button there. A button that uses up a charge has a ring of lights that shows how much is left, and a mark where it starts to work. When the game is gone, START says DISCONNECT. Making a game? [Ask for these buttons with `cockpit`](https://controller.plus/docs/input-api#big-buttons-beside-the-pedals).
+A game can put big buttons of its own on the wheel and the flight stick, one or two on each side, such as **DRIFT** beside the brake and **BOOST** beside the gas. The D-pad, the four buttons, L, R and SELECT are away then, the display is wider and START is a round key with a thin red line. You don't have to aim: anywhere beside the pedal presses the big button there. A button that uses up a charge has a thin red line around it that shows how much is left, and a small mark where it starts to work. When the game is gone, START says DISCONNECT. Making a game? [Ask for these buttons with `cockpit`](https://controller.plus/docs/input-api#big-buttons-beside-the-pedals).
 
 When a game opens a menu, the phone shows the same list. The arrows move, the check key picks, the back key goes back, and a tap picks a row. MENU is still the phone's own menu. Making a game? [Send your menu with your view](https://controller.plus/docs/input-api#a-menu-on-the-phone).
 
@@ -52,6 +52,23 @@ A game with several players can give you a name and a color. The name, such as `
 ![Two controllers with the same camo pattern: Pixel Camo in green and brown, and the same finish painted teal and orange with a matte body](images/own-colors.webp)
 
 **Menu > Look > Colours** paints the body, buttons, D-pad and accent in your own colors, on any finish. Hold left or right to move along a bar. **Reset** brings the original color back. **Surface**, the next row, makes the body glossy or matte. The controller behind the menu changes as you go. Your own colors and Matte stay when you have Pro.
+
+## Practice
+
+Press the orange **PRACTICE** key before you join a game. Each kind of controller has four small pixel games:
+
+| Gamepad | Wheel | Flight | Remote |
+| --- | --- | --- | --- |
+| Gem Rush | Coast Run | Sky Rings | Stack Up |
+| Tiny Punch | Hill Hopper | Water Bomber | Marble Run |
+| Boom Buddy | Lawn King | Ace Patrol | Home Run |
+| Star Swarm | Tiny Drift | Moon Lander | Gone Fishing |
+
+Tap the left or right edge of the display to choose a game and the middle to play. The games show the signs and colors of your own buttons. **BACK** goes back to the games, and from there to the controller. Your best score in each game stays on the phone.
+
+![Tiny Punch on the gamepad, with a cross, circle, square and triangle on the round keys](images/tiny-punch.webp)
+
+The games are plain C in `Sources/Pocket`, the same files as in the SDK. A game draws 192 x 128 pixels (160 x 144 on the Remote), 60 times a second.
 
 ## Purchases and validation
 

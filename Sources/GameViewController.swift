@@ -7,8 +7,15 @@ import UIKit
   private let feedbackPlayer = FeedbackPlayer()
   private let playReview = PlayReview()
   private var touchingController = false
-  func controllerTouchBegan() { touchingController = true; playReview.cancel() }
-  func controllerTouchEnded() { touchingController = false }
+  func controllerTouchBegan() { touchingController = true; playReview.cancel(); bay.hold() }
+  func controllerTouchEnded() {
+    touchingController = false
+    // The window sees the lift before the LCD. Let the words tapped keep their action until then.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !touchingController, bay.offersPractice else { return }
+      bay.touched()
+    }
+  }
   private var liveGameControls: Bool {
     guard session.ready, !inputPaused, !connectionBlocksSurface, settingsMenu == nil,
           presentedViewController == nil, practice == nil, !bay.active else { return false }
@@ -93,6 +100,14 @@ import UIKit
       RemoteSettings.motionEnabled = launchArgs[i+1] != "off"
     }
     if let i = launchArgs.firstIndex(of:"--initial-mode"), launchArgs.indices.contains(i+1), let mode = ControllerMode(rawValue:launchArgs[i+1]) { ControllerMode.saved = mode }
+    // Choose the hardware before the first layout. A busy simulator can show the launch
+    // screen after a delayed capture action, replacing the round with a connected pad.
+    let capturePractice = launchArgs.contains { ["--practice", "--practice-game", "--practice-bot", "--practice-result"].contains($0) }
+    if capturePractice, let i = launchArgs.firstIndex(of: "--screen"), launchArgs.indices.contains(i + 1),
+       let mode = ControllerMode(rawValue: launchArgs[i + 1]) {
+      ControllerMode.saved = mode
+      didOpenLaunchScreen = true
+    }
     if launchArgs.contains("--reset-look") {
       for key in ["controller-look","controller-looks","controller-skin"] { UserDefaults.standard.removeObject(forKey:key) }
     }
@@ -207,6 +222,7 @@ import UIKit
     }
     session.onReady = { [weak self] ready in
       self?.playReview.pause()
+      if ready { self?.stopPractice(returnHome: false) }
       if !ready { self?.modeReporter.joined() }
       if ready, Newcomer.played(), Newcomer.asks { self?.firstGame = true }
       (self?.surface as? WheelView)?.dropGas()
@@ -313,7 +329,9 @@ import UIKit
     }
     if launch.contains("--show-controller") { showPad() }
     if launch.contains("--render-icons") { IconArt.writeAll() }
-    if launch.contains("--practice") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.startPractice() } }
+    #if DEBUG
+    if capturePractice { startPractice(capture: launch) }
+    #endif
     // Captures: --pose steer=-0.4,gas=0.85 (wheel) or roll=0.3,pitch=0.1,throttle=0.95 (flight).
     if let at = launch.firstIndex(of: "--pose"), launch.count > at + 1 {
       let values = Dictionary(launch[at + 1].split(separator: ",").compactMap { pair -> (String, Double)? in
@@ -870,71 +888,89 @@ import UIKit
 
   // MARK: Practice
 
-  private var practiceMode = ControllerMode.gamepad
-  private var practice: PracticeGame?, practiceLink: FrameLink?, practiceControls = Controls(), practicePrevious = Controls()
-  /// A small game on the controller's own screen for the chosen mode: try every control with no
-  /// computer. SELECT leaves.
-  private func startPractice() {
+  private(set) var practice: PracticeGame?
+  private var practiceLink: FrameLink?
+  private var canPractice: Bool {
+    currentKind == "entry" && session.closed && !session.ready && !joinPending && pendingNameJoin == nil
+  }
+
+  private func startPractice(capture: [String] = []) {
+    guard canPractice, settingsMenu == nil else { return }
     playReview.cancel()
-    guard padScreen else { return }
-    stopPracticeTimer()
-    let game: PracticeGame
-    switch ControllerMode.saved {
-    case .wheel: game = WheelPractice()
-    case .flight: game = FlightPractice()
-    case .remote:
-      // The Remote has no practice game: one that was running for another shape ends here.
-      if practice != nil { stopPractice() }
-      lcd.say(tr("Point at your screen, tap CENTER, then try {0} and {1}.", FaceShape.shownName(remoteKeyNames.a), FaceShape.shownName(remoteKeyNames.b)), seconds: 4)
-      return
-    case .gamepad:
-      // Practice has no game: the buttons are called by the player's own letters or shapes.
-      game = PadPractice(legend: { [weak self] i in FaceLabels.legend(i, set: self?.pad.labelSet ?? .classic, custom: nil) }, playable: pad.playableButtons)
-    }
-    pad.linkStatus = ControllerLinkStatus()
+    if practice != nil { stopPractice(returnHome: false) }
+    guard let game = PracticeGame(mode: ControllerMode.saved, labels: pad.labelSet, feedback: feedbackPlayer) else { return }
+    #if DEBUG
+    if !capture.isEmpty { game.capture(capture) }
+    #endif
     practice = game
-    view.setNeedsLayout()
-    practiceMode = ControllerMode.saved
-    pad.selectCloses = true
-    Analytics.shared.practicing(true, mode: ControllerMode.saved.rawValue)
-    practiceControls = Controls()
-    practicePrevious = Controls()
-    if bay.active { bay.hide() }
+    paintPracticeKeys()
+    physical.hold()
+    menuPrevious = Controls()
+    bay.hide()
     pad.attract = false
+    pad.linkStatus = ControllerLinkStatus()
+    refreshDisconnectKeys()
+    pad.selectCloses = true
+    lcd.clearMessage()
     lcd.practice = game
-    var last = CACurrentMediaTime()
-    practiceLink = FrameLink(fps: 60) { [weak self] now in
-      guard let self, let game = self.practice else { return }
-      if self.settingsMenu == nil { game.step(min(0.1, max(0, now - last)), self.practiceControls) }
-      last = now
-      if self.settingsMenu == nil { self.lcd.setNeedsDisplay() }
+    game.onChoice = { [weak self] in self?.practiceLayout() }
+    practiceLayout()
+    resendThrottle()
+    practiceLink = FrameLink(fps: 120) { [weak self] now in
+      guard let self, let game = practice, !inputPaused, settingsMenu == nil, presentedViewController == nil else { return }
+      guard game.advance(to: now) else { return }
+      lcd.setNeedsDisplay()
+      if let drawn = surface as? DrawnSurface { drawn.big.charge = game.charge(of: drawn.cockpit) }
     }
     updateIdleTimer()
   }
-  private func practiceInput(_ c: Controls) {
-    practiceControls = c
-    // Whoever has never played gets the way to a real game when the small one ends.
-    if c.buttons[8] > 0.5 && practicePrevious.buttons[8] <= 0.5 { stopPractice(); if Newcomer.here { showSupport(.computer) } }
-    practicePrevious = c
+
+  /// The games show the player's own keys: the pad's caps by position, or the Remote's two.
+  private func paintPracticeKeys() {
+    if let remote = surface as? RemoteView { practice?.setCaps { remote.capColor($0) } }
+    else { practice?.setCaps { pad.theme.buttons[[2, 1, 3, 0][$0]] } }
   }
-  private func stopPracticeTimer() {
+
+  private func practiceLayout() {
+    guard let game = practice else { return }
+    switch game.mode {
+    case .gamepad: pad.practiceSticks = game.sticks
+    case .wheel, .flight: surface?.cockpit = game.cockpit
+    case .remote: surface?.setNeedsLayout()
+    }
+    view.setNeedsLayout()
+  }
+
+  private func practiceInput(_ c: Controls) {
+    if practice?.input(c) == true { stopPractice() }
+  }
+
+  private func stopPractice(returnHome: Bool = true) {
+    guard let game = practice else { return }
     practiceLink?.stop()
     practiceLink = nil
-  }
-  private func stopPractice() {
-    stopPracticeTimer()
+    game.finish()
     Analytics.shared.practicing(false)
-    practice = nil
-    view.setNeedsLayout()
-    pad.selectCloses = false
-    updateIdleTimer()
+    feedbackPlayer.stop()
     pad.screen.practice = nil
     surface?.screen.practice = nil
-    if currentKind == "entry" {
+    pad.selectCloses = false
+    pad.practiceSticks = nil
+    surface?.cockpit = nil
+    if let drawn = surface as? DrawnSurface { drawn.big.charge = drawn.instruments.charge }
+    surface?.reset()
+    surface?.setNeedsLayout()
+    practice = nil
+    physical.hold()
+    menuPrevious = Controls()
+    refreshDisconnectKeys()
+    if returnHome && currentKind == "entry" {
       bay.attach(lcd)
       bay.show(.pair)
       pad.attract = true
     }
+    updateIdleTimer()
+    view.setNeedsLayout()
   }
 
   /// Swaps the controller while the settings menu stays open on the new one's LCD.
@@ -963,7 +999,7 @@ import UIKit
   /// draws beside PLAY ON. On the Remote it is the main key, whose letter is A for both letter
   /// choices. MENU opens everything else.
   private func homeInput(_ c: Controls) {
-    if c.buttons.indices.contains(where: { c.buttons[$0] > 0.5 && menuPrevious.buttons[$0] <= 0.5 }) { playReview.cancel() }
+    if c.buttons.indices.contains(where: { c.buttons[$0] > 0.5 && menuPrevious.buttons[$0] <= 0.5 }) { playReview.cancel(); bay.touched() }
     let was = menuPrevious
     menuPrevious = c
     func pressed(_ i: Int) -> Bool { c.buttons[i] > 0.5 && was.buttons[i] <= 0.5 }
@@ -1062,6 +1098,7 @@ import UIKit
     playReview.cancel()
     gameSurface?.cancelTouches()
     settingsMenu = menu
+    practice?.suspend()
     gameMenu = nil
     refreshDisconnectKeys()
     menuPrevious = Controls()
@@ -1150,10 +1187,16 @@ import UIKit
     }
     // Reuse the practice game when the mode did not change.
     if let practice {
-      if practiceMode != ControllerMode.saved { startPractice() } else { lcd.practice = practice }
+      if practice.mode != ControllerMode.saved { startPractice() }
+      else {
+        practice.setLabels(pad.labelSet)
+        paintPracticeKeys()
+        lcd.practice = practice
+        practiceLayout()
+      }
     }
     if bay.active { bay.refresh() }
-    if currentKind == "entry" { pad.attract = true }
+    if currentKind == "entry", practice == nil { pad.attract = true }
     view.setNeedsLayout()
   }
 
@@ -1247,9 +1290,11 @@ import UIKit
   }
   /// One tap back to a computer this phone remembers.
   func connect(_ computer: RememberedComputer) {
+    stopPractice()
     playReview.reset()
     VisitLog.shared.trying(.again, desktop: true)
     joinPending = true
+    refreshDisconnectKeys()
     do {
       if let secret = ComputerStore.secret(for: computer.id) { feedbackPlayer.connect(try Pairing(remembered: computer, secret: secret)) }
       try session.connect(to: computer, name: nameField.text ?? "Player")
@@ -1258,6 +1303,8 @@ import UIKit
       currentKey = ""
       if bay.active { bay.say(tr("CONNECTING TO {0}", computer.name), seconds: 3, names: [computer.name]) }
     } catch {
+      joinPending = false
+      refreshDisconnectKeys()
       session.showIssue(.make("S3"))
       Theme.warning()
     }
@@ -1393,6 +1440,7 @@ import UIKit
     if presentedViewController != nil { dismiss(animated: false) { go() } } else { go() }
   }
   func join(_ raw: String, method: String = "link") {
+    stopPractice()
     playReview.reset()
     let pairing: Pairing
     do { pairing = try Pairing(raw) } catch {
@@ -1408,11 +1456,13 @@ import UIKit
       !ControllerSession.skipsNamePrompt(raw) {
       VisitLog.shared.trying(way, desktop: desktop, asks: true)
       pendingNameJoin = (raw,method)
+      refreshDisconnectKeys()
       presentJoinNameIfNeeded()
       return
     }
     VisitLog.shared.trying(way, desktop: desktop)
     joinPending = true
+    refreshDisconnectKeys()
     do {
       feedbackPlayer.connect(try Pairing(raw))
       try session.join(raw, name: nameField.text ?? "Player", method: method)
@@ -1421,6 +1471,8 @@ import UIKit
       UserDefaults.standard.set(nameField.text, forKey: "player-name")
       currentKey = ""
     } catch {
+      joinPending = false
+      refreshDisconnectKeys()
       session.showIssue(.make("S2"))
       Theme.warning()
     }
@@ -1461,6 +1513,7 @@ import UIKit
       }
       remote.onCenter = { [weak self, weak remote] in
         guard let self, let remote else { return }
+        if let practice { practice.center(); return }
         let event = remoteMotion.center(at: ProcessInfo.processInfo.systemUptime*1000)
         session.controls.axes[2] = 0; session.controls.axes[3] = 0
         let display = remoteMotion.display
@@ -1650,14 +1703,7 @@ import UIKit
   }
   private func frame(_ type: String, _ f: [String: Any]) {
     if type == "welcome" {
-      // A real game takes over from practice.
-      if practice != nil {
-        stopPracticeTimer()
-        practice = nil
-        pad.selectCloses = false
-        pad.screen.practice = nil
-        surface?.screen.practice = nil
-      }
+      stopPractice(returnHome: false)
       pad.linkStatus = session.linkStatus
       session.submitEntitlement(Purchases.shared.proof)
       reportMotionState()
@@ -1687,6 +1733,7 @@ import UIKit
     if type == "feedback-catalog" { feedbackPlayer.register(f["entries"]) }
   }
   func render(_ incoming: [String: Any], receipt: Bool = true) {
+    stopPractice(returnHome: false)
     // The desktop app's own words (its deck, trackpad, keyboard and hints) in the phone's language.
     let desk = DesktopWords.localized(incoming), v = desk.view
     if receipt {
@@ -2500,15 +2547,10 @@ import UIKit
   private func settingRows() -> [LCDMenu.Row] {
     let onOff = { (on: Bool) in on ? tr("On") : tr("Off") }
     var rows: [LCDMenu.Row] = [], top: [LCDMenu.Row] = []
-    // The ways in and out come first, under no heading: end practice or leave what you are
-    // connected to, then scan. Before a game the rows the home's old list had follow (Kaan,
-    // 18 Dec 2026: the menu was hard to find a way through).
-    if practice != nil {
-      top.append(LCDMenu.Row(title: "End practice", tone: .danger, help: "Stop the practice game and go back.") { [weak self] _ in
-        self?.closeSettings()
-        self?.stopPractice()
-      })
-    }
+    // The ways in and out come first, under no heading: leave what you are connected to, then
+    // scan. Before a game the rows the home's old list had follow (Kaan, 18 Dec 2026: the menu
+    // was hard to find a way through). Practice has its own keys, PRACTICE and BACK, and no row
+    // here (Kaan, 31 Dec 2026).
     if currentKind != "entry" {
       var disconnect = LCDMenu.Row(title: "Disconnect from " + connectedName, tone: .danger, help: "Leave this game or computer and go back to pairing.", adjustable: false) { [weak self] _ in
         self?.closeSettings()
@@ -2539,11 +2581,6 @@ import UIKit
       if computers > 0 {
         top.append(LCDMenu.Row(title: "My computers", value: { "\(ComputerStore.all().count)" }, help: "Computers this phone remembers: play or forget them.", adjustable: false) { [weak self] _ in self?.showComputers() })
       }
-      top.append(LCDMenu.Row(title: "Practice", help: "A little game on the LCD, to try the controller before you join one.") { [weak self] _ in
-        self?.closeSettings()
-        self?.startPractice()
-      })
-      top.append(LCDMenu.Row(title: "Play computer games", help: "Controller+ for Mac, Windows and Linux · controller.plus/downloads") { [weak self] _ in self?.showSupport(.contact) })
     }
     // Pro right above the first setting, where the cursor starts: impossible to miss.
     rows.append(LCDMenu.Row(title: "Language", value: { L10n.nativeName(L10n.tag) }, adjustable: false) { [weak self] _ in self?.showLanguage() })
@@ -2855,7 +2892,7 @@ import UIKit
     panel.onFinish = { [weak self, weak panel] raw in
       guard let self, let pending = pendingNameJoin else { return }
       pendingNameJoin = nil
-      guard let raw else { VisitLog.shared.left(); panel?.dismiss(animated:true); return }
+      guard let raw else { refreshDisconnectKeys(); VisitLog.shared.left(); panel?.dismiss(animated:true); return }
       let name = PlayerName.clean(raw)
       UserDefaults.standard.set(name,forKey:"player-name"); nameField.text = name
       panel?.dismiss(animated:true) { [weak self] in self?.join(pending.raw,method:pending.method) }
@@ -2926,6 +2963,10 @@ import UIKit
   }
   private func refreshDisconnectKeys() {
     pad.disconnects = disconnectAvailable
+    bay.offersPractice = canPractice && settingsMenu == nil && practice == nil
+    let action = bay.offersPractice ? bay.onPractice : nil
+    pad.practiceKey.open = surface == nil ? action : nil
+    surface?.practiceKey.open = action
     pad.scansOnSelect = currentKind == "entry" && !session.ready && settingsMenu == nil && practice == nil
     gameSurface?.disconnects = disconnectAvailable
     surfaceStatus.disconnects = disconnectAvailable
@@ -3199,8 +3240,8 @@ import UIKit
     playReview.pause()
     inputPaused = true
     refreshLookTilt()
-    practiceControls = Controls()
-    practicePrevious = Controls()
+    practice?.suspend()
+    bay.hold()
     cover.isHidden = false
     currentKey = ""
     pad.reset()
@@ -3211,6 +3252,7 @@ import UIKit
   }
   @objc private func active() {
     inputPaused = false
+    bay.touched()
     defer { refreshLookTilt() }
     if surface?.mode == .remote { remoteMotion.setPaused(false) }
     resendThrottle()
@@ -3345,6 +3387,7 @@ import UIKit
     remoteMotion.restart()
     session.controls.motion = nil
     guard RemoteSettings.motionEnabled else {
+      practice?.center()
       remoteMotion.setPaused(true)
       (surface as? RemoteView)?.motionStatus = .off
       session.clearMotionIssue(); session.sendInput(force:true)
@@ -3378,7 +3421,14 @@ import UIKit
       if !events.isEmpty {
         Task { @MainActor in
           guard let self, self.remoteMotionEpoch == epoch, !self.inputPaused, self.presentedViewController == nil, self.surface?.mode == .remote else { return }
-          for event in events { self.session.event(event.name, event.payload); (self.surface as? RemoteView)?.gesture(event) }
+          for event in events {
+            if let game = self.practice {
+              if self.settingsMenu == nil, event.name == "swing" { game.swing(power: event.payload["power"] as? Double ?? 0) }
+            } else {
+              self.session.event(event.name, event.payload)
+              (self.surface as? RemoteView)?.gesture(event)
+            }
+          }
         }
       }
     } }
@@ -3398,6 +3448,7 @@ import UIKit
       guard let fresh = display.output, now*1000-fresh.t < 1_200 else {
         if now-self.remoteMotionBegan > 1.2 {
           self.remoteMotion.pause()
+          if remote.hasMotion { self.practice?.center() }
           remote.motionStatus = .stale
           if self.session.controls.motion != nil {
             self.session.controls.motion = nil; self.session.controls.axes[2] = 0; self.session.controls.axes[3] = 0; self.session.sendInput(force:true)
@@ -3407,6 +3458,12 @@ import UIKit
       }
       guard let output = display.output, output.t != self.lastRemoteSample else { return }
       self.lastRemoteSample = output.t
+      if let game = self.practice {
+        if let gravity = self.motionSamples.latest.data?.gravity {
+          game.tilt(gravity, orientation: self.view.window?.windowScene?.interfaceOrientation ?? .portrait)
+        }
+        return
+      }
       self.session.controls.axes[2] = output.pointer[0]; self.session.controls.axes[3] = output.pointer[1]
       self.session.controls.motion = output.motion
       if self.touchingController { self.played(self.session.controls) }

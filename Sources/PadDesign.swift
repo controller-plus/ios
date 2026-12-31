@@ -110,7 +110,7 @@ struct CompactPad: Equatable {
 struct PadLayout: Equatable {
   /// classic and complete are the playing pads; console is the big-screen shape the controller
   /// takes while a menu is open.
-  enum Kind: Equatable { case classic, complete, console, compact }
+  enum Kind: Equatable { case classic, complete, console, compact, practice }
   /// Where L2 and R2 sit on the dual-stick pad: inside the shell beside the screen (the default,
   /// hard to press by accident), along the top edge next to L and R, or not at all.
   enum Triggers: String, CaseIterable { case inner, stacked, off
@@ -201,6 +201,7 @@ struct PadLayout: Equatable {
   }
   /// Whether the pad has a D-pad (the stick pad puts its stick where the D-pad would be).
   var hasDpad: Bool { parts == nil && (leftStick == nil || kind == .complete) }
+  var hasShoulders: Bool { ![.console, .compact, .practice].contains(kind) && parts?.shoulderRow != "none" }
 
   static func compact(_ config: CompactPad, screen s: ScreenFit) -> PadLayout {
     let g = ControllerGeometry.compact(width: s.size.width, height: s.size.height, side: s.side, bottom: s.bottom,
@@ -549,6 +550,10 @@ struct PadLayout: Equatable {
       return ControllerGeometry.compact(width: size.width, height: size.height, side: screen.side, bottom: screen.bottom,
         positions: CompactPad.faceIDs.indices.filter { compact.labels[CompactPad.faceIDs[$0]] != nil }).positions
     }
+    if twoButtons && kind == .practice {
+      return [nil, CGPoint(x: face.x + twoButtonOffsets.width, y: face.y - twoButtonOffsets.height),
+        CGPoint(x: face.x - twoButtonOffsets.width, y: face.y - twoButtonOffsets.height), nil]
+    }
     if twoButtons {
       return [nil, CGPoint(x: face.x + twoButtonOffsets.width, y: face.y - twoButtonOffsets.height),
         CGPoint(x: face.x - twoButtonOffsets.width, y: face.y + twoButtonOffsets.height), nil]
@@ -558,7 +563,7 @@ struct PadLayout: Equatable {
       CGPoint(x: face.x, y: face.y + faceSpread), CGPoint(x: face.x - faceSpread, y: face.y),
     ]
   }
-  var faceButtonRadius: CGFloat { twoButtons ? faceRadius * 1.18 : faceRadius }
+  var faceButtonRadius: CGFloat { twoButtons && kind != .practice ? faceRadius * 1.18 : faceRadius }
 
   /// The body: the two grips joined by a gently dipped bridge and a gently arched waist, or the
   /// menu's rounded handheld. Outer quarters are ellipse arcs (the tangent constant k); the bridge
@@ -716,7 +721,7 @@ struct PadLayout: Equatable {
     for (i, c) in facePositions.enumerated() { if let c { let r = faceButtonRadius; out[CompactPad.faceIDs[i]] = CGRect(x:c.x-r*0.9,y:c.y+r+7,width:r*1.8,height:18) } }
     if hasDpad { out["dpad"] = CGRect(x:dpad.x-70,y:dpad.y+(kind == .complete ? -dpadRecess-25 : dpadRecess+8),width:140,height:16) }
     for (i,c) in [leftStick,rightStick].enumerated() { if let c { out[i == 0 ? "stick.left" : "stick.right"] = CGRect(x:c.x-75,y:c.y+(i == 1 ? -stickWell-25 : stickWell+8),width:150,height:16) } }
-    if kind != .compact && kind != .console {
+    if hasShoulders {
       for left in [true,false] {
         let c = shoulderLabel(left:left,trigger:false), side = left ? "left" : "right", x = c.x+(left ? 24 : -104)
         let y = max(bridgeY(left:left,x:x),bridgeY(left:left,x:x+80))+6
@@ -1205,7 +1210,7 @@ extension PadLayout {
       for (key, isSelect, shown) in [(select, true, hasSelect), (start, false, hasStart)] where shown {
         // The key in its well, and the widest name it prints (SCAN QR, ENTER CODE...) along its lean.
         out.append(.capsule(key, pillLength + 6, pillThickness + 6, pillAngle))
-        let names: [(String, CGFloat)] = isSelect ? [(tr("SELECT"), keyNameSize), (tr("SCAN QR"), keyNameSize), (tr("CLOSE"), keyNameSize), (tr("DISCONNECT"), 9)]
+        let names: [(String, CGFloat)] = isSelect ? [(tr("SELECT"), keyNameSize), (tr("SCAN QR"), keyNameSize), (tr("BACK"), keyNameSize), (tr("DISCONNECT"), 9)]
           : [(tr("START"), keyNameSize), (tr("ENTER CODE"), keyNameSize)]
         var w: CGFloat = 0, h: CGFloat = 0
         for (name, size) in names {
@@ -1217,7 +1222,7 @@ extension PadLayout {
       out.append(.circle(menu, menuRadius + 3))
       ink(Paint.glyphs(tr("MENU"), font: Paint.rounded(keyNameSize, .bold), center: CGPoint(x: menu.x, y: menu.y + menuRadius + (kind == .complete ? 11 : 13)), tracking: 0.5, fit: menuRadius * 2 + 24))
     }
-    if kind != .compact && kind != .console && grips.count == 2 {
+    if hasShoulders && grips.count == 2 {
       for left in [true, false] {
         for trigger in triggers ? [false, true] : [false] {
           ink(Paint.glyphs((left ? "L" : "R") + (trigger ? "2" : ""), font: Paint.rounded(shoulderLabelSize(left: left, trigger: trigger), .black), center: shoulderLabel(left: left, trigger: trigger)))

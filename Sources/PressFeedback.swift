@@ -52,6 +52,40 @@ enum PressFeedback {
   private var next = 0
   private var buffers: [String: AVAudioPCMBuffer] = [:]
   private var built = false
+  private var practicePlayers: [AVAudioPlayerNode] = []
+  private var practiceNext = 0
+
+  // A run of key clicks must never cut a game's sounds short, or vice versa.
+  func playPractice(_ id: Int32) {
+    #if DEBUG && targetEnvironment(simulator)
+    if ProcessInfo.processInfo.arguments.contains("--capture") { return }
+    #endif
+    if practicePlayers.isEmpty {
+      for _ in 0..<4 {
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        player.volume = 0.35
+        practicePlayers.append(player)
+      }
+    }
+    if !engine.isRunning { prepare() }
+    let key = "practice.\(id)"
+    if buffers[key] == nil {
+      let rate = Int32(format.sampleRate)
+      guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)),
+            let samples = buffer.floatChannelData?[0] else { return }
+      buffer.frameLength = AVAudioFrameCount(pk_sound_render(id, samples, rate, rate))
+      buffers[key] = buffer
+    }
+    guard engine.isRunning, let buffer = buffers[key] else { return }
+    let player = practicePlayers[practiceNext]
+    practiceNext = (practiceNext + 1) % practicePlayers.count
+    player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+    if !player.isPlaying { player.play() }
+  }
+
+  func stopPractice() { practicePlayers.forEach { $0.stop() } }
 
   private init() {
     NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in

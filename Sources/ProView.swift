@@ -53,7 +53,7 @@ final class ProView: UIView {
     wordmark.accessibilityTraits = .header; wordmark.accessibilityLabel = "Controller+ Pro"
     badge.text = "★ PRO"; badge.textColor = .hex("#2a1d00"); badge.backgroundColor = Self.amber
     badge.textAlignment = .center; badge.layer.cornerRadius = 7; badge.clipsToBounds = true; badge.isAccessibilityElement = false
-    closeKey.setImage(UIImage(systemName:"xmark",withConfiguration:UIImage.SymbolConfiguration(pointSize:17,weight:.bold)),for:.normal)
+    closeKey.setImage(UIImage(systemName:"arrow.uturn.backward",withConfiguration:UIImage.SymbolConfiguration(pointSize:17,weight:.bold)),for:.normal)
     closeKey.tintColor = Self.ink; closeKey.backgroundColor = .hex("#e6e2d6")
     closeKey.layer.borderWidth = 1; closeKey.layer.borderColor = UIColor.hex("#cbc4b1").cgColor
     closeKey.accessibilityIdentifier = "pro-close"; closeKey.accessibilityLabel = tr("Close")

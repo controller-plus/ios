@@ -166,6 +166,7 @@ final class ControllerPad: UIView {
   #endif
   var twoButtons = false { didSet { if oldValue != twoButtons { reset(); rebuild() } } }
   var analog = false { didSet { if oldValue != analog { reset(); rebuild() } } }
+  var practiceSticks: Bool? { didSet { if oldValue != practiceSticks { reset(); rebuild() } } }
   /// While a menu is open the controller becomes a wide handheld with a big screen.
   var console = false { didSet { if oldValue != console { reset(); rebuild() } } }
   /// The list on that screen is a game's own: the keys go to the game.
@@ -200,7 +201,7 @@ final class ControllerPad: UIView {
   /// Before a game is joined the face buttons light up in turn, like an arcade attract loop.
   var attract = false { didSet { if oldValue != attract { configureAttract() }; mirror?.attract = attract } }
   var onInput: ((Controls) -> Void)?
-  /// While practising SELECT is the way out: it turns red and reads CLOSE (on every mode).
+  /// While practising SELECT is the way out: it turns red and reads BACK (on every mode).
   var selectCloses = false { didSet { if oldValue != selectCloses { select.setNeedsDisplay() }; mirror?.selectCloses = selectCloses } }
   var disconnects = false { didSet { if oldValue != disconnects { select.setNeedsDisplay(); buildAccessibility() }; mirror?.disconnects = disconnects } }
   /// Before a game is joined SELECT is the SCAN QR key (lit lime, the only light breathing on the
@@ -271,11 +272,12 @@ final class ControllerPad: UIView {
   }
   /// The LCD built into the body.
   let screen = LCDScreen()
+  let practiceKey = PracticeKey(.pad)
   private(set) var theme = PadTheme.classic
   private(set) var layout = PadLayout.make(complete: false, twoButtons: false, analog: false)
   /// The screen the controller fills (design size, scale, the edges controls keep clear of).
   private var fit = ScreenFit()
-  private var scale: CGFloat { fit.scale }
+  private var scale: CGFloat { layout.screen.scale }
   /// Design units to points: the scale, and on a screen squarer than 16:9 the centred canvas's
   /// offset from the top (0 on phones).
   private var mapping: CGAffineTransform { CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: 0, ty: fit.offset) }
@@ -297,7 +299,7 @@ final class ControllerPad: UIView {
   /// The flaps behind the shell, back to front: the bumpers, and behind them the triggers when
   /// those are stacked above.
   private func flaps() -> [(left: Bool, trigger: Bool)] {
-    guard ![.console, .compact].contains(layout.kind), layout.parts?.shoulderRow != "none" else { return [] }
+    guard layout.hasShoulders else { return [] }
     return (layout.triggers && layout.triggerStyle == .stacked ? [true, false] : [false]).flatMap { trigger in [(left: true, trigger: trigger), (left: false, trigger: trigger)] }
   }
   private func flapHeld(left: Bool, trigger: Bool) -> Bool { pressed.buttons[(left ? 4 : 5) + (trigger ? 2 : 0)] > 0.5 }
@@ -392,6 +394,9 @@ final class ControllerPad: UIView {
     pressLight.zPosition = PadStack.pressLight
     layer.addSublayer(pressLight)
     addSubview(screen)
+    addSubview(practiceKey)
+    practiceKey.visibilityChanged = { [weak self] in self?.rebuild() }
+    screen.practiceKeyDirection = { .up(0.5) }
     screen.scanKeyDirection = { [weak self] in self?.scanToward ?? .none }
     screen.homeKey = { [weak self] in self?.playKey }
     screen.layer.zPosition = 4
@@ -429,7 +434,7 @@ final class ControllerPad: UIView {
     var triggers: Bool, innerTriggers: Bool, shoulders: Bool, dpad: Bool, faces: [Bool], sticks: [Bool], pro: Bool, parts: [String] = [], links = false, menu = true
     init(_ l: PadLayout) {
       triggers = l.triggers; innerTriggers = l.triggerStyle == .inner
-      shoulders = ![.console, .compact].contains(l.kind) && l.parts?.shoulderRow != "none"
+      shoulders = l.hasShoulders
       parts = l.parts?.controls.map(\.id) ?? []
       dpad = l.leftStick == nil || l.kind == .complete
       faces = (0..<4).map { l.facePositions[$0] != nil }
@@ -476,7 +481,7 @@ final class ControllerPad: UIView {
     partLayers = [:]; partDrawn = [:]
     // Shoulders sit behind the body and peek over the grips (top triggers behind them).
     triggers = layout.triggers ? [true, false].map { left in part(layout.triggerStyle == .inner ? 2 : -2) { [weak self] ctx in self?.paintShoulder(ctx, left: left, trigger: true) } } : []
-    shoulders = [.console, .compact].contains(layout.kind) || layout.parts?.shoulderRow == "none" ? [] : [true, false].map { left in part(-1) { [weak self] ctx in self?.paintShoulder(ctx, left: left, trigger: false) } }
+    shoulders = !layout.hasShoulders ? [] : [true, false].map { left in part(-1) { [weak self] ctx in self?.paintShoulder(ctx, left: left, trigger: false) } }
     if let parts = layout.parts {
       // Buttons from the top row down, so a cap always covers the shadow of the one above it.
       let buttons = parts.controls.filter { $0.kind == .button }.sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
@@ -499,10 +504,13 @@ final class ControllerPad: UIView {
   }
   private func makeLayout() -> PadLayout {
     if console { return PadLayout.console(screen:fit,portrait:ControllerMode.saved == .remote && bounds.height > bounds.width,game:gameConsole) }
-    return ownLayout()
+    if let practiceSticks {
+      return PadLayout.practice(screen: fit, dpr: traitCollection.displayScale, sticks: practiceSticks, acceptEast: !labelSet.confirmsAtBottom)
+    }
+    return ownLayout(fit)
   }
   /// The gamepad's own layout, also while the menu's hardware is on the screen.
-  private func ownLayout() -> PadLayout {
+  private func ownLayout(_ fit: ScreenFit) -> PadLayout {
     if let parts, let l = PadLayout.parts(parts.choice, compactBody: parts.compactBody, start: parts.start, screen: fit) { return l }
     if let compact { return PadLayout.compact(compact, screen: fit) }
     return PadLayout.make(complete: completeControls, twoButtons: twoButtons && !completeControls, analog: analog && !completeControls, screen: fit)
@@ -573,6 +581,9 @@ final class ControllerPad: UIView {
       case .stick: place(partLayers[c.id], CGRect(x: c.center.x - c.radius!, y: c.center.y - c.radius!, width: c.radius! * 2, height: c.radius! * 2), pad: 26)
       }
     }
+    if !practiceKey.isHidden {
+      practiceKey.place(in: layout.cartridge.applying(m), scale: scale, theme: theme)
+    }
     place(select, keyBox(select: true), pad: 8)
     place(start, keyBox(select: false), pad: 8)
     let mr = layout.menuRadius
@@ -609,8 +620,8 @@ final class ControllerPad: UIView {
     fx.frame = bounds
     finishFX.frame = bounds
     showGlow()
-    let glass = layout.lcd.insetBy(dx: 12, dy: 12)
-    screen.frame = glass.applying(m).integral
+    let glass = layout.glass.applying(m)
+    screen.frame = layout.kind == .practice ? glass : glass.integral
     configureFX()
     configureAttract()
     configureLight()
@@ -681,7 +692,7 @@ final class ControllerPad: UIView {
       recess(ctx, well, t.dpadRecess, depth: 1)
     }
     let dish = CGPath(ellipseIn: CGRect(x: layout.face.x - layout.faceDish, y: layout.face.y - layout.faceDish, width: layout.faceDish * 2, height: layout.faceDish * 2), transform: nil)
-    recess(ctx, dish, t.dish, depth: 1)
+    if layout.kind != .practice || layout.rightStick == nil { recess(ctx, dish, t.dish, depth: 1) }
     let f = layout.facePositions, r = layout.faceButtonRadius
     let pairs: [(CGPoint, CGPoint)] = layout.kind == .compact ? [] : layout.twoButtons ? [(f[2]!, f[1]!)] : [(f[3]!, f[0]!), (f[2]!, f[1]!)]
     if layout.kind == .compact {
@@ -711,7 +722,7 @@ final class ControllerPad: UIView {
     let bezel = CGPath(roundedRect: layout.lcd, cornerWidth: 18, cornerHeight: 18, transform: nil)
     Paint.linear(ctx, bezel, [t.bezel.shade(0.25), t.bezel, t.bezel.shade(-0.25)], from: CGPoint(x: 0, y: layout.lcd.minY), to: CGPoint(x: 0, y: layout.lcd.maxY), locations: [0, 0.4, 1])
     Paint.inner(ctx, bezel, offset: CGSize(width: 0, height: 3), blur: 4, color: UIColor.black.withAlphaComponent(0.6), keep: true)
-    let glass = CGPath(roundedRect: layout.lcd.insetBy(dx: 12, dy: 12), cornerWidth: 6, cornerHeight: 6, transform: nil)
+    let glass = CGPath(roundedRect: layout.glass, cornerWidth: 6, cornerHeight: 6, transform: nil)
     ctx.addPath(glass)
     ctx.setFillColor(t.lcdBack.cgColor)
     ctx.fillPath()
@@ -1145,17 +1156,6 @@ final class ControllerPad: UIView {
   }
   /// Button index for a face position (north, east, south, west).
   private func faceIndex(_ position: Int) -> Int { [3, 1, 0, 2][position] }
-  /// The face and D-pad buttons this gamepad has: what practice may ask for.
-  var playableButtons: Set<Int> {
-    let own = ownLayout()
-    guard let built = own.parts else {
-      return Set((0..<4).filter { own.facePositions[$0] != nil }.map(faceIndex)).union(own.hasDpad ? Set(12...15) : [])
-    }
-    return built.controls.reduce(into: Set<Int>()) { all, c in
-      if c.kind == .dpad { if c.control.sends == "dpad" { all.formUnion(12...15) } }
-      else if c.kind == .button, let i = StandardControls.index(c.control.sends) { all.insert(i) }
-    }
-  }
   /// A compact pad's button carries the game's own name, as written. Any other face button
   /// carries its letter or shape.
   private func faceLegend(_ position: Int) -> FaceLegend {
@@ -1251,7 +1251,7 @@ final class ControllerPad: UIView {
     return path.boundingBoxOfPath.union(CGRect(x: at.x - 48, y: at.y - 22, width: 96, height: 44))
   }
   /// SELECT or START: a rubber key, its name printed straight below it along its lean. While
-  /// practising SELECT is the way out: it turns red, shows an X and reads CLOSE.
+  /// practising SELECT is the way out: it turns red, shows an arrow back and reads BACK.
   private func paintKey(_ ctx: CGContext, select isSelect: Bool) {
     guard isSelect ? layout.hasSelect : layout.hasStart else { return }
     let c = isSelect ? layout.select : layout.start, path = isSelect ? layout.selectPath : layout.startPath
@@ -1263,26 +1263,15 @@ final class ControllerPad: UIView {
     let entering = !isSelect && scansOnSelect && layout.kind != .console
     paintRubber(ctx, path, pressed: down, tint: closing ? UIColor.hex("#d93a3f") : scanning ? Kit.scanLime : nil)
     if scanning { Kit.scanCap(ctx, path, center: c, thickness: layout.pillThickness, angle: layout.pillAngle, down: down) }
-    if closing {
-      let s = layout.pillThickness * 0.2, x = CGMutablePath()
-      x.move(to: CGPoint(x: c.x - s, y: c.y - s + (down ? 1 : 0)))
-      x.addLine(to: CGPoint(x: c.x + s, y: c.y + s + (down ? 1 : 0)))
-      x.move(to: CGPoint(x: c.x + s, y: c.y - s + (down ? 1 : 0)))
-      x.addLine(to: CGPoint(x: c.x - s, y: c.y + s + (down ? 1 : 0)))
-      ctx.addPath(x)
-      ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.95).cgColor)
-      ctx.setLineWidth(3.2)
-      ctx.setLineCap(.round)
-      ctx.strokePath()
-    }
-    let word = isSelect && disconnects ? tr("DISCONNECT") : closing ? tr("CLOSE") : scanning ? tr("SCAN QR") : entering ? tr("ENTER CODE") : (isSelect ? tr("SELECT") : tr("START"))
+    if closing { Kit.leaveMark(ctx, center: c, size: layout.pillThickness * 0.27, disconnects: disconnects, down: down) }
+    let word = isSelect && disconnects ? tr("DISCONNECT") : closing ? tr("BACK") : scanning ? tr("SCAN QR") : entering ? tr("ENTER CODE") : (isSelect ? tr("SELECT") : tr("START"))
     // Printed flat on the plastic in one ink, all at one size, below the key's well along its lean
     // (Kaan, 18 Dec 2026: the embossed names had "a weird effect").
     let at = layout.labelCenter(below: c, gap: layout.nameGap)
     var move = CGAffineTransform(translationX: at.x, y: at.y).rotated(by: layout.pillAngle * .pi / 180)
     let size: CGFloat = isSelect && disconnects ? 9 : layout.keyNameSize
     if let placed = Paint.glyphs(word, font: Paint.rounded(size, .bold), center: .zero, tracking: 0.5, fit: 66).copy(using: &move) {
-      printName(ctx, placed, theme.print)  // the key turns red for CLOSE and DISCONNECT; red print vanished on dark and mid-tone finishes
+      printName(ctx, placed, theme.print)  // the key turns red for BACK and DISCONNECT; red print vanished on dark and mid-tone finishes
     }
   }
   private func paintRubber(_ ctx: CGContext, _ path: CGPath?, pressed down: Bool, tint: UIColor? = nil) {
@@ -1632,7 +1621,7 @@ final class ControllerPad: UIView {
     if layout.triggers && layout.triggerStyle == .inner {
       for left in [true, false] where layout.innerTriggerPath(left: left).boundingBoxOfPath.insetBy(dx: -10, dy: -10).contains(p) { return .button(left ? 6 : 7) }
     }
-    guard layout.kind != .console && layout.kind != .compact else { return nil }
+    guard layout.hasShoulders else { return nil }
     // Shoulders and top triggers: over the grips' tops, generous toward the edges.
     for left in [true, false] {
       if layout.triggers && layout.triggerStyle == .stacked, layout.shoulderHit(left: left, trigger: true).contains(p) { return .button(left ? 6 : 7) }
@@ -2121,12 +2110,12 @@ final class ControllerPad: UIView {
     }
     if layout.hasSelect {
       let e = AccessibleButton(accessibilityContainer:self)
-      e.accessibilityLabel = disconnects ? tr("Disconnect") : scansOnSelect ? tr("Scan QR code") : tr("Select")+(captions["menu.select"].map { ", "+$0 } ?? "")
+      e.accessibilityLabel = selectCloses && !console ? tr("Back") : disconnects ? tr("Disconnect") : scansOnSelect ? tr("Scan QR code") : tr("Select")+(captions["menu.select"].map { ", "+$0 } ?? "")
       e.accessibilityIdentifier = "menu.select"; e.accessibilityTraits = .button
       e.accessibilityFrameInContainerSpace = layout.menuHit(8).applying(mapping)
       e.action = { [weak self] in self?.accessiblePress(8) }; elements.append(e)
     }
-    if layout.kind != .compact && layout.kind != .console && layout.parts?.shoulderRow != "none" {
+    if layout.hasShoulders {
       for (i,id) in ["shoulder.left","shoulder.right","trigger.left","trigger.right"].enumerated() where i < 2 || layout.triggers {
         let left = i%2 == 0, trigger = i >= 2, e = AccessibleButton(accessibilityContainer:self)
         e.accessibilityLabel = (trigger ? (left ? "L2" : "R2") : (left ? "L" : "R"))+(captions[id].map { ", "+$0 } ?? "")
@@ -2135,7 +2124,10 @@ final class ControllerPad: UIView {
         e.action = { [weak self] in self?.accessiblePress(4+i) }; elements.append(e)
       }
     }
-    accessibilityElements = elements + [screen]
+    var all: [Any] = elements
+    if !practiceKey.isHidden { all.append(practiceKey) }
+    all.append(screen)
+    accessibilityElements = all
   }
 }
 

@@ -16,7 +16,7 @@ final class FlightView: DrawnSurface, ControlSurface {
 
   override var playKey: LCDKey? {
     guard labelSet.confirmsAtBottom else { return super.playKey }
-    return LCDKey(mark: .legend(flightAction), cap: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], ink: theme.mixed ? theme.labels[1] : .white)
+    return LCDKey(mark: .legend(flightAction), cap: .hex("#b91d27"), ink: .hex("#f5e6e2"))
   }
   var mode: ControllerMode { .flight }
 
@@ -50,6 +50,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   /// stands clear of the dish and of the console's edge by the same gap.
   private var fireC: CGPoint { CGPoint(x: (dish.maxX + pods[1].maxX) / 2, y: bow.mid) }
   private let fireR: CGFloat = 58
+  private var fireMount: CGFloat { fireR + 16 }
   /// B X Y stand in a bow, the middle one halfway. In a short window they get smaller and never touch.
   private var bow: (top: CGFloat, mid: CGFloat, low: CGFloat, keyR: CGFloat) {
     let top = max(192, 200 + dy + keyShift), low = 408 + dy + keyShift
@@ -65,6 +66,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   private var dish: CGRect { CGRect(x: keys[1].c.x - keyR - 6, y: keys[0].c.y - keyR - 6, width: (keyR + 6) * 2 + 26, height: keys[2].c.y - keys[0].c.y + (keyR + 6) * 2) }
   /// A game's own big buttons: beside the throttle, and on the whole console under the right thumb.
   private var bigKeys: [[BigKey]] {
+    if let practiceLayout { return practiceLayout.keys }
     guard let cockpit else { return [] }
     let b = (hardware.maxY - 136) / 2 - 8, right = podW - 20
     return [BigKey.places(cockpit.left, in: crossC, a: dishR, b: b, left: true),
@@ -76,8 +78,8 @@ final class FlightView: DrawnSurface, ControlSurface {
     guard cockpit != nil else { return (hardware.minX + podW + 10, console - 200) }
     return (pods[0].maxX + 10, (pods.count > 1 ? pods[1].minX : hardware.maxX) - 10)
   }
-  private var plateSize: CGFloat { min(300, max(160, room.max - room.min)) }
-  private var centre: CGPoint { CGPoint(x: (room.min + room.max) / 2, y: 292 + dy) }
+  private var plateSize: CGFloat { practiceLayout?.plate.width ?? (min(300, max(160, room.max - room.min))) }
+  private var centre: CGPoint { if let p = practiceLayout?.plate { return CGPoint(x: p.midX, y: p.midY) }; return CGPoint(x: (room.min + room.max) / 2, y: 292 + dy) }
   private var ball: CGFloat { plateSize * 0.44 }
   /// The instrument is drawn for a plate of 300. On a smaller one its ring, screws, ladder and
   /// aircraft shrink with it, so nothing stands over the edge.
@@ -89,22 +91,23 @@ final class FlightView: DrawnSurface, ControlSurface {
     ctx.restoreGState()
   }
   private var plate: CGRect { CGRect(x: centre.x - plateSize / 2, y: centre.y - plateSize / 2, width: plateSize, height: plateSize) }
-  private var hood: CGRect { cockpit == nil ? CGRect(x: cx - 170, y: 8, width: 340, height: 120) : dash.hood }
+  private var hood: CGRect { practiceLayout?.display.bezel ?? (cockpit == nil ? CGRect(x: cx - 170, y: 8, width: 340, height: 120) : dash.hood) }
   /// The glareshield: one module across the top, its wings ending in rounded corners inside the screen.
   private var wings: CGRect { CGRect(x: hardware.minX, y: 32, width: hardware.width, height: 96) }
-  private var bezelRect: CGRect { cockpit == nil ? CGRect(x: cx - 138, y: 37, width: 276, height: 82) : CGRect(x: hood.minX + 20, y: 37, width: hood.width - 40, height: 82) }
-  private var glass: CGRect { bezelRect.insetBy(dx: 10, dy: 8) }
+  private var bezelRect: CGRect { practiceLayout?.display.bezel ?? (cockpit == nil ? CGRect(x: cx - 138, y: 37, width: 276, height: 82) : CGRect(x: hood.minX + 20, y: 37, width: hood.width - 40, height: 82)) }
+  private var glass: CGRect { practiceLayout?.display.glass ?? (bezelRect.insetBy(dx: 10, dy: 8)) }
   /// The dash row, as on any controller: MENU and SELECT on the left, START and LEVEL on the right.
   /// A game's own dash has MENU and LEVEL on the left and START alone on the right.
-  private var menuC: CGPoint { cockpit == nil ? CGPoint(x: cx - 260, y: 70) : dash.menu }
-  private var selectC: CGPoint { CGPoint(x: cx - 192, y: 70) }
-  private var startC: CGPoint { cockpit == nil ? CGPoint(x: cx + 192, y: 70) : dash.start }
-  private var levelC: CGPoint { cockpit == nil ? CGPoint(x: cx + 260, y: 70) : dash.centre }
+  private var menuC: CGPoint { practiceLayout?.menu ?? (cockpit == nil ? CGPoint(x: cx - 260, y: 70) : dash.menu) }
+  private var selectC: CGPoint { practiceLayout?.close ?? (CGPoint(x: cx - 192, y: 70)) }
+  private var startC: CGPoint { practiceLayout?.start ?? (cockpit == nil ? CGPoint(x: cx + 192, y: 70) : dash.start) }
+  private var levelC: CGPoint { practiceLayout?.center ?? (cockpit == nil ? CGPoint(x: cx + 260, y: 70) : dash.centre) }
   private let menuR: CGFloat = 20
   /// The side consoles: separate modules below the glareshield, inside the screen. The throttle
   /// console starts higher, beside the hood; FIRE's starts below it.
   /// A game's own console is as wide as its buttons need; without one on the right there is none.
   private var pods: [CGRect] {
+    if let practiceLayout { return practiceLayout.pods }
     let b = hardware, l = b.minX + podW, r = console - 196
     if let cockpit {
       let left = CGRect(x: b.minX, y: 136, width: cockpit.left.isEmpty ? 104 : podW, height: b.maxY - 136)
@@ -116,9 +119,15 @@ final class FlightView: DrawnSurface, ControlSurface {
   // MARK: State
 
   private var roll = 0.0, pitch = 0.0, tilt: (roll: Double, pitch: Double) = (0, 0), last: (roll: Double, pitch: Double)?
-  private(set) var throttle = 0.0, fireDown = false, keyDown = [false, false, false], levelDown = false, menuDown = false, selectDown = false, startDown = false
+  private(set) var throttle = 0.0, keyDown = [false, false, false], levelDown = false, menuDown = false, selectDown = false
   private var airBrake = 0.0, endDown = [false, false], dirs: Set<Int> = []
   private var held: (touch: ObjectIdentifier, start: CGPoint)?
+  private(set) var fireDown = false {
+    didSet { if oldValue != fireDown { firePart?.set(down: fireDown) } }
+  }
+  private(set) var startDown = false {
+    didSet { if oldValue != startDown { updateStart(startPart, down: startDown) } }
+  }
   private var targets: [ObjectIdentifier: Target] = [:]
   private enum Target: Equatable { case throttle, fire, key(Int), big(Int), end(Int), cross, level, menu, select, start, instrument }
   private var lastStep = 0, blink = false, blinkTimer: Timer?
@@ -130,7 +139,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   private let ballClip = CALayer(), ballMask = CAShapeLayer()
   private var podsPart: PartLayer!, deck: PartLayer!, lamps: PartLayer!, levelPart: PartLayer!, menuPart: PartLayer!, selectPart: PartLayer!, startPart: PartLayer!
   private var platePart: PartLayer!, ballPart: PartLayer!, glassPart: PartLayer!
-  private var leverPart: PartLayer!, firePart: PartLayer!, keyParts: [PartLayer] = [], endParts: [PartLayer] = [], crossPart: PartLayer!
+  private var leverPart: PartLayer!, keyParts: [PartLayer] = [], endParts: [PartLayer] = [], crossPart: PartLayer!
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -141,9 +150,8 @@ final class FlightView: DrawnSurface, ControlSurface {
     levelPart = part(3) { [weak self] ctx in self?.paintLevel(ctx) }
     selectPart = part(3) { [weak self] ctx in guard let self else { return }; self.paintPill(ctx, self.selectC, down: self.selectDown) }
     startPart = part(3) { [weak self] ctx in
-      guard let self else { return }
-      if self.cockpit == nil { self.paintPill(ctx, self.startC, down: self.startDown) }
-      else { CockpitPaint.engineKey(ctx, at: self.startC, word: tr(self.disconnects ? "DISCONNECT" : "START"), down: self.startDown) }
+      guard let self, !self.showsEngineKey else { return }
+      self.paintPill(ctx, self.startC, down: self.startDown)
     }
     menuPart = part(3) { [weak self] ctx in self?.paintMenu(ctx) }
     platePart = part(1) { [weak self] ctx in self?.paintPlate(ctx) }
@@ -153,7 +161,6 @@ final class FlightView: DrawnSurface, ControlSurface {
     ballPart = part(0, in: ballClip) { [weak self] ctx in self?.paintBall(ctx) }
     glassPart = part(4) { [weak self] ctx in self?.paintGlass(ctx) }
     leverPart = part(3) { [weak self] ctx in self?.paintLever(ctx) }
-    firePart = part(3) { [weak self] ctx in self?.paintFire(ctx) }
     keyParts = (0..<3).map { i in part(3) { [weak self] ctx in self?.paintKey(ctx, i) } }
     endParts = (0..<2).map { i in part(3) { [weak self] ctx in self?.paintEnd(ctx, i) } }
     crossPart = part(3) { [weak self] ctx in guard let self else { return }; Kit.cross(ctx, center: self.crossC, arm: self.arm, theme: self.theme, dirs: self.dirs) }
@@ -170,16 +177,24 @@ final class FlightView: DrawnSurface, ControlSurface {
     place(levelPart, CGRect(x: levelC.x - 34, y: levelC.y - 26, width: 68, height: 62), pad: 8)
     place(selectPart, CGRect(x: selectC.x - 40, y: selectC.y - 20, width: 80, height: 52), pad: 8)
     // A game's own flight stick has none of these.
-    for p in [selectPart, crossPart, firePart].compactMap({ $0 }) + keyParts + endParts { p.isHidden = cockpit != nil }
-    place(startPart, cockpit == nil ? CGRect(x: startC.x - 40, y: startC.y - 20, width: 80, height: 52) : CGRect(x: startC.x - 40, y: startC.y - 40, width: 80, height: 80), pad: 8)
+    for p in [selectPart, crossPart].compactMap({ $0 }) + keyParts + endParts { p.isHidden = cockpit != nil }
+    selectPart.isHidden = showsEngineKey
+    lamps.isHidden = practiceLayout != nil
+    placeStart(startPart, at: startC, down: startDown)
     place(menuPart, CGRect(x: menuC.x - 34, y: menuC.y - 26, width: 68, height: 62), pad: 8)
     place(platePart, plate, pad: 26)
     place(glassPart, plate, pad: 4)
     place(leverPart, well.insetBy(dx: -14, dy: -8), pad: 10)
     place(crossPart, CGRect(x: crossC.x - arm, y: crossC.y - arm, width: arm * 2, height: arm * 2), pad: 16)
+    firePart?.root.removeFromSuperlayer()
+    firePart = nil
     if cockpit == nil {
       for (i, p) in endParts.enumerated() { place(p, endRect(i), pad: 14) }
-      place(firePart, CGRect(x: fireC.x - fireR, y: fireC.y - fireR, width: fireR * 2, height: fireR * 2), pad: 30)
+      firePart = BigKeyArt(.fire, on: self, at: fireC, radius: fireMount, mark: fireMark, down: fireDown)
+    }
+    if cockpit == nil {
+      practiceKey.place(in: endRect(1).applying(mapping), scale: scale, theme: theme)
+      endParts[1].isHidden = !practiceKey.isHidden
     }
     big.show(bigKeys.flatMap { $0 })
     for (i, k) in keys.enumerated() { place(keyParts[i], CGRect(x: k.c.x - keyR, y: k.c.y - keyR, width: keyR * 2, height: keyR * 2), pad: 16) }
@@ -199,7 +214,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     ballPart.frame = rect.applying(mapping).integral
     ballPart.setNeedsDisplay()
     CATransaction.commit()
-    screen.frame = glass.applying(mapping).integral
+    screen.frame = practiceLayout == nil ? glass.applying(mapping).integral : glass.applying(mapping)
     applyAttitude()
   }
 
@@ -210,7 +225,7 @@ final class FlightView: DrawnSurface, ControlSurface {
 
   // MARK: Painting
 
-  override var bodyPaths: [CGPath] { pods.enumerated().map { Kit.podPath($0.element, mirror: $0.offset == 1, canvasWidth: canvas.width, hood: hood) } + [deckPath] }
+  override var bodyPaths: [CGPath] { practiceLayout?.paths ?? pods.enumerated().map { Kit.podPath($0.element, mirror: $0.offset == 1, canvasWidth: canvas.width, hood: hood) } + [deckPath] }
   /// The instrument plate stands on the black screen as a body of its own.
   override var glowPaths: [CGPath] { bodyPaths + [platePath] }
   private var platePath: CGPath { CGPath(roundedRect: plate, cornerWidth: 34 * plateScale, cornerHeight: 34 * plateScale, transform: nil) }
@@ -224,29 +239,24 @@ final class FlightView: DrawnSurface, ControlSurface {
         // The throttle's dark well, with its brake printed below zero, and the D-pad's recess.
         recess(ctx, CGPath(roundedRect: well.insetBy(dx: -8, dy: -8), cornerWidth: 26, cornerHeight: 26, transform: nil), .hex("#1b1b20"), depth: 1.3)
         paintEdgeNames(ctx)
-        guard cockpit == nil else { return paintBigWells(ctx) }
+        guard cockpit == nil else {
+          if let practiceLayout, practiceLayout.keys[1].isEmpty { paintSpeaker(ctx, in: practiceLayout.pods[1]) }
+          return paintBigWells(ctx)
+        }
         recess(ctx, CGPath(ellipseIn: CGRect(x: crossC.x - dishR, y: crossC.y - dishR, width: dishR * 2, height: dishR * 2), transform: nil), theme.dpadRecess, depth: 1)
       } else {
-        // A guard collar around FIRE and a dish under B X Y.
-        let collar = CGPath(ellipseIn: CGRect(x: fireC.x - fireR - 16, y: fireC.y - fireR - 16, width: (fireR + 16) * 2, height: (fireR + 16) * 2), transform: nil)
-        recess(ctx, collar, theme.dish.shade(-0.1), depth: 1.4)
         recess(ctx, CGPath(roundedRect: dish, cornerWidth: keyR + 8, cornerHeight: keyR + 8, transform: nil), theme.dish, depth: 0.8)
-        // Hazard stripes on the guard's lip.
-        ctx.saveGState()
-        ctx.addPath(collar)
-        ctx.addPath(CGPath(ellipseIn: CGRect(x: fireC.x - fireR - 6, y: fireC.y - fireR - 6, width: (fireR + 6) * 2, height: (fireR + 6) * 2), transform: nil))
-        ctx.clip(using: .evenOdd)
-        for k in 0..<24 {
-          let a = CGFloat(k) * .pi / 12
-          ctx.setFillColor((k % 2 == 0 ? UIColor.hex("#f2c230") : UIColor.hex("#141418")).withAlphaComponent(0.85).cgColor)
-          let p = CGMutablePath()
-          p.move(to: fireC)
-          p.addArc(center: fireC, radius: fireR + 20, startAngle: a, endAngle: a + .pi / 12, clockwise: false)
-          p.closeSubpath()
-          ctx.addPath(p)
-          ctx.fillPath()
-        }
-        ctx.restoreGState()
+        paintKeyWell(ctx, at: fireC, radius: fireMount)
+      }
+    }
+  }
+  /// A small game without a key under the right thumb shows the handheld's loudspeaker there.
+  private func paintSpeaker(_ ctx: CGContext, in pod: CGRect) {
+    let step: CGFloat = 15, r: CGFloat = 3.6, middle = (pod.minY + 86 + pod.maxY) / 2
+    for (row, count) in [3, 5, 7, 7, 7, 5, 3].enumerated() {
+      for i in 0..<count {
+        let x = pod.midX + (CGFloat(i) - CGFloat(count - 1) / 2) * step, y = middle + CGFloat(row - 3) * step
+        recess(ctx, CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r), transform: nil), .hex("#17161c"), depth: 0.35)
       }
     }
   }
@@ -259,9 +269,10 @@ final class FlightView: DrawnSurface, ControlSurface {
     ctx.setFillColor(theme.lcdBack.cgColor)
     ctx.fillPath()
     Paint.inner(ctx, g, offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.55), keep: true)
+    if let practiceLayout { return paintPracticeKeys(ctx, practiceLayout, second: "LEVEL") }
     guard cockpit == nil else { return paintOwnDash(ctx, menu: menuC, second: (levelC, "LEVEL"), start: startC) }
     for i in 0..<2 { recess(ctx, CGPath(roundedRect: endRect(i).insetBy(dx: -4, dy: -4), cornerWidth: 19, cornerHeight: 19, transform: nil), theme.dpadRecess.shade(-0.1), depth: 0.8) }
-    let names = [(disconnects ? "DISCONNECT" : selectCloses ? "CLOSE" : scansOnSelect ? "SCAN QR" : "SELECT", selectC, CGFloat(30)), (scansOnSelect ? "ENTER CODE" : "START", startC, 30), ("MENU", menuC, 32), ("LEVEL", levelC, 32)]
+    let names = [(disconnects ? "DISCONNECT" : selectCloses ? "BACK" : scansOnSelect ? "SCAN QR" : "SELECT", selectC, CGFloat(30)), (scansOnSelect ? "ENTER CODE" : "START", startC, 30), ("MENU", menuC, 32), ("LEVEL", levelC, 32)]
     Kit.dashKeys(self, ctx, pills: [selectC, startC], rounds: [menuC, levelC], radius: menuR, names: names.map { ($0.0, CGPoint(x: $0.1.x, y: $0.1.y + $0.2)) })
   }
   /// Warning lamps on the glareshield: LINK (connection), AB (afterburner), STALL.
@@ -287,20 +298,13 @@ final class FlightView: DrawnSurface, ControlSurface {
     }
   }
   private func paintPill(_ ctx: CGContext, _ c: CGPoint, down: Bool) {
-    let pill = CGPath(roundedRect: CGRect(x: c.x - 30, y: c.y - 12, width: 60, height: 24), cornerWidth: 12, cornerHeight: 12, transform: nil)
+    let pill = practiceLayout == nil
+      ? CGPath(roundedRect: CGRect(x: c.x - 30, y: c.y - 12, width: 60, height: 24), cornerWidth: 12, cornerHeight: 12, transform: nil)
+      : CGPath(ellipseIn: CGRect(x: c.x - 20, y: c.y - 20, width: 40, height: 40), transform: nil)
     let closing = (selectCloses || disconnects) && c == selectC, lit = scanning && c == selectC
     Kit.rubber(ctx, pill, base: closing ? .hex("#d93a3f") : lit ? Kit.scanLime : theme.rubber, down: down)
     if lit { Kit.scanCap(ctx, pill, center: c, thickness: 24, angle: 0, down: down) }
-    if closing {
-      let s: CGFloat = 5.5, x = CGMutablePath(), y = c.y + (down ? 1 : 0)
-      x.move(to: CGPoint(x: c.x - s, y: y - s)); x.addLine(to: CGPoint(x: c.x + s, y: y + s))
-      x.move(to: CGPoint(x: c.x + s, y: y - s)); x.addLine(to: CGPoint(x: c.x - s, y: y + s))
-      ctx.addPath(x)
-      ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.95).cgColor)
-      ctx.setLineWidth(3)
-      ctx.setLineCap(.round)
-      ctx.strokePath()
-    }
+    if closing { Kit.leaveMark(ctx, center: c, size: practiceLayout == nil ? 7 : 9, disconnects: disconnects, down: down) }
   }
   /// The key that says DISCONNECT while the game is away. It is a key of its own and sends nothing.
   private var wayOut: Target? { disconnects ? cockpit == nil ? .select : .start : nil }
@@ -310,7 +314,7 @@ final class FlightView: DrawnSurface, ControlSurface {
     let shared = cockpit == nil ? Target.select : .start
     if targets.values.contains(shared) { targets = targets.filter { $0.value != shared }; selectDown = false; startDown = targets.values.contains(.start); update() }
     selectPart?.setNeedsDisplay()
-    startPart?.setNeedsDisplay()
+    if let startPart { updateStart(startPart, down: startDown) }
     deck?.setNeedsDisplay()
   }
   override var scanPill: CGRect? { cockpit == nil ? CGRect(x: selectC.x - 30, y: selectC.y - 12, width: 60, height: 24) : nil }
@@ -494,10 +498,12 @@ final class FlightView: DrawnSurface, ControlSurface {
     Kit.lookRim(ctx,grip,theme.stickRim)
     if targets.values.contains(.throttle) { Kit.heldLight(ctx, grip, rubber) }
   }
-  private func paintFire(_ ctx: CGContext) {
-    // A hidden part can still be asked to paint: a game's own flight stick has no FIRE and no B X Y.
-    guard cockpit == nil else { return }
-    Kit.faceKey(ctx, center: fireC, radius: fireR, color: theme.mixed ? theme.buttons[1] : theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1], legend: flightAction, labelColor: theme.mixed ? theme.labels[1] : .white, down: fireDown, neon: theme.controlFX == .neon && !theme.mixed, mixed: theme.mixed, rim: theme.buttonRims[1], legendHidden: hidesLegends, ownWord: customAction == nil)
+  private var firePart: BigKeyArt?
+  override var keyCutouts: [CGPath] { firePart.map { [$0.finishCutout] } ?? super.keyCutouts }
+  private var fireMark: FaceLegend { hidesLegends ? .text("") : flightAction }
+  override func legendsChanged() {
+    super.legendsChanged()
+    firePart?.relabel(fireMark)
   }
   private func paintKey(_ ctx: CGContext, _ i: Int) {
     guard let k = keys[safe: i] else { return }
@@ -543,10 +549,10 @@ final class FlightView: DrawnSurface, ControlSurface {
   /// The demo presses FIRE (0), a face key (1-3), SELECT (8), START (9), LEVEL (10) or MENU (16).
   func demoPress(_ index: Int, _ down: Bool) {
     if big.keys.contains(where: { $0.button.button == index }) { if down { big.press(index) } else { big.release(index) } }
-    if index == 0, cockpit == nil { fireDown = down; firePart.setNeedsDisplay() }
+    if index == 0, cockpit == nil { fireDown = down }
     if let i = keys.firstIndex(where: { $0.index == index }) { keyDown[i] = down; keyParts[i].setNeedsDisplay() }
     if index == 8 { selectDown = down; selectPart.setNeedsDisplay() }
-    if index == 9 { startDown = down; startPart.setNeedsDisplay() }
+    if index == 9 { startDown = down }
     if index == 10 { levelDown = down; levelPart.setNeedsDisplay() }
     if index == 16 { menuDown = down; menuPart.setNeedsDisplay() }
     if index == 4 || index == 5 { endDown[index - 4] = down; endParts[index - 4].setNeedsDisplay() }
@@ -633,7 +639,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   private func update() {
     applyAttitude()
     // The instrument shows the attitude and the lever shows the throttle: the glass is the game's.
-    lamps.setNeedsDisplay()
+    if !lamps.isHidden { lamps.setNeedsDisplay() }
     emit()
   }
   /// The lever stands where it was left, also in what a gamepad connected to the phone reports. Full throttle is
@@ -662,11 +668,16 @@ final class FlightView: DrawnSurface, ControlSurface {
 
   // MARK: Touch
 
+  private var controlHits: (menu: CGRect, centre: CGRect, start: CGRect) {
+    guard let h = practiceLayout?.hits else { return dash.hits }
+    return (h.menu, h.centre, h.start)
+  }
   private var dashHits: [CGRect] { Kit.dashHits([menuC,selectC,startC,levelC],scale:scale,canvas:canvas) }
   private func target(at p: CGPoint) -> Target? {
     if cockpit != nil {
       if let button = big.at(p) { return .big(button) }
-      let hits = dash.hits
+      if practiceLayout?.hits.close.contains(p) == true { return .select }
+      let hits = controlHits
       if hits.start.contains(p) { return .start }
       if hits.menu.contains(p) { return .menu }
       if hits.centre.contains(p) { return .level }
@@ -719,12 +730,12 @@ final class FlightView: DrawnSurface, ControlSurface {
       targets[ObjectIdentifier(t)] = target
       switch target {
       case .big(let button): PressFeedback.press(.button); big.press(button)
-      case .fire: fireDown = true; firePart.setNeedsDisplay(); PressFeedback.press(.button); pixelBurst(firePart, color: theme.controlFX == .none ? .hex("#d93a3f") : theme.buttons[1])
+      case .fire: fireDown = true; PressFeedback.press(.button)
       case .key(let i): keyDown[i] = true; keyParts[i].setNeedsDisplay(); PressFeedback.press(.button); pixelBurst(keyParts[i], color: theme.buttons[colourPosition(keys[i].index)])
       case .level: levelDown = true; levelPart.setNeedsDisplay(); PressFeedback.press(.small)
       case .menu: menuDown = true; menuPart.setNeedsDisplay(); PressFeedback.press(.small)
       case .select: selectDown = true; selectPart.setNeedsDisplay(); PressFeedback.press(.small)
-      case .start: startDown = true; startPart.setNeedsDisplay(); PressFeedback.press(.small)
+      case .start: startDown = true; PressFeedback.press(.small)
       case .throttle: setThrottle(p.y)
       case .cross: steerCross(p)
       case .end(let i): endDown[i] = true; endParts[i].setNeedsDisplay(); PressFeedback.press(.shoulder)
@@ -765,12 +776,12 @@ final class FlightView: DrawnSurface, ControlSurface {
       if !cancelled, target == wayOut, self.target(at: design(t.location(in: self))) == target { leaves = true }
       switch target {
       case .big(let button): if !targets.values.contains(target) { big.release(button); Haptics.shared.play(.release) }
-      case .fire: fireDown = false; firePart.setNeedsDisplay(); Haptics.shared.play(.release)
+      case .fire: fireDown = false; Haptics.shared.play(.release)
       case .key(let i): keyDown[i] = false; keyParts[i].setNeedsDisplay(); Haptics.shared.play(.release)
       case .level: levelDown = false; levelPart.setNeedsDisplay(); if !cancelled { recenter() }
       case .menu: menuDown = false; menuPart.setNeedsDisplay(); if !cancelled { onMenu?() }
       case .select: selectDown = false; selectPart.setNeedsDisplay()
-      case .start: startDown = false; startPart.setNeedsDisplay()
+      case .start: startDown = false
       case .throttle: airBrake = 0; leverPart.setNeedsDisplay()  // The lever stays where it was left; the brake springs back.
       case .cross: dirs = []; crossPart.setNeedsDisplay()
       case .end(let i): endDown[i] = false; endParts[i].setNeedsDisplay()
@@ -790,7 +801,7 @@ final class FlightView: DrawnSurface, ControlSurface {
   private var accessibleKeys = [String: UIAccessibilityElement]()
   override var accessibilityElements: [Any]? {
     get {
-      var items: [UIAccessibilityElement] = []
+      var items: [Any] = []
       func element(_ label: String, _ id: String, _ rect: CGRect) {
         let e = accessibleKeys[id] ?? UIAccessibilityElement(accessibilityContainer: self)
         accessibleKeys[id] = e
@@ -802,7 +813,8 @@ final class FlightView: DrawnSurface, ControlSurface {
       }
       if cockpit != nil {
         for k in big.keys { element(k.button.label, "flight.button\(k.button.button)", CGRect(x: k.center.x - k.radius, y: k.center.y - k.radius, width: k.radius * 2, height: k.radius * 2)) }
-        let hits = dash.hits
+        let hits = controlHits
+        if let practiceLayout { element(tr("Back"), "flight.select", practiceLayout.hits.close) }
         element(tr("Throttle"), "flight.throttle", well)
         element(tr("Level"), "flight.level", hits.centre)
         element(disconnects ? tr("Disconnect") : tr("Start"), "flight.start", hits.start)
@@ -814,7 +826,7 @@ final class FlightView: DrawnSurface, ControlSurface {
       element(tr("Throttle"), "flight.throttle", well)
       element(tr("D-pad"), "flight.dpad", CGRect(x: crossC.x - arm, y: crossC.y - arm, width: arm * 2, height: arm * 2))
       element("L", "flight.l", endRect(0))
-      element("R", "flight.r", endRect(1))
+      if practiceKey.isHidden { element("R", "flight.r", endRect(1)) } else { items.append(practiceKey) }
       element(tr("Level"), "flight.level", dashHits[3])
       element(disconnects ? tr("Disconnect") : scansOnSelect ? tr("Scan QR code") : tr("Select"), "flight.select", dashHits[1])
       element(scansOnSelect ? tr("Enter code") : tr("Start"), "flight.start", dashHits[2])

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.1 (2026-12-31)
+
+- **PRACTICE is a cartridge on the gamepad.** It stands in the top edge between L and R, so the display and the keys below it have their room back.
+- The red key in Practice now reads **BACK**, with an arrow that turns round. **DISCONNECT** has a power sign, and pages close with the arrow too. On a controller, X is a button.
+- **The games show your own buttons,** with their sign and their color. With PlayStation shapes, Tiny Punch asks for a cross and a circle.
+- The menu is shorter. Practice has its own key, and the row "Play computer games" is gone.
+
+## 2.2.0 (2026-12-31)
+
+- **Practice on your phone.** Press the orange **PRACTICE** key to play small pixel games on the gamepad, the wheel, the flight stick or the Remote. Each has four of its own. You need no computer and no internet connection.
+- Tap either edge of the display to choose a game, and the middle to play. Your best score in each game stays on this device. **CLOSE** goes back to the games. Press it again to go back to Scan QR code.
+- **New big keys for racing and flying.** DRIFT, BOOST, FIRE and START have knurled steel rings and curved caps that sink when you press them. A thin red line shows how much BOOST you have and when it is ready.
+
 ## 2.1.1 (2026-12-31)
 
 - Scanning a game again after a longer break works on the first try.

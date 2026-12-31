@@ -150,22 +150,29 @@ extension LCDListTests {
     c.pad.screen.goBack()
     XCTAssertNil(c.pad.screen.menu); XCTAssertNil(c.pad.superview, "the wheel takes the menu's place")
   }
-  /// Practice belongs to the shape it was started for. The Remote has none, so choosing it ends the game.
-  @MainActor func testChoosingTheRemoteEndsPractice() throws {
+  @MainActor func testChoosingTheRemoteOpensItsPracticeShelf() throws {
     let old = ControllerMode.saved; defer { ControllerMode.saved = old }
     ControllerMode.saved = .gamepad
     let c = GameViewController(); c.loadViewIfNeeded(); defer { c.session.close() }
     c.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
     func open() throws -> LCDMenu { c.pad.onMenu?(); return try XCTUnwrap(c.pad.screen.menu) }
-    let practice = try XCTUnwrap(open().rows.first { $0.title == "Practice" })
-    practice.action(1)
+    XCTAssertTrue(c.pad.practiceKey.accessibilityActivate())
     XCTAssertNotNil(c.pad.screen.practice)
-    XCTAssertTrue(try open().rows.contains { $0.title == "End practice" })
+    XCTAssertFalse(try open().rows.contains { $0.title.lowercased().contains("practice") }, "PRACTICE and BACK are keys, not rows")
     ControllerMode.saved = .remote; c.pad.screen.goBack()
-    ControllerMode.saved = .gamepad
-    XCTAssertFalse(try open().rows.contains { $0.title == "End practice" }, "the practice game is over")
-    c.pad.screen.goBack()
+    let remote = try XCTUnwrap(c.pad.mirror as? RemoteView)
+    XCTAssertEqual(remote.screen.practice?.mode, .remote)
+    XCTAssertEqual(remote.screen.practice?.size, CGSize(width: 160, height: 144))
     XCTAssertNil(c.pad.screen.practice)
+    func key(_ view: UIView) -> UIControl? {
+      if let k = view as? UIControl, k.accessibilityIdentifier == "remote-view" { return k }
+      return view.subviews.lazy.compactMap(key).first
+    }
+    let back = try XCTUnwrap(key(remote))
+    XCTAssertEqual(back.accessibilityLabel, "Back")
+    back.sendActions(for: .touchUpInside)
+    XCTAssertNil(remote.screen.practice)
+    XCTAssertEqual(remote.screen.prompt?.title, "Scan QR code")
   }
   /// Forgetting the computer the phone is on goes home. Forgetting another one leaves the game alone.
   @MainActor func testForgettingTheConnectedComputerGoesHome() throws {
@@ -243,10 +250,7 @@ extension LCDListTests {
     XCTAssertEqual(r,0);XCTAssertEqual(g,0);XCTAssertEqual(b,0);XCTAssertEqual(a,1)
     ControllerMode.saved = .gamepad
     let c=GameViewController();c.loadViewIfNeeded();defer { c.session.close() }
-    // Practice is in the menu now, near the top, before a game is joined.
-    c.pad.onMenu?()
-    let practice=try XCTUnwrap(c.pad.screen.menu?.rows.first { $0.title=="Practice" })
-    practice.action(1)
+    XCTAssertTrue(c.pad.practiceKey.accessibilityActivate())
     let game=try XCTUnwrap(c.pad.screen.practice)
     c.pad.onMenu?();c.pad.screen.goBack()
     XCTAssertTrue(c.pad.screen.practice === game,"B must keep the same practice game")

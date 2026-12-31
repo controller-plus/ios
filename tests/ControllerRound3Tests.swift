@@ -173,7 +173,8 @@ final class ControllerRound3Tests: XCTestCase {
     XCTAssertTrue(c.pad.console)
     let menu = try XCTUnwrap(c.pad.screen.menu)
     XCTAssertEqual(menu.title, "Menu")
-    let first = ["Scan QR code", "Enter code"] + (ComputerStore.all().isEmpty ? [] : ["My computers"]) + ["Practice"]
+    let first = ["Scan QR code", "Enter code"] + (ComputerStore.all().isEmpty ? [] : ["My computers"])
+    XCTAssertFalse(menu.rows.contains { ["Practice", "Play computer games"].contains($0.title) })
     XCTAssertEqual(Array(menu.rows.prefix(first.count).map(\.title)), first)
     XCTAssertEqual(menu.cursor, 0)
     menu.cursor = try XCTUnwrap(menu.rows.firstIndex { $0.title == "Help and more" })

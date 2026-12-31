@@ -5,7 +5,6 @@ enum SettingsGuide {
   /// Made when the page is, so it follows a change of language.
   static var sections: [(title: String, items: [(name: String, text: String)])] { [
     (tr("The ways out"), [
-      (tr("End practice"), tr("Stops the practice game. While you practise, the SELECT key turns red and reads CLOSE: press it to leave.")),
       (tr("Disconnect"), tr("Leaves the game or computer you are connected to and goes back to the pairing screen.")),
       (tr("Scan a code"), tr("Opens the camera to join a game or computer by its QR code. Scanning a new code leaves the current one.")),
     ]),

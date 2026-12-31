@@ -810,22 +810,15 @@ final class ShapesTests: XCTestCase {
     c.applyControllerSettings(["labels": "playstation"])
     let wheel = WheelView(frame: CGRect(x: 0, y: 0, width: 1000, height: 460)); c.pad.mirror = wheel; wheel.layoutIfNeeded()
     XCTAssertEqual((0..<4).map { names(wheel)["wheel.button\($0)"] }, ["Cross", "Circle", "Square", "Triangle"])
-    // Practice calls the button by name and draws it.
-    let game = PadPractice(legend: { FaceLabels.legend($0, set: .playstation, custom: nil) }, target: 3)
-    XCTAssertEqual(game.call, "PRESS TRIANGLE")
-    XCTAssertEqual(PadPractice(legend: { FaceLabels.legend($0, set: .classic, custom: nil) }, target: 0).call, "PRESS B")
-    XCTAssertEqual(PadPractice(legend: { FaceLabels.legend($0, set: .playstation, custom: nil) }, target: 12).call, "PRESS UP")
-    // It never asks for a button the gamepad was built without.
-    func asked(_ playable: Set<Int>?) -> Set<String> {
-      Set((0..<200).map { _ in PadPractice(legend: { FaceLabels.legend($0, set: .classic, custom: nil) }, playable: playable).call })
-    }
-    XCTAssertEqual(asked([0, 1]), ["PRESS A", "PRESS B"]); XCTAssertEqual(asked(nil).count, 8); XCTAssertEqual(asked([]).count, 8)
-    let pad = ControllerPad(frame: CGRect(x: 0, y: 0, width: 874, height: 402)); pad.layoutIfNeeded()
-    pad.twoButtons = true; XCTAssertEqual(pad.playableButtons, [0, 1, 12, 13, 14, 15])
-    pad.twoButtons = false; pad.completeControls = true; XCTAssertEqual(pad.playableButtons, [0, 1, 2, 3, 12, 13, 14, 15])
-    pad.console = true; XCTAssertEqual(pad.playableButtons, [0, 1, 2, 3, 12, 13, 14, 15], "The menu's hardware does not count")
-    let lcd = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 160)).image { game.draw($0.cgContext, CGRect(x: 0, y: 0, width: 240, height: 160), ink: .black, glow: false) }
-    XCTAssertNotNil(lcd.cgImage)
+    // The practice console keeps the player's shapes even when their own pad has fewer keys.
+    let pad = ControllerPad(frame: CGRect(x: 0, y: 0, width: 874, height: 402))
+    pad.twoButtons = true; pad.labelSet = .playstation; pad.practiceSticks = false; pad.layoutIfNeeded()
+    XCTAssertEqual(FaceLabels.positions.map { names(pad)[$0] }, ["Cross", "Circle", "Square", "Triangle"])
+    pad.practiceSticks = true; pad.layoutIfNeeded()
+    XCTAssertEqual(names(pad)["face.south"], "Cross")
+    XCTAssertEqual(names(pad)["face.east"], "Circle")
+    XCTAssertNil(names(pad)["face.north"])
+    XCTAssertGreaterThan(try XCTUnwrap(pad.layout.facePositions[2]).x, try XCTUnwrap(pad.layout.facePositions[1]).x)
     // The Remote's help and motion notices name its keys as they are drawn.
     let saved = ControllerMode.saved; defer { ControllerMode.saved = saved }
     ControllerMode.saved = .remote

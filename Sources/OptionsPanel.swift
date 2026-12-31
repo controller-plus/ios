@@ -50,7 +50,7 @@ final class SettingTile: UIControl {
   private let card = PlasticWell(), header = LCDView(), strip = UIScrollView()
   private var skinCards: [(String, UIView)] = []
   private var keys: [KeyButton] = []
-  private lazy var close = KeyButton("", symbol: "xmark", style: .dark) { [weak self] in self?.dismiss(animated: true) }
+  private lazy var close = KeyButton("", symbol: "arrow.uturn.backward", style: .dark) { [weak self] in self?.dismiss(animated: true) }
   override var supportedInterfaceOrientations: UIInterfaceOrientationMask { Orientation.mask(for: traitCollection) }
   override func viewDidLoad() {
     super.viewDidLoad()

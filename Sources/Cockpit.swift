@@ -22,7 +22,7 @@ enum ViewValue {
 
 /// One of a game's own big buttons.
 struct CockpitButton: Equatable {
-  /// `plain` is the player's own finish.
+  /// The game still names DRIFT with `tire`. It uses the same hardware as `plain`.
   enum Look: String { case plain, boost, tire, fire }
   /// The standard gamepad's number of the button it sends.
   var button: Int
@@ -109,8 +109,6 @@ extension GameMenu {
 /// A big button on the controller, in design units.
 struct BigKey: Equatable {
   var button: CockpitButton, center: CGPoint, radius: CGFloat
-  /// A key in the player's finish, or a fire key inside its striped ring, is smaller than its place.
-  var capRadius: CGFloat { button.look == .fire ? radius * 0.84 : button.look == .plain ? radius * 0.9 : radius }
 
   /// One or two big keys in a field that reaches `a` to each side of its middle and `b` up and down.
   /// Beside a pedal two are equally large and stand on the arc the thumb draws from the corner of the

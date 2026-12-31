@@ -238,8 +238,20 @@ final class MixMatchTests: XCTestCase {
     let shot=image(view),p=Pixels(shot)
     for (name,r,index) in probes {
       let inside=r.insetBy(dx:r.width*0.26,dy:r.height*0.26)
-      let colour=index>=0 ? theme.buttons[index] : index == -1 ? theme.dpad : theme.stick
-      if index>=0 {
+      let colour: UIColor
+      if name == "flight.fire" {
+        // FIRE has the same red anodised cap and pale lettering with every button set.
+        colour = p.colour(Int(r.midX), Int(r.midY + 15))
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        colour.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        XCTAssertGreaterThan(red, 0.6, tag)
+        XCTAssertLessThan(max(green, blue), 0.28, tag)
+        let ink = try XCTUnwrap(p.matching(.hex("#f5e6e2"), inside), tag)
+        XCTAssertGreaterThanOrEqual(LookContrast.ratio(ink, colour), 3, tag)
+      } else {
+        colour=index>=0 ? theme.buttons[index] : index == -1 ? theme.dpad : theme.stick
+      }
+      if index>=0 && name != "flight.fire" {
       guard let ink=p.matching(theme.labels[index],inside),let face=p.matching(colour,inside) else {
         try save(shot,"failure-"+tag);XCTFail("\(tag) \(name): missing rendered ink or button colour");throw NSError(domain:"Mix pixels",code:1)
       }

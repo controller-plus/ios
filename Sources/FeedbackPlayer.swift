@@ -32,6 +32,7 @@ struct GameRumbleGate {
 
 @MainActor final class FeedbackPlayer {
   private var rumbleGate = GameRumbleGate()
+  private var practiceAudio: KeySounds?
   var result: (([String: Any]) -> Void)?
   private let defaults = UserDefaults.standard
   var sound: Bool { get { defaults.object(forKey: "feedback.sound") as? Bool ?? true } set { stop(); defaults.set(newValue, forKey: "feedback.sound") } }
@@ -64,7 +65,20 @@ struct GameRumbleGate {
     origin = c.url; fingerprint = pairing.fingerprint; scope = pairing.room; active = true
   }
   func setActive(_ value: Bool) { active = value; stop(); if value { prefetch() } else { cancelDownloads() }; if !value { try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation]) } else { try? AVAudioSession.sharedInstance().setActive(true) } }
+  // Pocket has no connection or catalog to prefetch. Its cues use the same ambient session
+  // and channel switches as connected games, with the pad's low-latency PCM player.
+  func practiceSound(_ id: Int32) {
+    guard sound, UIApplication.shared.applicationState == .active else { return }
+    practiceAudio = .shared
+    practiceAudio?.playPractice(id)
+  }
+  func practiceBuzz(_ strength: Int32) {
+    guard vibration, UIApplication.shared.applicationState == .active else { return }
+    let level = Double(strength) / 3
+    _ = haptic([["atMs": 0, "durationMs": 20, "intensity": level, "sharpness": level]])
+  }
   func stop(_ channel: String = "all") {
+    if channel != "vibration" { practiceAudio?.stopPractice(); practiceAudio = nil }
     generation += 1
     if channel != "vibration" { players.forEach { $0.stop() }; players.removeAll() }
     if channel != "sound" { rumbleGate = GameRumbleGate(); try? motor?.stop(atTime: CHHapticTimeImmediate); motor = nil }

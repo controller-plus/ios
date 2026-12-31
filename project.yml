@@ -31,6 +31,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: controller.plus
         PRODUCT_NAME: controller-plus
         PRODUCT_MODULE_NAME: ControllerPlus
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/PocketBridge.h
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -82,6 +83,7 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/controller-plus.app/controller-plus"
         BUNDLE_LOADER: "$(TEST_HOST)"
         PRODUCT_BUNDLE_IDENTIFIER: tests.controller.plus
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/PocketBridge.h
         GENERATE_INFOPLIST_FILE: YES
         # The tests' own pixel loops run optimized (a glow geometry at 2x: 0.6 s unoptimized,
         # 25 ms optimized); the app they test is built as before.

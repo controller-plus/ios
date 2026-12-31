@@ -106,7 +106,7 @@ enum ComputerStore {
   var onCode: (() -> Void)?
   private let card = PlasticWell(), header = LCDView(), strip = UIScrollView()
   private var cards: [UIView] = []
-  private lazy var close = KeyButton("", symbol: "xmark", style: .dark) { [weak self] in self?.dismiss(animated: true) }
+  private lazy var close = KeyButton("", symbol: "arrow.uturn.backward", style: .dark) { [weak self] in self?.dismiss(animated: true) }
   private lazy var scan = KeyButton(tr("SCAN A NEW ONE"), symbol: "qrcode.viewfinder", style: .red) { [weak self] in
     self?.dismiss(animated: true) { self?.onScan?() }
   }

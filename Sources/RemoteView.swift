@@ -56,7 +56,7 @@ struct RemoteLayout {
       height = controls.map { $0.y+$0.clearance }.max()!-top
     }
   }
-  init(size: CGSize, safe: UIEdgeInsets, left: Bool, hasStick: Bool, buttons: Int = 2) {
+  init(size: CGSize, safe: UIEdgeInsets, left: Bool, hasStick: Bool, buttons: Int = 2, practiceDPR: CGFloat? = nil) {
     let side: CGFloat = size.width > size.height ? 24 : 20
     let x0 = max(side,safe.left), x1 = max(side,safe.right)
     // The full-screen controller hides the status bar. A legacy 20-point bar
@@ -88,7 +88,7 @@ struct RemoteLayout {
     var packed = pack(0,0)
     if landscape {
       railWidth = min(450,max(234,w*0.45))
-      let minimumScale: CGFloat = 44/(buttons == 2 ? 80 : hasStick ? 108 : 124)
+      let minimumScale: CGFloat = practiceDPR == nil ? 44/(buttons == 2 ? 80 : hasStick ? 108 : 124) : 100 / sizeA
       let portraitScale = max(minimumScale,RemoteLayout(size:CGSize(width:min(520,h-16)+40,height:w+48),safe:.zero,
         left:left,hasStick:hasStick,buttons:buttons).scale)
       var candidates = trigger ? [pack(h < 330 ? 150 : 92,h < 330 ? 58 : 138,high:true)]
@@ -113,16 +113,23 @@ struct RemoteLayout {
     }
     let headerTop: CGFloat = landscape ? 10 : 14
     let headerHeight: CGFloat = h < 600 ? 100 : 104
-    let keysTop = headerTop+headerHeight+8, aimTop = keysTop+52
+    let footer: CGFloat = landscape ? 14 : 14 + 230 * 100 / 150 + 38
+    let practice = practiceDPR.map { dpr -> PracticeDisplay in
+      return PracticeDisplay(center: shellFrame.minX + railX + railWidth / 2, top: shellFrame.minY + headerTop,
+        width: railWidth - 14, height: h - headerTop - 14 - 8 - 44 - footer, density: dpr, side: 7, end: 7, remote: true)
+    }
+    let keysTop = (practice.map { $0.bezel.maxY - shellFrame.minY } ?? (headerTop + headerHeight)) + 8
+    let aimTop = keysTop+52
     var aimHeight = landscape ? min(320,h-aimTop-12) : min(290,max(144,h*0.30))
     if !landscape {
-      let availableBottom = h-(h >= 650 ? 72 : 38)
+      if practice != nil { scale = 1.24 }
+      let availableBottom = h - (h >= 650 && (practice == nil || h - keysTop - 58 > 260) ? 72 : 38)
       var candidates = trigger ? [pack(92,138),pack(104,120),pack(118,104),pack(150,30),pack(154,22)]
         : buttons == 2 ? [pack(82,132),pack(96,112),pack(110,100),pack(136,32),pack(140,24)] : [pack(0,0)]
       if hasStick { candidates += [pack(82,132,horizontal:true),pack(68,107,horizontal:true)] }
       if hasStick && buttons == 2 { candidates += [pack(86,93,horizontal:true,compact:"short"),pack(70,106,horizontal:true,compact:"narrow")] }
       var best: (packed: Pack, scale: CGFloat, motionHeight: CGFloat)?
-      for motionHeight in [aimHeight,128] {
+      for motionHeight in practice == nil ? [aimHeight,128] : [-8] {
         for candidate in candidates {
           let size = min(scale,(w-52)/candidate.width,(availableBottom-aimTop-motionHeight-14)/candidate.height)
           if candidate.controls.map({ $0.size*size }).min()! < 44 { continue }
@@ -150,14 +157,16 @@ struct RemoteLayout {
       let y = deckY+(c.y-packed.top)*scale, diameter = c.size*scale
       return placed(CGRect(x:x-diameter/2,y:y-diameter/2,width:diameter,height:diameter))
     }
-    let keyWidth = max(252,railWidth), keyW = (keyWidth-18)/4
+    let lastKey = practice == nil ? 3 : 2
+    let keyWidth = practice == nil ? max(252, railWidth) : railWidth
+    let keyW = (keyWidth - CGFloat(lastKey * 6)) / CGFloat(lastKey + 1)
     let keyX = landscape ? left ? railX+railWidth-keyWidth : railX : railX-(keyWidth-railWidth)/2
     func key(_ index: Int) -> CGRect {
-      placed(CGRect(x:keyX+CGFloat(left ? 3-index : index)*(keyW+6),y:keysTop,width:keyW,height:44))
+      placed(CGRect(x:keyX+CGFloat(left ? lastKey-index : index)*(keyW+6),y:keysTop,width:keyW,height:44))
     }
-    lcd = placed(CGRect(x:railX,y:headerTop,width:railWidth,height:headerHeight))
-    center = key(0); view = key(1); motion = key(2); menu = key(3)
-    aim = placed(CGRect(x:railX,y:aimTop,width:railWidth,height:aimHeight))
+    lcd = practice?.bezel ?? placed(CGRect(x:railX,y:headerTop,width:railWidth,height:headerHeight))
+    center = key(0); view = key(1); motion = practice == nil ? key(2) : .zero; menu = key(lastKey)
+    aim = practice == nil ? placed(CGRect(x:railX,y:aimTop,width:railWidth,height:aimHeight)) : .zero
     deck = placed(CGRect(x:deckX,y:deckY,width:packed.width*scale,height:packed.height*scale))
     deckRadius = 60*scale; self.scale = scale
     let primary = control("a")
@@ -514,9 +523,13 @@ final class RemoteView: UIView, ControlSurface {
     return r*0.2126+g*0.7152+b*0.0722 < 0.45 ? .hex("#eee9dd") : .hex("#574a32")
   }
   let screen = LCDScreen()
+  let practiceKey = PracticeKey(.remote)
   var theme = PadTheme.named("classic") { didSet { applyTheme() } }
   var effects = false { didSet { if oldValue != effects { setNeedsLayout() } } }
-  var pixelFX = PixelFX.off, faceLabels: [String]?, selectCloses = false
+  var pixelFX = PixelFX.off, faceLabels: [String]?
+  var selectCloses = false {
+    didSet { if selectCloses != oldValue { showViewKey(); setNeedsLayout() } }
+  }
   var attract = false { didSet { if oldValue != attract { showScanRing() } } }
   /// The Remote's keys are A and B unless the game names them. With shapes shown, a key that
   /// carries A or B is drawn as Cross or Circle; a game's own word stays as written.
@@ -529,6 +542,8 @@ final class RemoteView: UIView, ControlSurface {
   }
   /// The key that plays on the last computer from the home: the main key, A or Cross, whatever
   /// the letters setting (the Remote's keys are A and B for both letter choices).
+  /// The painted colour of the main key (0) and the second key (1).
+  func capColor(_ button: Int) -> UIColor? { [a.color, b.color].indices.contains(button) ? [a.color, b.color][button] : nil }
   var playKey: LCDKey { LCDKey(mark: .legend(keyLegends[0]), cap: a.color, ink: a.label.textColor ?? .white) }
   /// What the main key and the second key show.
   var keyLegends: [FaceLegend] { [a, b].map { FaceLegend.of($0.label.text ?? "", set: labelSet) } }
@@ -569,14 +584,14 @@ final class RemoteView: UIView, ControlSurface {
   var scansOnSelect = false { didSet { if oldValue != scansOnSelect { showViewKey() } } }
   private var scanning: Bool { scansOnSelect && !disconnects }
   private func showViewKey() {
-    viewKey.title.text = disconnects ? tr("DISCONNECT") : scanning ? tr("SCAN QR") : tr("VIEW")
+    viewKey.title.text = selectCloses ? tr("BACK") : disconnects ? tr("DISCONNECT") : scanning ? tr("SCAN QR") : tr("VIEW")
     viewKey.title.font = Theme.pixel(disconnects ? min(8, smallFont) : smallFont, bold: true)
     // The longer word may shrink a little on the narrowest phones rather than be cut short.
     viewKey.title.adjustsFontSizeToFitWidth = disconnects || scanning; viewKey.title.minimumScaleFactor = disconnects || scanning ? 0.8 : 1
-    viewKey.leaves = disconnects
+    viewKey.leaves = disconnects || selectCloses
     viewKey.scans = scanning
-    viewKey.accessibilityLabel = disconnects ? tr("Disconnect") : scanning ? tr("Scan QR code") : tr("Change motion view")
-    viewKey.accessibilityValue = disconnects || scanning ? nil : selectedPage.accessibilityName
+    viewKey.accessibilityLabel = selectCloses ? tr("Back") : disconnects ? tr("Disconnect") : scanning ? tr("Scan QR code") : tr("Change motion view")
+    viewKey.accessibilityValue = selectCloses || disconnects || scanning ? nil : selectedPage.accessibilityName
     showScanRing()
   }
   /// Where SCAN QR sits, seen from the top LCD: under it, over the second key of the row.
@@ -612,7 +627,10 @@ final class RemoteView: UIView, ControlSurface {
     guard let self else { return }
     let began = viewBegan ?? disconnects; viewBegan = nil
     guard began == disconnects else { return }
-    if disconnects { onDisconnect?() } else if scansOnSelect { onScan?() } else { changePage() }
+    if selectCloses {
+      controls.buttons[8] = 1; emit(ProcessInfo.processInfo.systemUptime * 1000)
+      controls.buttons[8] = 0; emit(ProcessInfo.processInfo.systemUptime * 1000)
+    } else if disconnects { onDisconnect?() } else if scansOnSelect { onScan?() } else { changePage() }
   }
   func changePage() {
     selectedPage = selectedPage.next
@@ -659,6 +677,7 @@ final class RemoteView: UIView, ControlSurface {
     deckEdge.isOpaque = false; deckEdge.backgroundColor = .clear; deckEdge.isUserInteractionEnabled = false
     deck.addSubview(deckEdge)
     motionGlass.addGestureRecognizer(UIPanGestureRecognizer(target:self,action:#selector(dragAim(_:))))
+    screen.practiceDrag = { [weak self] in self?.dragAim($0) }
     light.layer.cornerRadius = 2; light.isUserInteractionEnabled = false
     screen.layer.cornerRadius = RemoteGlass.radius; screen.clipsToBounds = true; screen.layer.borderWidth = 7
     let brandShadow = NSShadow(); brandShadow.shadowColor = UIColor.hex("#eee7dc").withAlphaComponent(0.6)
@@ -679,6 +698,12 @@ final class RemoteView: UIView, ControlSurface {
     motionGlass.addSubview(flash)
     layer.addSublayer(glow)
     for v in [shell, deck, screen, centerKey, viewKey, motionKey, menuKey, motionGlass, a, b, stick, light] { addSubview(v) }
+    addSubview(practiceKey)
+    practiceKey.visibilityChanged = { [weak self] in self?.setNeedsLayout() }
+    screen.practiceKeyDirection = { [weak self] in
+      guard let self, screen.frame.width > 0 else { return .none }
+      return .down((motionKey.frame.midX - screen.frame.minX) / screen.frame.width)
+    }
     layer.insertSublayer(pressLight, above: deck.layer)
     for (i,rim) in glassRims.enumerated() {
       rim.fillColor = UIColor.hex(i % 2 == 0 ? "#8d898a" : "#eee9df").cgColor
@@ -781,9 +806,13 @@ final class RemoteView: UIView, ControlSurface {
   }
   private func emit(_ t: Double) { controls.at = t; onInput?(controls) }
   @objc private func dragAim(_ gesture: UIGestureRecognizer) {
-    guard !hasMotion else { return }
-    let p = gesture.location(in: motionGlass)
-    pointer = [max(-1,min(1,Double(p.x/motionGlass.bounds.width*2-1))), max(-1,min(1,Double(p.y/motionGlass.bounds.height*2-1)))]
+    // With motion off the Remote's usual drag moves to the single remaining display.
+    guard !hasMotion, let glass = gesture.view else { return }
+    let p = gesture.location(in: glass)
+    let x = max(-1,min(1,Double(p.x/glass.bounds.width*2-1)))
+    let y = max(-1,min(1,Double(p.y/glass.bounds.height*2-1)))
+    if let practice = screen.practice { practice.drag(x: x, y: y); return }
+    pointer = [x, y]
     updatePointer(); onAim?(pointer, ProcessInfo.processInfo.systemUptime*1000)
   }
   func motion(_ gravity: CMAcceleration) {}
@@ -843,7 +872,9 @@ final class RemoteView: UIView, ControlSurface {
     #if DEBUG
     if let testSafeAreaInsets { safe = testSafeAreaInsets }
     #endif
-    let l = RemoteLayout.make(size: bounds.size, safe: safe, left: hand == "left", hasStick: hasStick, buttons: buttonCount, stickApart: stickApart)
+    let l = selectCloses
+      ? RemoteLayout(size: bounds.size, safe: safe, left: hand == "left", hasStick: false, practiceDPR: traitCollection.displayScale)
+      : RemoteLayout.make(size: bounds.size, safe: safe, left: hand == "left", hasStick: hasStick, buttons: buttonCount, stickApart: stickApart)
     // A stick apart in its corner has no deck of its own: it is a controller's stick in the shell,
     // and a touch anywhere in its corner takes it.
     stick.zone = l.stickApart ? l.pad.offsetBy(dx: -l.stick.minX, dy: -l.stick.minY) : nil
@@ -872,11 +903,22 @@ final class RemoteView: UIView, ControlSurface {
     let length = abs(deck.bounds.width*dx)+abs(deck.bounds.height*dy)
     deckGradient.startPoint = CGPoint(x:0.5-dx*length/(2*deck.bounds.width),y:0.5-dy*length/(2*deck.bounds.height))
     deckGradient.endPoint = CGPoint(x:0.5+dx*length/(2*deck.bounds.width),y:0.5+dy*length/(2*deck.bounds.height))
-    screen.frame = l.lcd; centerKey.frame = l.center; menuKey.frame = l.menu; viewKey.frame = l.view; motionKey.frame = l.motion
+    // While playing the seven-point rim stands outside the bitmap, clear of the score line.
+    screen.layer.borderWidth = selectCloses ? 0 : 7
+    screen.layer.cornerRadius = selectCloses ? 0 : RemoteGlass.radius
+    screen.frame = selectCloses ? l.lcd.insetBy(dx: 7, dy: 7) : l.lcd
+    motionGlass.isHidden = selectCloses; motionKey.isHidden = selectCloses || !practiceKey.isHidden
+    if !selectCloses { practiceKey.place(in: l.motion, scale: 1, theme: theme) }
+    light.isHidden = selectCloses
+    stick.isHidden = selectCloses || !hasStick
+    b.isHidden = !selectCloses && buttonCount == 1
+    centerKey.frame = l.center; menuKey.frame = l.menu; viewKey.frame = l.view; motionKey.frame = l.motion
     smallFont = l.center.width < 58 ? max(7, floor(l.center.width/5.8*10)/10) : 10
     scanUnit = l.scale; showScanRing()
     for (i,rim) in glassRims.enumerated() {
-      let r = (i < 2 ? l.lcd : l.aim).offsetBy(dx:0,dy:i % 2 == 0 ? -2 : 2)
+      rim.isHidden = selectCloses && i == 3
+      if i == 2 { rim.fillColor = selectCloses ? theme.remotePalette.bezel.cgColor : UIColor.hex("#8d898a").cgColor }
+      let r = selectCloses && i == 2 ? l.lcd : (i < 2 ? l.lcd : l.aim).offsetBy(dx:0,dy:i % 2 == 0 ? -2 : 2)
       rim.path = UIBezierPath(roundedRect:r,cornerRadius:14).cgPath
     }
     light.frame = CGRect(x:l.lcd.maxX-8,y:l.lcd.minY+10,width:5,height:7)

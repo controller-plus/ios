@@ -180,9 +180,8 @@ enum LCDPiece: Equatable {
 /// the key to press (Kaan, 18 Dec 2026: "the LCD font being too small"). It replaces the old
 /// five-row pairing list; the MENU key opens everything else.
 struct LCDPrompt: Equatable {
-  /// Where the key to press sits, seen from the LCD: below it (at this fraction of the glass's
-  /// width) or to its left.
-  enum Toward: Equatable { case none, down(CGFloat), left }
+  /// A key below the glass is located by the fraction of its width. The dash points sideways.
+  enum Toward: Equatable { case none, down(CGFloat), up(CGFloat), left, right }
   var title: String
   var detail: String = ""
   /// A last, smaller line (a remembered computer: "PLAY ON STUDIO MAC").
@@ -192,13 +191,14 @@ struct LCDPrompt: Equatable {
   var footerKey = false
   /// Whether an arrow points out of the glass at SCAN QR (the controller says where it is).
   var pointsAtScanKey = false
+  var pointsAtPracticeKey = false
   /// The names in the words (a waiting game's title, the last computer in the footer), drawn in
   /// capitals by the name rule.
   var names: [String] = []
   /// Tapping the words does what the key does.
   var action: (() -> Void)? = nil
   static func == (a: LCDPrompt, b: LCDPrompt) -> Bool {
-    a.title == b.title && a.detail == b.detail && a.footer == b.footer && a.footerKey == b.footerKey && a.pointsAtScanKey == b.pointsAtScanKey && a.names == b.names
+    a.title == b.title && a.detail == b.detail && a.footer == b.footer && a.footerKey == b.footerKey && a.pointsAtScanKey == b.pointsAtScanKey && a.pointsAtPracticeKey == b.pointsAtPracticeKey && a.names == b.names
   }
 }
 
@@ -245,6 +245,7 @@ final class LCDScreen: UIView {
   /// Where SCAN QR sits on the controller this glass is set in, asked when the words are drawn
   /// (after the controller has laid itself out).
   var scanKeyDirection: (() -> LCDPrompt.Toward)?
+  var practiceKeyDirection: (() -> LCDPrompt.Toward)?
   /// The key that plays on the last computer from the home, as the controller this glass is set
   /// in paints it (asked when the words are drawn).
   var homeKey: (() -> LCDKey?)?
@@ -281,7 +282,15 @@ final class LCDScreen: UIView {
     }
   }
   /// A practice game drawn on the screen (no computer needed); redrawn by its owner.
-  var practice: PracticeGame? { didSet { setNeedsDisplay() } }
+  var practice: PracticeGame? {
+    didSet {
+      spokenGame = nil
+      if practice == nil { accessibilityTraits = .staticText }
+      refreshNotice(); setNeedsDisplay()
+    }
+  }
+  private var spokenGame: (Int32, PkPhase, Int32, Int32)?
+  var practiceDrag: ((UIPanGestureRecognizer) -> Void)?
   /// Small text at the top right of the gauges (for example TILT or DRAG).
   var gaugeTag = "" { didSet { if oldValue != gaugeTag { setNeedsDisplay() } } }
   var linkStatus = ControllerLinkStatus() { didSet { if oldValue != linkStatus { setNeedsDisplay() } } }
@@ -342,6 +351,7 @@ final class LCDScreen: UIView {
     // what to do), as the other controllers do. Only motion codes stay off it: the motion LCD
     // below spells those out.
     var next = (noticesSuspended || remoteStatus && notice?.isMotion == true ? nil : notice) ?? message.map { LCDNotice(text:$0) }
+    if practice != nil && menu == nil { next = nil }
     if remoteStatus, let words = next?.remoteText { next?.text = words }
     let shownBefore = !noticeView.isHidden
     noticeView.style = style
@@ -449,6 +459,7 @@ final class LCDScreen: UIView {
 
   private var dragged: CGFloat = 0, dragMoves = 0
   @objc private func drag(_ pan: UIPanGestureRecognizer) {
+    if practice != nil, menu == nil { practiceDrag?(pan); return }
     guard menu != nil else { return }
     if pan.state == .began {
       dragged = 0
@@ -487,6 +498,7 @@ final class LCDScreen: UIView {
     if let touched, message == nil, row(at: p) == touched.index { return choose(touched.index, titled: touched.title) }
     // Only a tap picks a row; a drag scrolls.
     guard hypot(p.x - start.x, p.y - start.y) < 10 else { return }
+    if let practice, menu == nil { practice.tap(p, in: bounds); return }
     if diagnosticCode != nil, menu == nil || p.y < line { onStatus?(); return }
     if menu == nil, message == nil, practice == nil, let action = prompt?.action { Haptics.shared.play(.small); action(); return }
     guard let menu else { onStatus?(); return }
@@ -505,12 +517,66 @@ final class LCDScreen: UIView {
 
   // MARK: Drawing
 
+  private static let pocketInk = [
+    "#d6e2b0", "#b7c88e", "#90a66e", "#637c50", "#3b5239", "#1a281f", "#f7f6dc", "#db483b", "#8c2930",
+    "#ef903c", "#f8cf5a", "#4b92c4", "#2a4778", "#92d8d0", "#f1c097", "#86563b", "#5ca84b", "#be638c"
+  ].map(UIColor.hex)
+  private static let pocketRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+  private func drawPractice(_ ctx: CGContext, _ game: PracticeGame) {
+    let w = Int(pk_width()), h = Int(pk_height())
+    // Copy only the small source bitmap. The core reuses its buffer on the next frame.
+    let pixels = Data(bytes: pk_rgba(), count: w * h * 4)
+    guard let provider = CGDataProvider(data: pixels as CFData),
+          let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+            space: Self.pocketRGB, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
+    ctx.saveGState()
+    ctx.interpolationQuality = .none
+    ctx.translateBy(x: 0, y: bounds.height)
+    ctx.scaleBy(x: 1, y: -1)
+    ctx.draw(image, in: bounds)
+    ctx.restoreGState()
+    let z = bounds.width / CGFloat(w)
+    for i in 0..<pk_words() {
+      guard let word = pk_word_at(i)?.pointee else { continue }
+      let line = game.sentence(tr(String(cString: pk_word(Int32(word.id))), Int(word.number)).shownUppercased)
+      let size = CGFloat(word.size) * z, width = CGFloat(word.width) * z
+      let align: NSTextAlignment = Int(word.align) == PK_MIDDLE ? .center : Int(word.align) == PK_RIGHT_EDGE ? .right : .left
+      let left = CGFloat(word.x) * z - (align == .center ? width / 2 : align == .right ? width : 0)
+      let rect = CGRect(x: left, y: CGFloat(word.y) * z - size * 0.1, width: width, height: size * 1.2)
+      text(ctx, line, rect, size: size, align: align, color: Self.pocketInk[safe: Int(word.color)], bold: word.size > 8)
+    }
+    Paint.inner(ctx, CGPath(rect: bounds, transform: nil), offset: CGSize(width: 0, height: 1.5), blur: 3, color: UIColor.black.withAlphaComponent(0.5), keep: true)
+    // The bot's score changes in the background while the player browses the shelf.
+    let shelf = game.phase == PK_SHELF
+    let state = (game.choice, game.phase, shelf ? 0 : pk.score, pk_words())
+    if let spokenGame, spokenGame == state { return }
+    spokenGame = state
+    accessibilityTraits = shelf && pk_count() > 1 ? [.button, .adjustable] : .button
+    accessibilityLabel = tr(String(cString: pk_game_name(game.choice)))
+    accessibilityValue = shelf ? game.sentence(tr(String(cString: pk_game_how(game.choice))), spoken: true) : ([tr("SCORE"), String(pk.score)] + paintedLines.map(\.text)).joined(separator: " ")
+  }
+
+  override func accessibilityIncrement() { practice?.tap(CGPoint(x: bounds.maxX - 1, y: bounds.midY), in: bounds) }
+  override func accessibilityDecrement() { practice?.tap(CGPoint(x: bounds.minX, y: bounds.midY), in: bounds) }
+
+  override func accessibilityActivate() -> Bool {
+    guard let practice, menu == nil else { return super.accessibilityActivate() }
+    practice.tap(CGPoint(x: bounds.midX, y: bounds.midY), in: bounds)
+    return true
+  }
+
   override func draw(_ rect: CGRect) {
     paintedLines.removeAll(keepingCapacity:true)
     guard let ctx = UIGraphicsGetCurrentContext() else { return }
     // The Remote's glass paints an inner shadow, measured in this context's points.
     Paint.begin(ctx)
     let w = bounds.width, h = bounds.height
+    if let practice, menu == nil {
+      drawPractice(ctx, practice)
+      return
+    }
     // Backlight and pixel grid.
     ctx.setFillColor(style.back.cgColor)
     ctx.fill(bounds)
@@ -523,10 +589,8 @@ final class LCDScreen: UIView {
       // cover theirs with their own backlight.
     } else if let menu {
       if menu.isGames { drawGameMenu(ctx, menu) } else { drawMenu(ctx, menu) }
-    } else if let prompt, practice == nil {
+    } else if let prompt {
       drawPrompt(ctx, prompt)
-    } else if let practice {
-      practice.draw(ctx, bounds.insetBy(dx: bounds.width * 0.03, dy: bounds.height * 0.04), ink: style.ink, glow: style.glow)
     } else {
       drawStatus(ctx)
     }
@@ -640,7 +704,7 @@ final class LCDScreen: UIView {
     }
     let attrs: [NSAttributedString.Key: Any] = [.font: font(fit.size, bold: bold), .foregroundColor: ink, .paragraphStyle: style]
     ctx.saveGState()
-    if self.style.glow { ctx.setShadow(offset: .zero, blur: 5, color: ink.withAlphaComponent(0.8).cgColor) }
+    if self.style.glow && (practice == nil || menu != nil) { ctx.setShadow(offset: .zero, blur: 5, color: ink.withAlphaComponent(0.8).cgColor) }
     let scale = fit.scaleX, lineHeight = fit.size*metric
     let top = rect.midY-CGFloat(fit.lines.count)*lineHeight/2
     ctx.translateBy(x:rect.minX,y:0); ctx.scaleBy(x:scale,y:1)
@@ -886,12 +950,13 @@ final class LCDScreen: UIView {
   private func drawPrompt(_ ctx: CGContext, _ prompt: LCDPrompt) {
     let w = bounds.width, h = bounds.height
     let inset: CGFloat = remoteStatus ? 8 : 0, pad = max(6, w * 0.05)
-    let toward = prompt.pointsAtScanKey ? scanKeyDirection?() ?? .none : .none
-    var below: CGFloat?
+    let toward = prompt.pointsAtPracticeKey ? practiceKeyDirection?() ?? .none : prompt.pointsAtScanKey ? scanKeyDirection?() ?? .none : .none
+    var below: CGFloat?, above: CGFloat?
     if case .down(let x) = toward { below = x }
-    let arrowRoom: CGFloat = toward == .left ? min(w * 0.13, 30) : 0
-    let arrowH: CGFloat = below == nil ? 0 : max(9, min(h * 0.14, 16))
-    let box = CGRect(x: pad + arrowRoom, y: inset + h * 0.05, width: w - pad * 2 - arrowRoom, height: h - inset * 2 - h * 0.1 - arrowH)
+    if case .up(let x) = toward { above = x }
+    let arrowRoom: CGFloat = toward == .left || toward == .right ? min(w * 0.13, 30) : 0
+    let arrowH: CGFloat = below == nil && above == nil ? 0 : max(9, min(h * 0.14, 16))
+    let box = CGRect(x: pad + (toward == .right ? 0 : arrowRoom), y: inset + h * 0.05 + (above == nil ? 0 : arrowH), width: w - pad * 2 - arrowRoom, height: h - inset * 2 - h * 0.1 - arrowH)
     let title = prompt.title.shownUppercased(naming: prompt.names), detail = prompt.detail.shownUppercased(naming: prompt.names), footer = prompt.footer.shownUppercased(naming: prompt.names)
     var t = fitted(title, min(30, box.height * 0.36), box.width), detailLines = 0
     func stack() -> CGFloat {
@@ -932,9 +997,13 @@ final class LCDScreen: UIView {
       // Under the words, straight above the key, pointing down at it.
       let c = CGPoint(x: min(w - pad - s, max(pad + s, w * x)), y: box.maxY + arrowH * 0.5)
       path.addLines(between: [CGPoint(x: c.x, y: c.y + s * 0.75), CGPoint(x: c.x - s, y: c.y - s * 0.5), CGPoint(x: c.x + s, y: c.y - s * 0.5)])
+    } else if let x = above {
+      let c = CGPoint(x: min(w - pad - s, max(pad + s, w * x)), y: box.minY - arrowH * 0.45)
+      path.addLines(between: [CGPoint(x: c.x, y: c.y - s * 0.75), CGPoint(x: c.x - s, y: c.y + s * 0.5), CGPoint(x: c.x + s, y: c.y + s * 0.5)])
     } else {
-      let c = CGPoint(x: pad + arrowRoom * 0.4, y: titleMid)
-      path.addLines(between: [CGPoint(x: c.x - s * 0.75, y: c.y), CGPoint(x: c.x + s * 0.5, y: c.y - s), CGPoint(x: c.x + s * 0.5, y: c.y + s)])
+      let margin = pad + arrowRoom * 0.4, dx = toward == .right ? -s : s
+      let c = CGPoint(x: toward == .right ? w - margin : margin, y: titleMid)
+      path.addLines(between: [CGPoint(x: c.x - dx * 0.75, y: c.y), CGPoint(x: c.x + dx * 0.5, y: c.y - s), CGPoint(x: c.x + dx * 0.5, y: c.y + s)])
     }
     path.closeSubpath()
     ctx.saveGState()

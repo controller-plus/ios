@@ -23,7 +23,7 @@ enum Kit {
   /// light, which runs beneath every fitting: `shell` paints the plastic into the well first.
   /// The whole well is then one group that meets the body along a single antialiased edge
   /// (painting each layer through the same clip would harden and darken that edge).
-  static func recess(_ ctx: CGContext, _ path: CGPath, _ color: UIColor, depth: CGFloat = 1, lift: CGFloat = 0.18, shell: ((CGContext) -> Void)? = nil) {
+  static func recess(_ ctx: CGContext, _ path: CGPath, _ color: UIColor, depth: CGFloat = 1, lift: CGFloat = 0.18, unit: CGFloat = 1, shell: ((CGContext) -> Void)? = nil) {
     let b = path.boundingBoxOfPath, backed = color.cgColor.alpha < 1 && shell != nil
     if backed, let shell {
       let box = b.insetBy(dx: -2, dy: -2)
@@ -38,8 +38,8 @@ enum Kit {
     } else {
       Paint.linear(ctx, path, [color.shade(-0.1 * depth), color, color.shade(0.06 * depth)], from: CGPoint(x: 0, y: b.minY), to: CGPoint(x: 0, y: b.maxY))
     }
-    Paint.inner(ctx, path, offset: CGSize(width: 0, height: 5 * depth), blur: 7 * depth, color: UIColor.black.withAlphaComponent(0.42), keep: true)
-    Paint.inner(ctx, path, offset: CGSize(width: 0, height: -3 * depth), blur: 4, color: UIColor.white.withAlphaComponent(lift), keep: true)
+    Paint.inner(ctx, path, offset: CGSize(width: 0, height: 5 * depth * unit), blur: 7 * depth * unit, color: UIColor.black.withAlphaComponent(0.42), keep: true)
+    Paint.inner(ctx, path, offset: CGSize(width: 0, height: -3 * depth * unit), blur: 4 * unit, color: UIColor.white.withAlphaComponent(lift), keep: true)
     if backed {
       ctx.endTransparencyLayer()
       ctx.restoreGState()
@@ -392,22 +392,22 @@ enum Kit {
   /// short glow, so the name printed under the key stays clear of it. `path` is its centre line in
   /// design units: the key's outline 3 units out. `glow` is the glow's reach in units past the pipe
   /// (shorter where the name had to come closer: `PadLayout.scanGlow`).
-  @MainActor static func scanRing(_ path: CGPath, mapping: CGAffineTransform, unit: CGFloat, glow: CGFloat = 3.5) -> CAShapeLayer {
+  @MainActor static func scanRing(_ path: CGPath, mapping: CGAffineTransform, unit: CGFloat, glow: CGFloat = 3.5, practice: Bool = false) -> CAShapeLayer {
     var t = mapping
     let ring = CAShapeLayer()
     ring.path = path.copy(using: &t)
     ring.fillColor = UIColor.clear.cgColor
-    ring.strokeColor = UIColor.hex("#c4ff7a").cgColor
+    ring.strokeColor = UIColor.hex(practice ? "#ffbb74" : "#c4ff7a").cgColor
     ring.lineWidth = 2 * unit
-    ring.shadowColor = UIColor.hex("#8dff3a").cgColor
+    ring.shadowColor = UIColor.hex(practice ? "#e9893a" : "#8dff3a").cgColor
     ring.shadowOpacity = 1
     ring.shadowRadius = glow * unit
     ring.shadowOffset = .zero
-    ring.opacity = 0.85
+    ring.opacity = practice ? 0.425 : 0.85
     if !UIAccessibility.isReduceMotionEnabled {
       let breathe = CABasicAnimation(keyPath: "opacity")
-      breathe.fromValue = 0.3; breathe.toValue = 1
-      breathe.duration = 1.1; breathe.autoreverses = true; breathe.repeatCount = .infinity
+      breathe.fromValue = practice ? 0.15 : 0.3; breathe.toValue = practice ? 0.5 : 1
+      breathe.duration = practice ? 1.5 : 1.1; breathe.autoreverses = true; breathe.repeatCount = .infinity
       breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       ring.keep(breathe, forKey: "attract")
     }
@@ -421,6 +421,26 @@ enum Kit {
     Paint.linear(ctx, path, [c.shade(0.3), c, c.shade(-0.2)], from: CGPoint(x: 0, y: b.minY), to: CGPoint(x: 0, y: b.maxY))
     Paint.inner(ctx, path, offset: CGSize(width: 0, height: 2), blur: 2, color: UIColor.white.withAlphaComponent(down ? 0.1 : 0.35))
     if down { heldLight(ctx, path, base) }
+  }
+  /// The mark on a red key that leaves: BACK turns round, DISCONNECT switches off. Never an X,
+  /// which is a button on a controller (Kaan, 31 Dec 2026).
+  static func leaveMark(_ ctx: CGContext, center: CGPoint, size s: CGFloat, disconnects: Bool, down: Bool) {
+    let c = CGPoint(x: center.x, y: center.y + (down ? 1 : 0)), p = CGMutablePath()
+    func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: c.x + x * s, y: c.y + y * s) }
+    if disconnects {
+      p.addArc(center: at(0, 0.08), radius: s * 0.88, startAngle: -.pi * 0.27, endAngle: .pi * 1.27, clockwise: false)
+      p.move(to: at(0, -1)); p.addLine(to: at(0, -0.12))
+    } else {
+      p.move(to: at(-0.4, -0.95)); p.addLine(to: at(-0.95, -0.4)); p.addLine(to: at(-0.4, 0.15))
+      p.move(to: at(-0.95, -0.4)); p.addLine(to: at(0.4, -0.4))
+      p.addArc(center: at(0.4, 0.18), radius: s * 0.58, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
+      p.addLine(to: at(-0.25, 0.76))
+    }
+    ctx.addPath(p)
+    ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.95).cgColor)
+    ctx.setLineWidth(s * 0.42)
+    ctx.setLineCap(.round); ctx.setLineJoin(.round)
+    ctx.strokePath()
   }
   static func gear(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, color: UIColor) {
     let gear = CGMutablePath(), teeth = 8, outer = r * 0.62, inner = r * 0.46
@@ -438,9 +458,7 @@ enum Kit {
     ctx.fillPath(using: .evenOdd)
   }
   /// A glossy face key with its letter, word or shape optically centred (the pad's buttons, anywhere).
-  /// `ownWord` is FIRE, the app's own word, which keeps its size in every language; `wordSize` sets the
-  /// size of a word outright (a game's own big keys).
-  static func faceKey(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, color: UIColor, legend: FaceLegend, labelColor: UIColor, down: Bool, neon: Bool, mixed: Bool = false, rim: UIColor? = nil, legendHidden: Bool = false, ownWord: Bool = false, wordSize: CGFloat? = nil) {
+  static func faceKey(_ ctx: CGContext, center c: CGPoint, radius r: CGFloat, color: UIColor, legend: FaceLegend, labelColor: UIColor, down: Bool, neon: Bool, mixed: Bool = false, rim: UIColor? = nil, legendHidden: Bool = false) {
     let circle = CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), transform: nil)
     Paint.drop(ctx, circle, offset: CGSize(width: 0, height: down ? 1 : 6), blur: down ? 2 : 8, color: UIColor.black.withAlphaComponent(0.55))
     ctx.saveGState()
@@ -471,8 +489,7 @@ enum Kit {
     if legendHidden { ctx.restoreGState(); return }
     let letter: CGPath
     switch legend {
-    case .text(let word) where wordSize != nil: letter = Paint.glyphs(word, font: Paint.rounded(wordSize!, .heavy), center: c, inside: CGSize(width: r * 1.7, height: r * 1.7))
-    case .text(let word) where legend.isWord && !ownWord: letter = Paint.keyName(word, font: Paint.rounded(r * (word.count > 4 ? 0.5 : 0.62), .heavy), center: c, radius: r)
+    case .text(let word) where legend.isWord: letter = Paint.keyName(word, font: Paint.rounded(r * (word.count > 4 ? 0.5 : 0.62), .heavy), center: c, radius: r)
     case .text(let label): letter = Paint.glyphs(label, font: Paint.rounded(r * (label.count > 1 ? 0.62 : 1.02), .heavy), center: c, fit: r * 1.7)
     // A shape takes a single letter's place, at that letter's size and stem weight.
     case .shape(let shape): letter = FaceShapePath.outline(shape, center: c, letterFont: Paint.rounded(r * 1.02, .heavy))
@@ -568,7 +585,7 @@ enum Kit {
   }
   /// The dash's small keys (wheel and flight): each sits in a shallow well 3 units larger all
   /// round, as the gamepad's SELECT, MENU and START do, and its name is printed flat below it in
-  /// the finish's print colour, the gamepad's name font (CLOSE and DISCONNECT too: their key turns
+  /// the finish's print colour, the gamepad's name font (BACK and DISCONNECT too: their key turns
   /// red, and red print could not be read on dark and mid-tone finishes); ENTER CODE and DISCONNECT
   /// smaller for room (Kaan, 18 Dec 2026: keys that look like a real controller's).
   @MainActor static func dashKeys(_ surface: DrawnSurface, _ ctx: CGContext, pills: [CGPoint], rounds: [CGPoint], radius r: CGFloat, names: [(String, CGPoint)]) {
@@ -593,6 +610,7 @@ enum Kit {
 /// pad's finishes. The wheel and flight modes build on it.
 class DrawnSurface: UIView {
   let screen = LCDScreen()
+  let practiceKey = PracticeKey(.dash)
   /// The screen's orientation, which decides where level is for tilt.
   var interfaceOrientation: UIInterfaceOrientation { window?.windowScene?.interfaceOrientation ?? .landscapeRight }
   var theme = PadTheme.classic { didSet { applyTheme() } }
@@ -601,7 +619,7 @@ class DrawnSurface: UIView {
   var linkStatus = ControllerLinkStatus() {
     didSet { screen.linkStatus = linkStatus; if oldValue != linkStatus { lightChanged() } }
   }
-  /// While practising SELECT reads CLOSE and is red: the way out.
+  /// While practising SELECT reads BACK and is red: the way out.
   var selectCloses = false { didSet { if oldValue != selectCloses { closeChanged(); showScanRing() } } }
   var disconnects = false { didSet { if oldValue != disconnects { closeChanged(); showScanRing() } } }
   /// Before a game is joined SELECT is SCAN QR (lime, lit, with a breathing ring) and START
@@ -627,7 +645,7 @@ class DrawnSurface: UIView {
   var labelSet = FaceLabelSet.classic {
     didSet {
       guard oldValue != labelSet else { return }
-      parts.forEach { $0.setNeedsDisplay() }
+      legendsChanged()
       screen.setNeedsDisplay()
     }
   }
@@ -635,10 +653,11 @@ class DrawnSurface: UIView {
   func legend(_ index: Int) -> FaceLegend { FaceLabels.legend(index, set: labelSet, custom: faceLabels) }
   /// The key's name in words: its letter, or the shape's name.
   func letter(_ index: Int) -> String { legend(index).name }
-  var faceLabels: [String]? { didSet { if oldValue != faceLabels { parts.forEach { $0.setNeedsDisplay() } } } }
+  var faceLabels: [String]? { didSet { if oldValue != faceLabels { legendsChanged() } } }
+  func legendsChanged() { parts.forEach { $0.setNeedsDisplay() } }
   #if DEBUG
   /// Pixel tests compare a face key with and without its letter or shape.
-  var legendsHidden = false { didSet { if oldValue != legendsHidden { parts.forEach { $0.setNeedsDisplay() }; big.restyle() } } }
+  var legendsHidden = false { didSet { if oldValue != legendsHidden { legendsChanged(); big.showLegends() } } }
   var hidesLegends: Bool { legendsHidden }
   #else
   var hidesLegends: Bool { false }
@@ -660,6 +679,12 @@ class DrawnSurface: UIView {
     }
   }
   private(set) lazy var big = BigKeys(self)
+  private(set) var practiceLayout: PracticeSurfaceLayout?
+  func paintPracticeKeys(_ ctx: CGContext, _ layout: PracticeSurfaceLayout, second: String) {
+    let centers = [layout.menu, layout.center, layout.start, layout.close]
+    let names = zip(["MENU", second, "START", "BACK"], centers).map { ($0.0, CGPoint(x: $0.1.x, y: $0.1.y + 32)) }
+    Kit.dashKeys(self, ctx, pills: [], rounds: centers, radius: 20, names: names)
+  }
   /// Nothing stays pressed. What stays by itself (a gas that is left on, the throttle) keeps its level.
   func letGo() { big.letGo() }
   /// Theme colour position (north, east, south, west) for a standard button index.
@@ -714,7 +739,7 @@ class DrawnSurface: UIView {
   /// The shells, each shading only the shells painted before it (the dash over the pods);
   /// `near` limits them to those within reach of a rectangle.
   private func paintShells(_ ctx: CGContext, near: CGRect? = nil) {
-    let paths = bodyPaths, plates = namePlates
+    let paths = bodyPaths, plates = namePlates + keyCutouts
     for (i, path) in paths.enumerated() where near.map({ path.boundingBoxOfPath.intersects($0) }) ?? true { Kit.body(ctx, path, theme, under: Array(paths.prefix(i)), plain: plates) }
   }
   /// The names printed on the shell under the pedals and the throttle: each stands below its `well`.
@@ -771,6 +796,9 @@ class DrawnSurface: UIView {
     pressLight.zPosition = Self.pressLightZ
     layer.addSublayer(pressLight)
     addSubview(screen)
+    addSubview(practiceKey)
+    practiceKey.visibilityChanged = { [weak self] in self?.refreshGeometry() }
+    screen.practiceKeyDirection = { .right }
     screen.scanKeyDirection = { [weak self] in self?.scanToward ?? .none }
     screen.homeKey = { [weak self] in self?.playKey }
     screen.layer.zPosition = 30
@@ -815,6 +843,9 @@ class DrawnSurface: UIView {
     fit = now
     fx.frame = bounds
     pressLight.frame = bounds
+    if let game = screen.practice, let cockpit {
+      practiceLayout = PracticeSurfaceLayout(bounds: hardware, density: scale * traitCollection.displayScale, cockpit: cockpit, flight: game.mode == .flight)
+    } else { practiceLayout = nil }
     layoutParts()
     place(bodyPart, CGRect(origin: .zero, size: canvas), pad: 0)
     showGlow()
@@ -829,7 +860,6 @@ class DrawnSurface: UIView {
   func applyTheme() {
     screen.style = LCDScreen.Style(back: theme.lcdBack, ink: theme.lcdInk, glow: theme.lcdGlow)
     parts.forEach { $0.setNeedsDisplay() }
-    big.restyle()
     showGlow()
     configureFX()
   }
@@ -848,19 +878,54 @@ class DrawnSurface: UIView {
       paintShells(ctx, near: path.boundingBoxOfPath.insetBy(dx: -90, dy: -90))
     }
   }
-  /// The wells of a game's big buttons in the consoles. A fire key has a guard collar in yellow and black.
+  /// The dark mounting hole and its contact shadow belong to the stationary console.
+  func paintKeyWell(_ ctx: CGContext, at center: CGPoint, radius: CGFloat) {
+    let unit = radius * scale / 100
+    func circle(_ r: CGFloat) -> CGPath {
+      CGPath(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r), transform: nil)
+    }
+    let path = circle(radius)
+    Kit.recess(ctx, path, theme.dpadRecess, depth: 1.1, lift: 56 / 255, unit: unit) { [unowned self] ctx in
+      paintShells(ctx, near: path.boundingBoxOfPath.insetBy(dx: -90, dy: -90))
+    }
+    let seat = circle(radius * 0.95)
+    Paint.drop(ctx, seat, offset: CGSize(width: 0, height: 6 * unit), blur: 8 * unit, color: .hex("#000000bf"))
+    ctx.addPath(seat)
+    ctx.setFillColor(UIColor.hex("#0c0d11").cgColor)
+    ctx.fillPath()
+  }
   func paintBigWells(_ ctx: CGContext) {
-    for key in big.keys {
-      let well = CGPath(ellipseIn: CGRect(x: key.center.x - key.radius, y: key.center.y - key.radius, width: key.radius * 2, height: key.radius * 2), transform: nil)
-      guard key.button.look == .fire else { recess(ctx, well, theme.dpadRecess, depth: 1.2); continue }
-      recess(ctx, well, theme.dish.shade(-0.1), depth: 1.4)
-      CockpitPaint.stripes(ctx, at: key.center, cap: key.capRadius, radius: key.radius)
+    for key in big.keys { paintKeyWell(ctx, at: key.center, radius: key.radius) }
+  }
+
+  /// In a game's cockpit the round engine key takes the place of the regular START pill.
+  private var engineKey: BigKeyArt?
+  var keyCutouts: [CGPath] { big.art.map(\.finishCutout) + [engineKey].compactMap { $0?.finishCutout } }
+  private var engineMark: FaceLegend { .text(tr(disconnects ? "DISCONNECT" : "START")) }
+  /// Only a connected game's own cockpit has the round engine key.
+  var showsEngineKey: Bool { cockpit != nil && practiceLayout == nil }
+  func placeStart(_ pill: PartLayer, at center: CGPoint, down: Bool) {
+    engineKey?.root.removeFromSuperlayer()
+    pill.isHidden = showsEngineKey
+    if showsEngineKey {
+      engineKey = BigKeyArt(.start, on: self, at: center, radius: CockpitDash.startRadius + 4, mark: engineMark, down: down)
+    } else {
+      engineKey = nil
+      // The small games have a round START with its name below it.
+      place(pill, practiceLayout == nil ? CGRect(x: center.x - 40, y: center.y - 20, width: 80, height: 52) : CGRect(x: center.x - 40, y: center.y - 40, width: 80, height: 80), pad: 8)
+    }
+  }
+  func updateStart(_ pill: PartLayer, down: Bool) {
+    if let engineKey {
+      engineKey.relabel(engineMark)
+      engineKey.set(down: down)
+    } else {
+      pill.setNeedsDisplay()
     }
   }
   /// What the shell of a game's own dash has under its three keys: START's word is on its key.
   func paintOwnDash(_ ctx: CGContext, menu: CGPoint, second: (at: CGPoint, name: String), start: CGPoint) {
-    let r = CockpitDash.startRadius + 4
-    recess(ctx, CGPath(ellipseIn: CGRect(x: start.x - r, y: start.y - r, width: r * 2, height: r * 2), transform: nil), theme.dpadRecess, depth: 0.9)
+    paintKeyWell(ctx, at: start, radius: CockpitDash.startRadius + 4)
     Kit.dashKeys(self, ctx, pills: [], rounds: [menu, second.at], radius: 20, names: [("MENU", menu), (second.name, second.at)].map { ($0.0, CGPoint(x: $0.1.x, y: $0.1.y + 32)) })
   }
   func configureAttract() {}

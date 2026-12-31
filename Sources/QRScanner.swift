@@ -11,7 +11,7 @@ final class QRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
   var onCode: ((String) -> Void)?
   private let camera = AVCaptureSession(), queue = DispatchQueue(label: "Controller+.camera")
   private let screen = LCDScreen(), issue = LCDScreen(), shade = CAShapeLayer(), brackets = CAShapeLayer(), sweep = CAGradientLayer()
-  private lazy var close = KeyButton("", symbol: "xmark", style: .dark) { [weak self] in self?.dismiss(animated: true) }
+  private lazy var close = KeyButton("", symbol: "arrow.uturn.backward", style: .dark) { [weak self] in self?.dismiss(animated: true) }
   /// Typing the code shown under the computer's QR, for a phone without a working camera or a
   /// person who would rather type it.
   private(set) lazy var codeKey = KeyButton(tr("ENTER CODE"), style: .dark) { [weak self] in self?.enterCode() }

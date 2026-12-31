@@ -587,3 +587,22 @@ final class ComputerWay: UIView {
     SurfacePaint.wrapped(c,tr("Scan the QR code").shownUppercased,step,4.6*u,ink,pixel:true,least:2.6*u)
   }
 }
+
+@MainActor private enum Pix {
+  static func text(_ ctx: CGContext, _ s: String, _ rect: CGRect, size: CGFloat, ink: UIColor, align: NSTextAlignment = .left, glow: Bool) {
+    let style = NSMutableParagraphStyle()
+    style.alignment = align
+    style.lineBreakMode = .byClipping
+    var attrs: [NSAttributedString.Key: Any] = [.font: Theme.pixel(size, bold: true), .foregroundColor: ink, .paragraphStyle: style]
+    // A translation wider than its place is drawn smaller (down to 55 %) instead of being clipped.
+    if !L10n.isEnglish, rect.width > 0 {
+      let wide = (s as NSString).size(withAttributes: attrs).width
+      if wide > rect.width { attrs[.font] = Theme.pixel(max(size * 0.55, size * rect.width / wide), bold: true) }
+    }
+    let h = (s as NSString).size(withAttributes: attrs).height
+    ctx.saveGState()
+    if glow { ctx.setShadow(offset: .zero, blur: 4, color: ink.withAlphaComponent(0.8).cgColor) }
+    (s as NSString).draw(in: CGRect(x: rect.minX, y: rect.midY - h / 2, width: rect.width, height: h), withAttributes: attrs)
+    ctx.restoreGState()
+  }
+}

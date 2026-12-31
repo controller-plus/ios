@@ -15,6 +15,27 @@ import UIKit
   var onComputers: (() -> Void)?
   var onSettings: (() -> Void)?
   var onPractice: (() -> Void)?
+  var offersPractice = false { didSet { if oldValue != offersPractice { touched() } } }
+  private var idle: Timer?
+  private var showingPractice = false
+
+  func hold() { idle?.invalidate(); idle = nil }
+  func touched() {
+    hold()
+    if showingPractice { showingPractice = false; if active { refresh() } }
+    if active && mode == .pair && offersPractice { scheduleHint(after: 6) }
+  }
+  private func scheduleHint(after seconds: Double) {
+    idle = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.active, self.mode == .pair, self.offersPractice else { return }
+        self.showingPractice.toggle()
+        self.refresh()
+        self.scheduleHint(after: 4)
+      }
+    }
+  }
+
   var onHelp: (() -> Void)?
   /// How many computers this phone remembers; with any, the menu offers them.
   var computers = 0 { didSet { if oldValue != computers && active { refresh() } } }
@@ -40,6 +61,7 @@ import UIKit
   }
   func hide() {
     active = false
+    touched()
     clear()
   }
   private func clear() {
@@ -54,6 +76,7 @@ import UIKit
       return
     }
     mode = next
+    touched()
     if active { refresh() }
   }
   /// Puts the words back on the screen (after a settings menu closes, for example).
@@ -61,6 +84,8 @@ import UIKit
     guard active else { return }
     let next: LCDPrompt
     switch mode {
+    case .pair where showingPractice:
+      next = LCDPrompt(title: tr("NO COMPUTER HERE?"), detail: tr("PRESS PRACTICE"), pointsAtPracticeKey: true) { [weak self] in self?.onPractice?() }
     case .pair, .code:
       next = LCDPrompt(title: tr("Scan QR code"), detail: Newcomer.here ? Newcomer.home : tr("on your game or computer"),
         footer: lastComputer.map { tr("play on {0}", $0) } ?? "", footerKey: lastComputer != nil, pointsAtScanKey: true,

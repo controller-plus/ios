@@ -3,8 +3,8 @@ import XCTest
 @testable import ControllerPlus
 
 /// A game's own big buttons on the Wheel and the Flight stick, the larger keys of the regular ones, and
-/// a game's own list on the menu pad. What a view may say, every pinned place and the speed of the
-/// wheels are the browser controller's (src/cockpit.mjs, web/surface-layout.mjs, web/cockpit-paint.mjs),
+/// a game's own list on the menu pad. What a view may say, every pinned place and the drawing of the
+/// keys are the browser controller's (src/cockpit.mjs, web/surface-layout.mjs, web/cockpit-paint.mjs),
 /// and the cases of its own test (tests/cockpit.test.mjs) are among these.
 final class CockpitTests: XCTestCase {
   private final class Finger: UITouch {
@@ -308,6 +308,37 @@ final class CockpitTests: XCTestCase {
   @MainActor private func finger(_ x: CGFloat, _ y: CGFloat) -> Finger { let f = Finger(); f.position = CGPoint(x: x, y: y); return f }
   @MainActor private func finger(on rect: CGRect, dx: CGFloat = 0) -> Finger { finger(rect.midX + dx, rect.midY) }
 
+  @MainActor func testPracticeCockpitTapsAndKeysReachPocket() throws {
+    for view in [WheelView(frame: Self.wide) as DrawnSurface, FlightView(frame: Self.wide)] {
+      let game = try XCTUnwrap(PracticeGame(mode: view is WheelView ? .wheel : .flight, labels: .classic))
+      view.screen.practice = game
+      view.selectCloses = true
+      view.onInput = { _ = game.input($0) }
+      lay(view, game.cockpit)
+      let controls = try XCTUnwrap(view.practiceLayout)
+      game.advance(to: 0)
+      let lcd = view.screen
+      let tap = finger(on: lcd.bounds)
+      lcd.touchesBegan([tap], with: nil); lcd.touchesEnded([tap], with: nil)
+      game.advance(to: 0.02)
+      XCTAssertEqual(game.phase, PK_PLAY)
+      XCTAssertEqual(pk_pad().pointee.tap_x, 96)
+      XCTAssertEqual(pk_pad().pointee.tap_y, 64)
+      func press(_ p: CGPoint) {
+        let thumb = Finger(); thumb.position = view.view(p)
+        view.touchesBegan([thumb], with: nil)
+        view.touchesEnded([thumb], with: nil)
+      }
+      for key in view.big.keys { press(key.center) }
+      game.advance(to: 0.04)
+      XCTAssertEqual(pk_pad().pointee.keys, UInt32(pk_key_code(0) | pk_key_code(1) | pk_key_code(2)))
+      press(controls.start); game.advance(to: 0.06)
+      XCTAssertEqual(game.phase, PK_PAUSED)
+      press(controls.close)
+      XCTAssertEqual(game.phase, PK_SHELF)
+    }
+  }
+
   @MainActor func testAThumbNeverHasToAimBesideAPedal() throws {
     for view in [WheelView(frame: Self.wide) as DrawnSurface, FlightView(frame: Self.wide)] {
       lay(view, Self.car)
@@ -405,58 +436,141 @@ final class CockpitTests: XCTestCase {
 
   // MARK: What they look like
 
-  @MainActor func testTheWheelsTurnAtOnceAndRunOut() {
-    typealias Run = (look: CockpitButton.Look, first: Double, sixth: Double, top: Double, later: Double, stops: Int)
-    let runs: [Run] = [(.tire, 90, 540, 900, 181.71, 90), (.boost, 108, 648, 1080, 218.05, 93)]
-    for run in runs {
-      var speeds = [Double](), speed = 0.0
-      func turn(_ on: Bool) { speed = CockpitPaint.spin(run.look, speed, turning: on, dt: 1.0 / 60); speeds.append(speed) }
-      for _ in 0..<12 { turn(true) }
-      XCTAssertEqual(speeds[0], run.first, accuracy: 0.01); XCTAssertEqual(speeds[5], run.sixth, accuracy: 0.01); XCTAssertEqual(speed, run.top, accuracy: 0.01)
-      speeds = []
-      while speed > 0, speeds.count < 1000 { turn(false) }
-      XCTAssertEqual(speeds[29], run.later, accuracy: 0.01); XCTAssertEqual(speeds.count, run.stops)
-    }
-    // The other looks have no wheel.
-    for look in [CockpitButton.Look.plain, .fire] { XCTAssertEqual(CockpitPaint.spin(look, 0, turning: true, dt: 0.1), 0) }
+  func testTheChargeLineRetargetsWithoutJumpingAndComesToRest() {
+    var line = ChargeLine(0.2)
+    line.follow(1, reduceMotion: false)
+    XCTAssertEqual(line.value, 0.2)
+    line.step(0.045)
+    XCTAssertEqual(line.value, 1 - 0.8 * exp(-0.5), accuracy: 1e-6)
+    line.step(0.045)
+    XCTAssertEqual(line.value, 1 - 0.8 * exp(-1.0), accuracy: 1e-6)
+    let before = line.value
+    line.follow(0.1, reduceMotion: false)
+    XCTAssertEqual(line.value, before)
+    line.step(0.03)
+    XCTAssertTrue(line.moves)
+    XCTAssertGreaterThan(line.value, 0.1)
+    XCTAssertLessThan(line.value, before)
+    line.follow(0.1, reduceMotion: false)
+    line.step(0.54)
+    XCTAssertTrue(line.moves)
+    line.step(1.0 / 60)
+    XCTAssertEqual(line.value, 0.1)
+    XCTAssertFalse(line.moves)
+    line.follow(0.9, reduceMotion: true)
+    XCTAssertEqual(line.value, 0.9)
+    XCTAssertFalse(line.moves)
   }
-  @MainActor func testTheRingShowsTheChargeAndWhenItIsEnough() throws {
-    let wheel = WheelView(frame: Self.small); lay(wheel, Self.car)
-    let turbine = try XCTUnwrap(wheel.big.art.last)
+
+  @MainActor func testOnlyTheCapTravelsAndChargeLeavesItsPicturesAlone() throws {
+    let wheel = WheelView(frame: Self.small)
+    lay(wheel, Self.car)
+    let boost = try XCTUnwrap(wheel.big.art.last)
+    boost.set(down: false, charge: 0.74, reduceMotion: true)
+    let layers = try XCTUnwrap(boost.root.sublayers)
+    let rim = try XCTUnwrap(layers.first), cap = try XCTUnwrap(layers.last)
+    layers.forEach { $0.displayIfNeeded() }
+    let up = try XCTUnwrap(cap.contents as AnyObject?)
+    XCTAssertEqual(rim.contentsScale, max(wheel.traitCollection.displayScale, wheel.contentScaleFactor))
+    XCTAssertEqual(cap.contentsScale, rim.contentsScale)
+    boost.set(down: true, charge: 0.74, reduceMotion: false)
+    let held = try XCTUnwrap(cap.contents as AnyObject?)
+    XCTAssertFalse(up === held)
+    XCTAssertEqual(try XCTUnwrap(cap.animation(forKey: "press")).duration, 0.06, accuracy: 1e-6)
+    XCTAssertNil(rim.animationKeys())
+    layers.forEach { $0.displayIfNeeded() }
+    boost.set(down: true, charge: 0.1, reduceMotion: false)
+    for _ in 0..<36 {
+      boost.step(1.0 / 60)
+      XCTAssertFalse(rim.needsDisplay())
+      XCTAssertTrue(held === (cap.contents as AnyObject?))
+    }
+    XCTAssertFalse(boost.line.moves)
+    XCTAssertTrue(boost.burning)
+    boost.set(down: false, charge: 0.74, reduceMotion: false)
+    XCTAssertEqual(try XCTUnwrap(cap.animation(forKey: "press")).duration, 0.12, accuracy: 1e-6)
+    XCTAssertTrue(up === (cap.contents as AnyObject?))
+    boost.set(down: true, charge: 0.74, reduceMotion: true)
+    XCTAssertNil(cap.animation(forKey: "press"))
+    XCTAssertTrue(held === (cap.contents as AnyObject?))
+    XCTAssertTrue(CATransform3DIsIdentity(cap.transform))
+    XCTAssertTrue(CATransform3DIsIdentity(rim.transform))
+  }
+
+  @MainActor func testBoostIgnitesAtTheActualMarkAndBurnsToEmptyOrRelease() throws {
+    let wheel = WheelView(frame: Self.small)
+    lay(wheel, Self.car)
+    let boost = try XCTUnwrap(wheel.big.art.last)
     func fill(_ charge: Double?) {
       var readings = [String: Any]()
       if let charge { readings["charge"] = ["face.south": charge] }
       wheel.instruments = GamepadInstruments(["kind": "gamepad", "instruments": readings])
     }
-    for (charge, lit, ready) in [(nil, 24, true), (0.74, 18, true), (0.3, 7, true), (0.2, 5, false), (0, 0, false), (1, 24, true)] as [(Double?, Int, Bool)] {
+    for (charge, ready) in [(nil, true), (0.74, true), (0.3, true), (0.2, false), (0, false), (1, true)] as [(Double?, Bool)] {
       fill(charge)
-      XCTAssertEqual(turbine.lit, lit, "\(String(describing: charge))"); XCTAssertEqual(turbine.ready, ready, "\(String(describing: charge))")
+      XCTAssertEqual(boost.line.target, charge ?? 1)
+      XCTAssertEqual(boost.ready, ready, "\(String(describing: charge))")
     }
-    // Held too early it only sinks. Once it burns it goes on below the mark, until it is empty or let go.
-    fill(0.2); wheel.big.press(0); XCTAssertFalse(turbine.burning); XCTAssertFalse(turbine.moves)
+    fill(0.2)
+    wheel.big.press(0)
+    XCTAssertFalse(boost.burning)
     for (charge, burns) in [(0.3, true), (0.05, true), (0, false), (0.2, false), (nil, true), (0.2, true)] as [(Double?, Bool)] {
-      fill(charge); XCTAssertEqual(turbine.burning, burns, "\(String(describing: charge))")
+      fill(charge)
+      XCTAssertEqual(boost.burning, burns, "\(String(describing: charge))")
     }
-    XCTAssertTrue(turbine.moves); wheel.big.release(0); XCTAssertFalse(turbine.burning)
-    wheel.big.press(0); XCTAssertFalse(turbine.burning, "a new press starts from the mark again"); wheel.big.release(0)
-    // Its lights shine from the mark on; before it the same number is grey.
-    func lights(_ ready: Bool) -> (blue: Int, grey: Int) {
-      let bytes = drawn(CGSize(width: 220, height: 220)) { CockpitPaint.chargeRing($0, lit: 12, needs: 0.6, ready: ready) }
-      var blue = 0, grey = 0
-      for i in stride(from: 0, to: bytes.count, by: 4) {
-        let r = Int(bytes[i]), g = Int(bytes[i + 1]), b = Int(bytes[i + 2])
-        if b > r + 90 { blue += 1 }
-        if abs(r - 0x87) + abs(g - 0x92) + abs(b - 0xa1) < 12 { grey += 1 }
+    wheel.refreshGeometry()
+    wheel.layoutIfNeeded()
+    let reflowed = try XCTUnwrap(wheel.big.art.last)
+    XCTAssertTrue(reflowed.burning)
+    wheel.big.release(0)
+    XCTAssertFalse(reflowed.burning)
+    wheel.big.press(0)
+    XCTAssertFalse(reflowed.burning, "a fresh press needs the mark again")
+    wheel.big.release(0)
+  }
+
+  @MainActor func testGaugeSweepThresholdAndIgnitionLight() {
+    XCTAssertEqual(CockpitPaint.divisions, 50)
+    let size = CGSize(width: 220, height: 220)
+    func pixel(_ image: [UInt8], radius: CGFloat, degrees: CGFloat) -> (r: Int, g: Int, b: Int) {
+      let a = degrees * CGFloat.pi / 180
+      let x = Int(110 + radius * cos(a)), y = Int(108.5 + radius * sin(a))
+      let i = (220 * y + x) * 4
+      return (Int(image[i]), Int(image[i + 1]), Int(image[i + 2]))
+    }
+    func gauge(_ charge: Double, lit: Bool, held: Bool = false) -> [UInt8] {
+      drawn(size) {
+        CockpitPaint.chargeArc($0, charge: charge, on: lit, burning: lit && held)
+        CockpitPaint.lamps($0, kind: .boost, down: held, lit: lit)
       }
-      return (blue, grey)
     }
-    XCTAssertEqual(lights(false).blue, 0); XCTAssertGreaterThan(lights(false).grey, 600)
-    XCTAssertGreaterThan(lights(true).blue, 600); XCTAssertLessThan(lights(true).grey, 20)
+    let low = gauge(0.2, lit: false, held: true), ready = gauge(0.5, lit: true)
+    let burning = gauge(0.2, lit: true, held: true), empty = gauge(0, lit: false)
+    let grey = pixel(low, radius: 76.5, degrees: 160)
+    XCTAssertEqual(grey.r, 174, accuracy: 2)
+    XCTAssertEqual(grey.g, 179, accuracy: 2)
+    XCTAssertEqual(grey.b, 187, accuracy: 2)
+    XCTAssertEqual(pixel(low, radius: 76.5, degrees: 190).r, 0)
+    XCTAssertEqual(pixel(empty, radius: 76.5, degrees: 160).r, 0)
+    XCTAssertGreaterThan(pixel(ready, radius: 76.5, degrees: 260).r, 220)
+    XCTAssertLessThan(pixel(ready, radius: 76.5, degrees: 280).r, 10)
+    XCTAssertLessThan(pixel(ready, radius: 57.8, degrees: 0).r, 10)
+    XCTAssertGreaterThan(pixel(burning, radius: 57.8, degrees: 0).r, 220)
+    XCTAssertLessThan(pixel(low, radius: 57.8, degrees: 0).r, 160)
+    XCTAssertGreaterThan(pixel(burning, radius: 76.5, degrees: 160).g, 160)
+    XCTAssertGreaterThan(pixel(ready, radius: 72, degrees: 90).r, 220)
+    XCTAssertLessThan(pixel(low, radius: 72, degrees: 90).r, 80)
+    for mark in [0.3, 0.65, 1.0] {
+      let picture = drawn(size) { CockpitPaint.collar($0, kind: .boost, radius: 95, needs: mark) }
+      let index = pixel(picture, radius: 66, degrees: 130 + CGFloat(mark) * 280)
+      XCTAssertGreaterThan(index.r, 150, "mark at \(mark)")
+    }
   }
   /// What `paint` leaves on black, with its middle in the middle of the picture.
   @MainActor private func drawn(_ size: CGSize, _ paint: (CGContext) -> Void) -> [UInt8] {
     let format = UIGraphicsImageRendererFormat(); format.scale = 1
     let image = UIGraphicsImageRenderer(size: size, format: format).image { c in
+      Paint.begin(c.cgContext)
       c.cgContext.setFillColor(UIColor.black.cgColor); c.cgContext.fill(CGRect(origin: .zero, size: size))
       c.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
       paint(c.cgContext)
@@ -469,37 +583,45 @@ final class CockpitTests: XCTestCase {
     }
     return bytes
   }
-  /// L, R and SELECT have no letter in a finish whose ink a plain button could take, and a word can be of any
-  /// script: it reads on the cap's own colour, and it stays on the cap.
-  @MainActor func testAPlainButtonsWordReadsOnEveryCapAndStaysOnIt() throws {
-    var white = ControllerLook.matched("classic"); white.body = "#ffffff"
-    XCTAssertEqual(white.theme.bumper.lookHex, "#ffffff")
-    let r: CGFloat = 100, side = 260
-    func ink(_ word: String, _ theme: PadTheme, button: Int = 4) -> (strong: Int, box: CGRect) {
-      let key = BigKey(button: CockpitButton(button: button, label: word), center: .zero, radius: r)
-      let pictures = [false, true].map { hidden in drawn(CGSize(width: side, height: side)) { CockpitPaint.faceKey($0, key, theme: theme, down: false, wordHidden: hidden) } }
-      func colour(_ p: [UInt8], _ i: Int) -> UIColor { UIColor(red: CGFloat(p[i]) / 255, green: CGFloat(p[i + 1]) / 255, blue: CGFloat(p[i + 2]) / 255, alpha: 1) }
-      var strong = 0, box = CGRect.null
-      for y in 0..<side { for x in 0..<side {
-        let i = (y * side + x) * 4
-        guard (0..<3).contains(where: { abs(Int(pictures[0][i + $0]) - Int(pictures[1][i + $0])) > 60 }) else { continue }
-        box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
-        if LookContrast.ratio(colour(pictures[0], i), colour(pictures[1], i)) >= 3 { strong += 1 }
-      } }
-      return (strong, box)
-    }
-    for theme in PadTheme.all + [white.theme] { XCTAssertGreaterThan(ink("HORN", theme).strong, 900, "\(theme.id) \(theme.bumper.lookHex)") }
-    let cap = BigKey(button: Self.horn, center: .zero, radius: r).capRadius, rocket = String(try XCTUnwrap(UnicodeScalar(0x1F680)))
-    let tamil = String(String.UnicodeScalarView([0x0BA4, 0x0BCA, 0x0BB2, 0x0BC8, 0x0BA8, 0x0BCB, 0x0B95, 0x0BCD, 0x0B95, 0x0BBF].compactMap { UnicodeScalar($0) }))
-    XCTAssertEqual(tamil.unicodeScalars.count, 10)
-    for word in ["HORN", "BINOCULARS", "WWWWWWWWWW", tamil, rocket, "GO" + rocket, String(repeating: rocket, count: 10)] {
-      for button in [4, 0] {
-        let box = ink(word, .classic, button: button).box
-        XCTAssertGreaterThan(box.width, cap * 0.4, word); XCTAssertLessThanOrEqual(box.width, cap * 1.7 + 3, word)
-        XCTAssertLessThan(abs(box.midX - CGFloat(side) / 2), 5, word)
+  /// Use actual ink, including colour glyphs and fallback fonts. Both corners must clear the wall
+  /// even on the small key, at the bottom of its travel.
+  @MainActor func testLegendsFitTheBowlInEveryLanguageAndWithEmoji() throws {
+    let side = 160
+    func check(_ word: String, kind: CockpitPaint.Kind, radius: CGFloat) {
+      let face = kind.size - 1.7
+      let bytes = drawn(CGSize(width: side, height: side)) {
+        CockpitPaint.legend($0, .text(word), size: kind.typeSize, radius: radius, face: face, ink: .white, lit: false)
       }
+      var box = CGRect.null
+      for y in 0..<side {
+        for x in 0..<side {
+          let i = (y * side + x) * 4
+          if max(bytes[i], bytes[i + 1], bytes[i + 2]) > 50 {
+            box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
+          }
+        }
+      }
+      let tag = "\(word) on \(kind), radius \(radius)"
+      XCTAssertFalse(box.isEmpty, tag)
+      guard !box.isEmpty else { return }
+      XCTAssertEqual(box.midX, 80, accuracy: 3, tag)
+      XCTAssertEqual(box.midY, 80, accuracy: 3, tag)
+      XCTAssertLessThanOrEqual(box.width, face * 1.55 + 2, tag)
+      XCTAssertLessThanOrEqual(hypot(box.width, box.height) / 2, face * 0.805 + 2, tag)
+      XCTAssertGreaterThan(box.height, 5, tag)
+    }
+    for tag in L10n.tags {
+      let catalog = L10n.load(tag)
+      XCTAssertEqual(catalog.tag, tag)
+      check(catalog.text("FIRE"), kind: .fire, radius: 74)
+      for label in ["START", "DISCONNECT"] { check(catalog.text(label), kind: .start, radius: 40) }
+    }
+    for word in ["HORN", "BINOCULARS", "WWWWWWWWWW", "தொலைநோக்கி", "مُحرّك", "加速", "🚀", "GO🚀", String(repeating: "🚀", count: 10)] {
+      check(word, kind: .plain, radius: 100)
+      check(word, kind: .boost, radius: 46)
     }
   }
+
   /// How many of the pixels in the middle of a button (`share` of its radius to each side) are not the same.
   private func changed(_ a: [UInt8], _ b: [UInt8], _ key: CGRect, share: CGFloat, width: Int) -> Double {
     let half = key.width / 2 * share
@@ -511,7 +633,7 @@ final class CockpitTests: XCTestCase {
     } }
     return Double(count) / Double(all)
   }
-  @MainActor func testAHeldButtonLooksHeldAndAFinishColoursOnlyThePlainOnes() throws {
+  @MainActor func testEveryCapShowsAPressAndKeepsItsColourAcrossFinishes() throws {
     let finish = try XCTUnwrap(PadTheme.all.first { $0.id == "flamingo" })
     for (view, name) in [(WheelView(frame: Self.small) as DrawnSurface, "wheel"), (FlightView(frame: Self.small), "flight")] {
       for cockpit in [Self.car, Self.full] {
@@ -524,7 +646,7 @@ final class CockpitTests: XCTestCase {
           view.big.release(key.button.button)
           view.theme = finish
           let coloured = changed(up, BodyGlowTests.picture(view, scale: 1), place, share: 0.4, width: 667)
-          if key.button.look == .plain { XCTAssertGreaterThan(coloured, 0.3, message) } else { XCTAssertLessThan(coloured, 0.01, message) }
+          XCTAssertLessThan(coloured, 0.01, message)
           view.theme = .classic
         }
       }
@@ -575,43 +697,58 @@ final class CockpitTests: XCTestCase {
     }
   }
 
-  /// The text system prints a word with a picture in it, and its letters stand on the edge that is drawn
-  /// from their outline: white inside dark, on both sides of every letter.
-  @MainActor func testAWordWithAPictureKeepsItsEdge() throws {
-    let rocket = String(try XCTUnwrap(UnicodeScalar(0x1F680)))
-    XCTAssertTrue(CockpitPaint.pictures("GO" + rocket)); XCTAssertFalse(CockpitPaint.pictures("DRIFT 2"))
-    func row(_ word: String) -> [UInt8] {
-      let size = CGSize(width: 240, height: 120), format = UIGraphicsImageRendererFormat(); format.scale = 1
-      let image = UIGraphicsImageRenderer(size: size, format: format).image { c in
-        c.cgContext.setFillColor(UIColor.hex("#38b6ff").cgColor); c.cgContext.fill(CGRect(origin: .zero, size: size))
-        c.cgContext.translateBy(x: 120, y: 60)
-        CockpitPaint.sticker(c.cgContext, word, room: 168)
+  @MainActor func testDriftUsesTheFullPlainCapAndOnlyFireHasARedFace() {
+    func face(_ kind: CockpitPaint.Kind, _ label: String = "") -> [UInt8] {
+      drawn(CGSize(width: 200, height: 200)) {
+        CockpitPaint.face($0, kind: kind, radius: 100, mark: .text(label), down: false, lit: false)
       }
-      var bytes = [UInt8](repeating: 0, count: 240 * 120 * 4)
-      bytes.withUnsafeMutableBytes { b in
-        let ctx = CGContext(data: b.baseAddress, width: 240, height: 120, bitsPerComponent: 8, bytesPerRow: 960, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image.cgImage!, in: CGRect(origin: .zero, size: size))
-      }
-      return bytes
     }
-    // White never lies on the blue ground itself: there is always the dark edge between them.
-    for word in ["GO", "GO" + rocket] {
-      let bytes = row(word)
-      func pixel(_ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) { let i = (y * 240 + x) * 4; return (Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2])) }
-      var white = 0, bare = 0
-      // The letters' half of the word; the picture is on the right of them.
-      for y in 3..<117 { for x in 3..<110 {
-        let p = pixel(x, y)
-        guard min(p.r, p.g, p.b) > 240 else { continue }
-        white += 1
-        if [(-3, 0), (3, 0), (0, -3), (0, 3)].contains(where: { let n = pixel(x + $0.0, y + $0.1); return abs(n.r - 0x38) < 12 && abs(n.g - 0xb6) < 12 && abs(n.b - 0xff) < 12 }) { bare += 1 }
-      } }
-      XCTAssertGreaterThan(white, 200, word); XCTAssertEqual(bare, 0, word)
+    let plain = face(.plain), drift = face(.init(.tire)), fire = face(.fire), start = face(.start)
+    XCTAssertEqual(plain, drift)
+    let rim = (94 * 200 + 171) * 4
+    XCTAssertGreaterThan(drift[rim], 0)
+    XCTAssertEqual(start[rim], 0)
+    let centre = (94 * 200 + 100) * 4
+    for dark in [plain, start, face(.boost)] {
+      XCTAssertLessThan(dark[centre], 60)
+      XCTAssertLessThan(abs(Int(dark[centre]) - Int(dark[centre + 2])), 15)
     }
-    // Ten of them still fit on the button.
-    let ten = row(String(repeating: rocket, count: 10))
-    let inked = (0..<240).filter { x in (0..<120).contains { y in let i = (y * 240 + x) * 4; return abs(Int(ten[i]) - 0x38) + abs(Int(ten[i + 1]) - 0xb6) + abs(Int(ten[i + 2]) - 0xff) > 60 } }
-    XCTAssertGreaterThan(inked.count, 100); XCTAssertLessThanOrEqual((inked.last ?? 240) - (inked.first ?? 0), 172)
+    XCTAssertGreaterThan(fire[centre], 145)
+    XCTAssertLessThan(fire[centre + 1], 55)
+    let horn = face(.plain, "HORN")
+    let letters = stride(from: 0, to: plain.count, by: 4).filter { Int(horn[$0]) - Int(plain[$0]) > 120 }
+    // A black text outline eats into the pale strokes and leaves far too little visible ink.
+    XCTAssertGreaterThan(letters.count, 300)
+    XCTAssertLessThan(letters.count, 600)
+  }
+
+  @MainActor func testRegularFireAndBothEngineKeysUseTheMachinedButton() throws {
+    let flight = FlightView(frame: Self.wide)
+    lay(flight, nil)
+    let fire = try place("flight.fire", flight)
+    let idle = BodyGlowTests.picture(flight, scale: 1)
+    let p = (Int(fire.midY + 15) * 1000 + Int(fire.midX)) * 4
+    XCTAssertGreaterThan(idle[p], 150)
+    XCTAssertLessThan(idle[p + 1], 70)
+    flight.demoFire(true)
+    XCTAssertGreaterThan(changed(idle, BodyGlowTests.picture(flight, scale: 1), fire, share: 0.8, width: 1000), 0.1)
+    flight.demoFire(false)
+    for view in [WheelView(frame: Self.wide) as DrawnSurface, flight] {
+      lay(view, Self.car)
+      let c = view.view(CockpitDash(bounds: view.hardware, width: view.canvas.width).start)
+      let area = CGRect(x: c.x - 40, y: c.y - 40, width: 80, height: 80)
+      let up = BodyGlowTests.picture(view, scale: 1)
+      let i = (Int(c.y + 9) * 1000 + Int(c.x)) * 4
+      XCTAssertLessThan(up[i], 80)
+      let ring = (Int(c.y) * 1000 + Int(c.x + 29)) * 4
+      XCTAssertGreaterThan(up[ring], 120)
+      (view as? WheelView)?.demoPress(9, true)
+      (view as? FlightView)?.demoPress(9, true)
+      XCTAssertGreaterThan(changed(up, BodyGlowTests.picture(view, scale: 1), area, share: 0.8, width: 1000), 0.07)
+      view.letGo()
+      view.disconnects = true
+      XCTAssertGreaterThan(changed(up, BodyGlowTests.picture(view, scale: 1), area, share: 0.4, width: 1000), 0.05)
+    }
   }
 
   // MARK: A game's own list
