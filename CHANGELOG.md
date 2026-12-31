@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.2 (2026-12-31)
+
+- **Practice on the gamepad has room for your thumb.** The top key sits higher and the bottom key lower, so the four keys no longer crowd each other, and each one answers to a larger area. The two keys above the right stick are larger and further apart.
+
 ## 2.2.1 (2026-12-31)
 
 - **PRACTICE is a cartridge on the gamepad.** It stands in the top edge between L and R, so the display and the keys below it have their room back.

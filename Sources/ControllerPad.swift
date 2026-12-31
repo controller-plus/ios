@@ -691,7 +691,7 @@ final class ControllerPad: UIView {
       let well = CGPath(ellipseIn: CGRect(x: layout.dpad.x - layout.dpadRecess, y: layout.dpad.y - layout.dpadRecess, width: layout.dpadRecess * 2, height: layout.dpadRecess * 2), transform: nil)
       recess(ctx, well, t.dpadRecess, depth: 1)
     }
-    let dish = CGPath(ellipseIn: CGRect(x: layout.face.x - layout.faceDish, y: layout.face.y - layout.faceDish, width: layout.faceDish * 2, height: layout.faceDish * 2), transform: nil)
+    let dish = CGPath(ellipseIn: layout.faceDishBox, transform: nil)
     if layout.kind != .practice || layout.rightStick == nil { recess(ctx, dish, t.dish, depth: 1) }
     let f = layout.facePositions, r = layout.faceButtonRadius
     let pairs: [(CGPoint, CGPoint)] = layout.kind == .compact ? [] : layout.twoButtons ? [(f[2]!, f[1]!)] : [(f[3]!, f[0]!), (f[2]!, f[1]!)]
@@ -1614,7 +1614,7 @@ final class ControllerPad: UIView {
     if let c = layout.shareKey, linkBox(c, layout.shareSize).insetBy(dx: -2, dy: -8).contains(p) { return .share }
     if layout.contactBox?.contains(p) == true { return .contact }
     for (i, c) in [layout.leftStick, layout.rightStick].enumerated() where within(c, layout.stickWell * 1.15) { return .stick(i) }
-    for position in 0..<4 where within(layout.facePositions[position], layout.faceButtonRadius * (layout.kind == .compact ? 1.12 : 1.22)) { return .button(faceIndex(position)) }
+    for position in 0..<4 where within(layout.facePositions[position], layout.faceButtonRadius * layout.faceReach) { return .button(faceIndex(position)) }
     if dpad != nil, within(layout.dpad, layout.dpadHitRadius) { return .dpad }
     if layout.menuHit(8).contains(p) { return .button(8) }
     if layout.menuHit(9).contains(p) { return .button(9) }

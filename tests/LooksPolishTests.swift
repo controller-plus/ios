@@ -6,7 +6,8 @@ final class LooksPolishTests: XCTestCase {
   @MainActor private func layers(_ root: CALayer) -> [CALayer] { [root] + (root.sublayers ?? []).flatMap(layers) }
   @MainActor private func render(_ view: UIView, scale: CGFloat = 1) -> UIImage {
     view.layoutIfNeeded()
-    for l in layers(view.layer) { l.contentsScale = scale; l.setNeedsDisplay(); l.displayIfNeeded() }
+    // A big key's cap and lamps are finished pictures. Asked to draw again, such a layer would only be empty.
+    for l in layers(view.layer) where !(l is StillLayer) { l.contentsScale = scale; l.setNeedsDisplay(); l.displayIfNeeded() }
     let f = UIGraphicsImageRendererFormat(); f.scale = scale; f.opaque = true
     return UIGraphicsImageRenderer(size:view.bounds.size,format:f).image { c in
       UIColor.black.setFill(); c.fill(view.bounds); view.layer.render(in:c.cgContext)

@@ -30,7 +30,27 @@ final class PocketTests: XCTestCase {
             let r = pad.faceButtonRadius
             XCTAssertTrue(pad.bounds.contains(CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)))
             if sticks { XCTAssertLessThan(p.y + r, pad.face.y - pad.stickWell) }
-            for other in faces.dropFirst(index + 1) { XCTAssertGreaterThan(hypot(p.x - other.x, p.y - other.y), 2 * r) }
+            // Kaan, 31 December 2026: not crammed at 45 degrees. Room for a thumb between any two keys,
+            // and touch areas far larger than the keys that never meet.
+            for other in faces.dropFirst(index + 1) {
+              XCTAssertGreaterThanOrEqual(hypot(p.x - other.x, p.y - other.y), 2 * r + 24)
+              XCTAssertGreaterThan(hypot(p.x - other.x, p.y - other.y), 2 * r * pad.faceReach)
+            }
+          }
+          XCTAssertGreaterThanOrEqual(pad.faceReach, 1.3)
+          if !sticks {
+            // A tall diamond, 60 to 70 degrees. Its oval dish holds both grooves, leaves plastic beside
+            // the picture's frame and inside the outline, and mirrors the D-pad's well.
+            for (a, b) in zip(faces, faces.dropFirst() + faces.prefix(1)) {
+              let lean = atan2(abs(a.y - b.y), abs(a.x - b.x)) * 180 / .pi
+              XCTAssertGreaterThanOrEqual(lean, 60); XCTAssertLessThanOrEqual(lean, 70)
+            }
+            let dish = pad.faceDishBox, groove = pad.faceButtonRadius * 1.25
+            for p in faces { XCTAssertTrue(dish.contains(CGRect(x: p.x - groove, y: p.y - groove, width: groove * 2, height: groove * 2))) }
+            XCTAssertGreaterThanOrEqual(dish.minX, pad.lcd.maxX + 1.5)
+            XCTAssertGreaterThan(dish.minY, pad.bounds.minY + 40); XCTAssertLessThan(dish.maxY, pad.bounds.maxY - 24)
+            XCTAssertEqual(pad.faceDish, pad.dpadRecess)
+            XCTAssertEqual(pad.bounds.maxX - pad.face.x, pad.dpad.x - pad.bounds.minX, accuracy: 0.0001)
           }
         }
         let home = PadLayout.make(complete: true, twoButtons: false, analog: false, screen: fit)

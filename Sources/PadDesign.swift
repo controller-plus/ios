@@ -135,6 +135,13 @@ struct PadLayout: Equatable {
   var face: CGPoint, faceSpread: CGFloat, faceRadius: CGFloat, faceDish: CGFloat
   var twoButtons: Bool
   var twoButtonOffsets = CGSize(width:62,height:40)
+  /// How far the top and the bottom key stand from the middle. nil: as far as the two at the sides.
+  /// More makes a tall diamond for a narrow place, and its dish an oval.
+  var faceRise: CGFloat?
+  var faceDishBox: CGRect {
+    let up = faceDish + (faceRise.map { $0 - faceSpread } ?? 0)
+    return CGRect(x: face.x - faceDish, y: face.y - up, width: faceDish * 2, height: up * 2)
+  }
   var leftStick: CGPoint?, rightStick: CGPoint?, stickWell: CGFloat, stickCap: CGFloat
   var lcd: CGRect
   var brand: CGPoint, brandSize: CGFloat
@@ -558,11 +565,14 @@ struct PadLayout: Equatable {
       return [nil, CGPoint(x: face.x + twoButtonOffsets.width, y: face.y - twoButtonOffsets.height),
         CGPoint(x: face.x - twoButtonOffsets.width, y: face.y + twoButtonOffsets.height), nil]
     }
+    let rise = faceRise ?? faceSpread
     return [
-      CGPoint(x: face.x, y: face.y - faceSpread), CGPoint(x: face.x + faceSpread, y: face.y),
-      CGPoint(x: face.x, y: face.y + faceSpread), CGPoint(x: face.x - faceSpread, y: face.y),
+      CGPoint(x: face.x, y: face.y - rise), CGPoint(x: face.x + faceSpread, y: face.y),
+      CGPoint(x: face.x, y: face.y + rise), CGPoint(x: face.x - faceSpread, y: face.y),
     ]
   }
+  /// How far round a face button a touch still counts, in radii.
+  var faceReach: CGFloat { kind == .compact ? 1.12 : kind == .practice ? 1.3 : 1.22 }
   var faceButtonRadius: CGFloat { twoButtons && kind != .practice ? faceRadius * 1.18 : faceRadius }
 
   /// The body: the two grips joined by a gently dipped bridge and a gently arched waist, or the
@@ -1118,6 +1128,9 @@ enum PrintedShape: Equatable {
     let a = degrees * .pi / 180, cs = cos(a), sn = sin(a)
     return .polygon((ends + ends.map { CGPoint(x: -$0.x, y: -$0.y) }).map { CGPoint(x: c.x + $0.x * cs - $0.y * sn, y: c.y + $0.x * sn + $0.y * cs) })
   }
+  static func oval(_ r: CGRect) -> PrintedShape {
+    .polygon((0..<32).map { let a = CGFloat($0) * .pi / 16; return CGPoint(x: r.midX + cos(a) * r.width / 2, y: r.midY + sin(a) * r.height / 2) })
+  }
   /// A w x h box centred on `c` and turned by `degrees`, as SELECT and START lean with their names.
   static func turned(_ c: CGPoint, _ w: CGFloat, _ h: CGFloat, _ degrees: CGFloat) -> PrintedShape {
     let a = degrees * .pi / 180, cs = cos(a), sn = sin(a)
@@ -1196,7 +1209,7 @@ extension PadLayout {
         if c.radius != nil { out.append(.circle(c.center, c.cap)) } else if let w = c.width { out.append(.box(CGRect(x: c.center.x - w / 2, y: c.center.y - w / 2, width: w, height: w))) }
       }
     } else {
-      if dish && faceDish > 0 { out.append(.circle(face, faceDish)) }
+      if dish && faceDish > 0 { out.append(faceRise == nil ? .circle(face, faceDish) : .oval(faceDishBox)) }
       for c in facePositions.compactMap({ $0 }) { out.append(.circle(c, faceButtonRadius)) }
       if hasDpad { out.append(.circle(dpad, dpadRecess)) }
       for c in [leftStick, rightStick].compactMap({ $0 }) { out.append(.circle(c, stickWell)) }

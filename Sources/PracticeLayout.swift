@@ -31,16 +31,16 @@ extension PadLayout {
     pad.brand = CGPoint(x: x, y: min(row + 82, (row + 40 + b.maxY) / 2))
     pad.dpad = CGPoint(x: b.minX + 114, y: y)
     pad.dpadArm = 74; pad.dpadRecess = 98
-    // An exact zoom can leave only 214 on either side. The four-key dish normally
-    // occupies 220 including its outer margin. Borrow from that margin on these screens.
-    let clearance: CGFloat = sticks ? 96 : 102
-    pad.face = CGPoint(x: max(b.maxX - 118, display.bezel.maxX + clearance + 2), y: y)
-    pad.faceSpread = 58; pad.faceRadius = sticks ? 24 : 38; pad.faceDish = 102
+    // The room beside the picture is narrow and tall. So the four keys stand in a tall diamond, its
+    // sides at 62 degrees instead of 45, and there is room for a thumb between any two (Kaan,
+    // 31 December 2026). Their dish is an oval, as wide as the D-pad's well and as far from the edge.
+    pad.face = CGPoint(x: b.maxX - 114, y: y)
+    pad.faceSpread = 50; pad.faceRise = 96; pad.faceRadius = sticks ? 27 : 38; pad.faceDish = 98
     pad.twoButtons = sticks
     if sticks {
       pad.leftStick = pad.dpad; pad.rightStick = pad.face
       pad.stickWell = 96; pad.stickCap = 58
-      pad.twoButtonOffsets = CGSize(width: acceptEast ? 28 : -28, height: 136)
+      pad.twoButtonOffsets = CGSize(width: acceptEast ? 42 : -42, height: 140)
     }
     return pad
   }
